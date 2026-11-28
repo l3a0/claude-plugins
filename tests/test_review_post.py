@@ -1699,7 +1699,7 @@ Closes #109
     code, out = revise('--line', '`ccccccc` closes `x` #5.', pull='o/r#31')
     check('revision refuses a closing keyword whose reference follows a code span', code != 0 and 'which may close an issue' in out
           and state(31).get('edits') is None)
-    seed(31, BODY.replace('Because.', 'Because.\n\n`ccccccc` closes `x` #5.'))
+    seed(31, BODY.replace('Because.', 'Because.\n\n3. `ccccccc` closes `x` #5.'))
     code, out = revise('--line', '`ccccccc` closes `x` #5.', pull='o/r#31')
     check('revision refuses a closing line the body already holds elsewhere, read with code spans removed', code != 0
           and 'which may close an issue' in out and state(31).get('edits') is None)
