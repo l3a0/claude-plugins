@@ -2021,7 +2021,21 @@ Closes #109
     code, out = reword('which closes #247,', 'which tracks #247,', 'none')
     check('reword refuses removing the last plain closing phrase while a fence elsewhere quotes it, and says to reword '
           'that copy first', code != 0 and 'Reword that copy first, with --closes still naming the issue' in out
+          and 'revision --replace where it sits in ## Revision' in out
           and 'Reword the new text' not in out and state(40).get('edits') is None)
+    seed(40, WORDED.replace('Round 1 of', '```text\ngit commit -m "fixes #247"\n```\n\nRound 1 of'))
+    code, out = reword('which closes #247,', 'which tracks #247,', 'none')
+    check('reword says to reword a copy in code that sits before the passage first', code != 0
+          and 'Reword that copy first' in out and 'Reword the new text' not in out and state(40).get('edits') is None)
+    seed(40, WORDED.replace('which closes #247,', 'which closes #247 and `foo` bar, see `fixes #247` too,'))
+    code, out = reword('which closes #247 and `foo', 'which tracks #247 and `foo', 'none')
+    check('reword reads the copy elsewhere as the body pairs its code spans when one crosses the passage', code != 0
+          and 'Reword that copy first' in out and 'Reword the new text' not in out and state(40).get('edits') is None)
+    seed(40, WORDED.replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
+    code, out = reword('which closes #247,', '`which closes #247`,', 'none')
+    check('reword gives both pieces of advice when the edit quotes an issue a copy in code elsewhere also names',
+          code != 0 and 'Reword that copy first' in out and 'reference to o/r#247.' in out
+          and state(40).get('edits') is None)
     seed(40, WORDED.replace('which closes #247,', 'which closes #247 and closes #50,')
          .replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
     code, out = reword('which closes #247 and closes #50,', 'which tracks #247 and `closes #50`,', 'none')
@@ -2040,6 +2054,24 @@ Closes #109
     code, out = reword('as an example', 'as a sample', 'o/r#247')
     check('reword edits beside a code span that already named an issue only inside code, and names it', code == 0
           and state(40)['edits'] == 1 and 'also names o/r#9 after a closing keyword only inside' in out)
+    code, out = reword('as an example', 'as a sample', 'o/r#247')
+    check('a rerun that finds the edit made names an issue the body names only inside code', code == 0
+          and 'nothing was reworded' in out and 'also names o/r#9 after a closing keyword only inside' in out
+          and state(40)['edits'] == 1)
+    code, out = reword('as an example', 'as a sample', 'o/r#247', '--dry-run')
+    check('a rerun\'s dry run names an issue the body names only inside code', code == 0
+          and 'also names o/r#9 after a closing keyword only inside' in out and state(40)['edits'] == 1)
+    seed(40, WORDED.replace('stalled.', 'stalled. See `Fixes #9` as an example.'))
+    code, out = reword('`Fixes #9`', '`tracks #9`', 'o/r#247', '--dry-run')
+    check('reword\'s dry run names no issue the edit stops naming inside code', code == 0
+          and 'also names' not in out and state(40).get('edits') is None)
+    code, out = reword('`Fixes #9`', '`tracks #9`', 'o/r#247')
+    check('reword\'s success line names no issue the edit stops naming inside code', code == 0
+          and 'also names' not in out and state(40)['edits'] == 1)
+    seed(40, WORDED.replace('stalled.', 'stalled. See `Fixes #9` as an example.'))
+    code, out = reword('as an example', 'as a sample', 'o/r#247,#9', STUB_GAIN='9', STUB_GAIN_BEFORE='1')
+    check('reword does not say GitHub leaves out an issue it lists, such as one linked by hand', code == 0
+          and 'also names' not in out and state(40)['edits'] == 1)
     seed(40, WORDED)
     code, out = reword('Adds the', 'Brings the', 'none')
     check('reword refuses a passage the body holds more than once', code != 0 and '3 times' in out and state(40).get('edits') is None)
