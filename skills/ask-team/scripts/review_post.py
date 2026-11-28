@@ -117,11 +117,11 @@ whole body before and after the edit as plain text, fences and code spans
 included, and refuses an edit after which an issue is named only inside code
 that was not before, whatever REFS names, since GitHub does not list such an
 issue for the body. Quoting a plain closing line in a code span counts, since
-the squash commit still carries it. The refusals
-advise rewording rather than quoting, and where the edit removes the last
-plain closing phrase while a copy in code stays elsewhere, rewording that copy
-first. An issue already named only inside code passes, and the dry run, the
-success line and a rerun's line name each such issue that GitHub does not list.
+the squash commit still carries it. The refusal names
+the issue and advises rewording rather than quoting, in the new text or in a
+copy inside code elsewhere, which goes first in a run of its own. An issue
+already named only inside code passes, and the dry run, the success line and
+a rerun's line name each such issue that GitHub does not list.
 Whether GitHub closes an issue on such a commit is not yet checked, which
 l3a0/claude-plugins#126 holds. Otherwise it reads a code span as CommonMark
 does, so a run of backticks with no closing run of the same length hides no
@@ -796,6 +796,7 @@ def reword(args):
         """Name each issue text names after a closing keyword only inside code, which a squash commit still carries.
 
         An issue GitHub lists, such as one linked by hand, is left out, because the same line already says it closes.
+        listed is what GitHub listed when the line's numbers were read: before the edit on a dry run, after it otherwise.
         """
         refs = sorted(closing_refs(text, repo, plain_text=True) - closing_refs(text, repo) - set(listed))
         return (f" The body also names {', '.join(refs)} after a closing keyword only inside a code span or a fence, "
@@ -826,7 +827,7 @@ def reword(args):
                      "Reword it again, or restore the body from before the edit from GitHub's edit history")
         if args.dry_run:
             print(f"GitHub reads it as closing {', '.join(sorted(before)) or 'nothing'} now, "
-                  f"and --closes asks for {', '.join(sorted(want)) or 'nothing'}.{carried(body, before | want)}")
+                  f"and --closes asks for {', '.join(sorted(want)) or 'nothing'}.{carried(body, before)}")
             return
     elif len(at) != 1:
         sys.exit(f"{repo}#{num}: the body holds the text in {args.old} {len(at)} times, so the passage to replace is "
@@ -869,25 +870,13 @@ def reword(args):
         hidden_before = closing_refs(body, repo, plain_text=True) - unnamed
         quoted = sorted(hidden_after - hidden_before)
         if quoted:
-            # An issue either got its code copy from this edit, or lost its last plain closing phrase while a copy in
-            # code outside the passage stayed. The fix differs, so tell the two apart by what the rest of the body holds.
-            # Blank the passage but keep its backticks, so the code spans around it pair as they do in the body.
-            rest = body[:i] + re.sub(r"[^`\n]", " ", old) + body[i + len(old):]
-            stays = closing_refs(rest, repo, plain_text=True) - closing_refs(rest, repo)
-            # An issue the new text itself names only inside code needs that text reworded too, even where a copy
-            # elsewhere also stays.
-            quotes = closing_refs(new_text, repo, plain_text=True) - closing_refs(new_text, repo)
-            here = [r for r in quoted if r not in stays or r in quotes]
-            elsewhere = [r for r in quoted if r in stays]
-            advice = (f" Reword the new text so no closing keyword comes right before the reference to "
-                      f"{', '.join(here)}." if here else "") + \
-                     (f" The rest of the body still names {', '.join(elsewhere)} after a closing keyword inside code, "
-                      "and the edit removes its last plain closing phrase. Reword that copy first, with --closes "
-                      "still naming the issue, or with revision --replace where it sits in ## Revision, then make "
-                      "this edit." if elsewhere else "")
+            # The keyword can sit in the new text or in a copy elsewhere that the edit leaves as the only one, and
+            # guessing which from the body's shape went wrong in several forms, so name the issue and both places.
             sys.exit(f"{repo}#{num}: after the edit the body names {', '.join(quoted)} after a closing keyword only "
-                     "inside a code span or a fence, which GitHub does not list for the body. A squash merge carries "
-                     f"the body to the default branch as plain text.{advice} The body as read is at {saved}")
+                     "inside a code span or a fence, which GitHub does not list for the body, though a squash merge "
+                     "carries the body to the default branch as plain text. Reword it so no closing keyword comes "
+                     "right before the reference, in the new text or in a copy inside code elsewhere, and reword such "
+                     f"a copy first, in a run of its own. The body as read is at {saved}")
         if structure(new) != structure(body):
             sys.exit(f"{repo}#{num}: the edit would add, remove or change a heading or a code fence in the body. "
                      f"reword changes words, and section or an edit by hand changes structure. "
@@ -896,7 +885,7 @@ def reword(args):
             print("\n".join(difflib.unified_diff(body.split("\n"), new.split("\n"), "as read",
                                                  "as it would be sent", lineterm="")))
             print(f"GitHub reads it as closing {', '.join(sorted(before)) or 'nothing'} now, "
-                  f"and --closes asks for {', '.join(sorted(want)) or 'nothing'}.{carried(new, before | want)}")
+                  f"and --closes asks for {', '.join(sorted(want)) or 'nothing'}.{carried(new, before)}")
             return
         # The owner can edit the body at any time, so read it again just before sending, and send nothing over an edit.
         if view(repo, num, "body") != body:
