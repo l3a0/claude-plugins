@@ -693,8 +693,8 @@ def section(args):
         sys.exit(f"{repo}#{num}: refusing to send, the edit adds {added[0]!r}, which may close an issue. Remove it "
                  f"from {args.file}, or reword the line so no closing keyword comes right before the reference. "
                  "A plain closing line, or an edit to a line the body already holds, can go in with reword, which "
-                 "takes the issues the body should close, but a new keyword inside a code span or a fence for an "
-                 "issue the body does not already name cannot, since GitHub does not list it for the body. "
+                 "takes the issues the body should close, unless after the edit an issue is named only inside a "
+                 "code span or a fence and was not before, since GitHub does not list such an issue for the body. "
                  f"The body as read is at {saved}")
     if args.dry_run:
         print("\n".join(difflib.unified_diff(body.split("\n"), new.split("\n"), "as read", "as it would be sent",
@@ -856,10 +856,17 @@ def reword(args):
         hidden_before = closing_refs(body, repo, plain_text=True) - unnamed
         quoted = sorted(hidden_after - hidden_before)
         if quoted:
-            sys.exit(f"{repo}#{num}: after the edit the body names {', '.join(quoted)} after a closing keyword inside "
-                     "a code span or a fence, which GitHub does not list for the body. A squash merge carries the body to the default "
-                     "branch as plain text, so reword the line so no closing keyword comes right before the "
-                     f"reference. The body as read is at {saved}")
+            # An issue the body closed outside code before either moved into code with this edit, or lost its last
+            # plain closing phrase while a copy in code elsewhere stayed. Say both, since the fix differs.
+            was_plain = [ref for ref in quoted if ref in unnamed]
+            elsewhere = (f" The body closed {', '.join(was_plain)} outside code before the edit, so either the edit "
+                         "quotes that closing phrase, or it removes the last plain one while a copy inside code "
+                         "elsewhere stays. Reword that copy first, with --closes still naming the issue, then make this "
+                         "edit." if was_plain else "")
+            sys.exit(f"{repo}#{num}: after the edit the body names {', '.join(quoted)} after a closing keyword only "
+                     "inside a code span or a fence, which GitHub does not list for the body. A squash merge carries "
+                     "the body to the default branch as plain text, so reword the new text so no closing keyword comes "
+                     f"right before the reference.{elsewhere} The body as read is at {saved}")
         if structure(new) != structure(body):
             sys.exit(f"{repo}#{num}: the edit would add, remove or change a heading or a code fence in the body. "
                      f"reword changes words, and section or an edit by hand changes structure. "

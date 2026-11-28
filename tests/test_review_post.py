@@ -1705,7 +1705,7 @@ Closes #109
           and 'which may close an issue' in out and state(31).get('edits') is None)
     seed(30, SECTIONED)
     code, out = part('## Decision', 'One fact, quoting `closes #5`.\n')
-    check('section refuses a closing keyword it adds inside a code span', code != 0 and 'inside a code span or a fence for an issue' in out
+    check('section refuses a closing keyword it adds inside a code span', code != 0 and 'named only inside a code span or a fence and was not before' in out
           and state(30).get('edits') is None)
     seed(30, SECTIONED.replace('Because.', 'Because.\n\n```text\nCloses #5\n```'))
     code, out = part('## Decision', 'Closes #5\n')
@@ -2013,7 +2013,21 @@ Closes #109
     seed(40, WORDED)
     code, out = reword('which closes #247,', '`which closes #247`,', 'none')
     check('reword refuses quoting a plain closing phrase in a code span, which the squash commit still carries', code != 0
-          and 'inside a code span or a fence' in out and state(40).get('edits') is None)
+          and 'inside a code span or a fence' in out and 'closed o/r#247 outside code before' in out
+          and state(40).get('edits') is None)
+    seed(40, WORDED.replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
+    code, out = reword('which closes #247,', 'which tracks #247,', 'none')
+    check('reword refuses removing the last plain closing phrase while a fence elsewhere quotes it, and says to reword '
+          'that copy first', code != 0 and 'copy inside code elsewhere stays' in out
+          and 'with --closes still naming the issue' in out and state(40).get('edits') is None)
+    code, out = reword('git commit -m "fixes #247"', 'git commit -m "tracks #247"', 'o/r#247')
+    code2, out2 = reword('which closes #247,', 'which tracks #247,', 'none')
+    check('the advice to reword the copy in code first, then the plain phrase, goes through', code == 0 and code2 == 0
+          and state(40)['edits'] == 2)
+    seed(40, WORDED.replace('stalled.', 'stalled. See `Fixes #9` as an example.'))
+    code, out = reword('as an example', 'as a sample', 'o/r#247')
+    check('reword edits beside a code span that already named an issue only inside code', code == 0
+          and state(40)['edits'] == 1)
     seed(40, WORDED)
     code, out = reword('Adds the', 'Brings the', 'none')
     check('reword refuses a passage the body holds more than once', code != 0 and '3 times' in out and state(40).get('edits') is None)
