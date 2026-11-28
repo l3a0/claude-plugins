@@ -120,8 +120,8 @@ issue for the body. Quoting a plain closing line in a code span counts, since
 the squash commit still carries it. The refusals
 advise rewording rather than quoting, and where the edit removes the last
 plain closing phrase while a copy in code stays elsewhere, rewording that copy
-first. An issue already named only inside code passes, and the dry run and the
-success line name each such issue.
+first. An issue already named only inside code passes, and the dry run, the
+success line and a rerun's line name each such issue that GitHub does not list.
 Whether GitHub closes an issue on such a commit is not yet checked, which
 l3a0/claude-plugins#126 holds. Otherwise it reads a code span as CommonMark
 does, so a run of backticks with no closing run of the same length hides no
