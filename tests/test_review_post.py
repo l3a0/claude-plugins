@@ -1914,8 +1914,10 @@ Closes #109
     check('reword reads no closing words inside a code fence in the body', code == 0 and 'as --closes asks' in out)
     seed(40, WORDED)
     code, out = reword('stalled.', 'stalled, quoting `closes #5`.', 'o/r#247')
-    check('reword refuses a closing keyword a new passage adds inside a code span, which a squash commit carries as plain text',
-          code != 0 and 'inside a code span or a fence' in out and state(40).get('edits') is None)
+    check('reword refuses a closing keyword a new passage adds inside a code span, which a squash commit carries as plain text, '
+          'and gives only the advice to reword the new text',
+          code != 0 and 'inside a code span or a fence' in out and 'Reword the new text' in out
+          and 'that copy first' not in out and state(40).get('edits') is None)
     seed(40, WORDED)
     code, out = reword('stalled.', 'stalled, quoting `closes #5`.', 'o/r#247,#5')
     check('reword refuses a code-span keyword even when --closes names it, since GitHub never lists it', code != 0
@@ -2013,21 +2015,31 @@ Closes #109
     seed(40, WORDED)
     code, out = reword('which closes #247,', '`which closes #247`,', 'none')
     check('reword refuses quoting a plain closing phrase in a code span, which the squash commit still carries', code != 0
-          and 'inside a code span or a fence' in out and 'closed o/r#247 outside code before' in out
+          and 'inside a code span or a fence' in out and 'Reword the new text' in out and 'that copy first' not in out
           and state(40).get('edits') is None)
     seed(40, WORDED.replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
     code, out = reword('which closes #247,', 'which tracks #247,', 'none')
     check('reword refuses removing the last plain closing phrase while a fence elsewhere quotes it, and says to reword '
-          'that copy first', code != 0 and 'copy inside code elsewhere stays' in out
-          and 'with --closes still naming the issue' in out and state(40).get('edits') is None)
+          'that copy first', code != 0 and 'Reword that copy first, with --closes still naming the issue' in out
+          and 'Reword the new text' not in out and state(40).get('edits') is None)
+    seed(40, WORDED.replace('which closes #247,', 'which closes #247 and closes #50,')
+         .replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
+    code, out = reword('which closes #247 and closes #50,', 'which tracks #247 and `closes #50`,', 'none')
+    check('reword gives each issue the advice for its own case when one edit quotes one and drops the other',
+          code != 0 and 'reference to o/r#50.' in out and 'still names o/r#247 after' in out
+          and state(40).get('edits') is None)
+    seed(40, WORDED.replace('stalled.', 'stalled.\n\n```text\ngit commit -m "fixes #247"\n```'))
     code, out = reword('git commit -m "fixes #247"', 'git commit -m "tracks #247"', 'o/r#247')
     code2, out2 = reword('which closes #247,', 'which tracks #247,', 'none')
     check('the advice to reword the copy in code first, then the plain phrase, goes through', code == 0 and code2 == 0
           and state(40)['edits'] == 2)
     seed(40, WORDED.replace('stalled.', 'stalled. See `Fixes #9` as an example.'))
+    code, out = reword('as an example', 'as a sample', 'o/r#247', '--dry-run')
+    check('reword\'s dry run names an issue the body names only inside code', code == 0
+          and 'also names o/r#9 after a closing keyword only inside' in out and state(40).get('edits') is None)
     code, out = reword('as an example', 'as a sample', 'o/r#247')
-    check('reword edits beside a code span that already named an issue only inside code', code == 0
-          and state(40)['edits'] == 1)
+    check('reword edits beside a code span that already named an issue only inside code, and names it', code == 0
+          and state(40)['edits'] == 1 and 'also names o/r#9 after a closing keyword only inside' in out)
     seed(40, WORDED)
     code, out = reword('Adds the', 'Brings the', 'none')
     check('reword refuses a passage the body holds more than once', code != 0 and '3 times' in out and state(40).get('edits') is None)
