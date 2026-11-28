@@ -38,8 +38,10 @@ full issue address, or a sentence that opens with a closing word, stays inside
 the section, and the command refuses an edit that would remove a line holding
 a closing keyword and a reference outside code, or add one anywhere, code
 spans and fences included, editing a line that already holds one too, and
-names `reword` for a plain closing line. A closing keyword inside a code span
-or a fence can go in through neither command, only by rewording it. A removal
+names `reword` for a plain closing line or an edit to a line the body already
+holds. A new closing keyword inside a code span or a fence, for an issue the
+body does not already name, can go in through neither command, only by
+rewording it. A removal
 still treats a code span as cover, since dropping a closing phrase closes
 nothing. Its patterns cannot
 know every form GitHub reads, so after the read back it also compares the
@@ -112,8 +114,10 @@ the earlier run's own message and GitHub's edit history instead.
 A squash merge carries the body to the default branch as plain text, so a
 code span or a fence gives no cover there. The check before sending reads the
 whole body before and after the edit as plain text, fences and code spans
-included, and refuses an edit that adds a closing keyword there, whatever REFS
-names, since GitHub does not list such an issue for the body. The refusals
+included, and refuses an edit after which an issue is named only inside code
+that was not before, whatever REFS names, since GitHub does not list such an
+issue for the body. Quoting a plain closing line in a code span counts, since
+the squash commit still carries it. The refusals
 advise rewording rather than quoting.
 Whether GitHub closes an issue on such a commit is not yet checked, which
 l3a0/claude-plugins#126 holds. Otherwise it reads a code span as CommonMark
@@ -608,10 +612,17 @@ def added_closing(old, new):
     A squash merge carries the body to the default branch as plain text, so neither a code span nor a fence gives
     cover there.
     """
-    kept = {line.strip() for line in old.split("\n")}
-    # Read each line both raw and with code spans removed, since a span can sit between a keyword and its reference.
-    return [line.strip() for line in new.split("\n")
-            if (CLOSES.search(line) or CLOSES.search(CODE_SPAN.sub(" ", line))) and line.strip() not in kept]
+    old_lines = old.split("\n")
+    anywhere = {line.strip() for line in old_lines}
+    plain = {line.strip() for _, line in outside_fences(old_lines)}
+    new_lines = new.split("\n")
+    unfenced = {i for i, _ in outside_fences(new_lines)}
+    # A line is new when it is new anywhere, or new outside fences, so a fenced copy elsewhere does not let a plain one
+    # through. Read each line both raw and with code spans removed, since a span can sit between a keyword and its
+    # reference.
+    return [line.strip() for i, line in enumerate(new_lines)
+            if (CLOSES.search(line) or CLOSES.search(CODE_SPAN.sub(" ", line)))
+            and (line.strip() not in anywhere or (i in unfenced and line.strip() not in plain))]
 
 
 def unchanged_rerun(repo, num, what):
@@ -681,8 +692,9 @@ def section(args):
     if added:
         sys.exit(f"{repo}#{num}: refusing to send, the edit adds {added[0]!r}, which may close an issue. Remove it "
                  f"from {args.file}, or reword the line so no closing keyword comes right before the reference. "
-                 "A plain closing line can go in with reword, which takes the issues the body should close, but "
-                 "one inside a code span or a fence cannot, since GitHub does not list it for the body. "
+                 "A plain closing line, or an edit to a line the body already holds, can go in with reword, which "
+                 "takes the issues the body should close, but a new keyword inside a code span or a fence for an "
+                 "issue the body does not already name cannot, since GitHub does not list it for the body. "
                  f"The body as read is at {saved}")
     if args.dry_run:
         print("\n".join(difflib.unified_diff(body.split("\n"), new.split("\n"), "as read", "as it would be sent",
@@ -838,7 +850,11 @@ def reword(args):
         # A keyword inside a code span or a fence closes nothing in the body, but a squash commit carries it as plain
         # text, so refuse one the edit adds there.
         # GitHub never lists such an issue for the body, so --closes cannot name it either: refuse it outright.
-        quoted = sorted(closing_refs(new, repo, plain_text=True) - closing_refs(body, repo, plain_text=True) - named)
+        # Compare the issues named only inside code before and after the edit, so quoting a plain closing line to stop
+        # it closing counts as adding one, since the squash commit still carries it.
+        hidden_after = closing_refs(new, repo, plain_text=True) - named
+        hidden_before = closing_refs(body, repo, plain_text=True) - unnamed
+        quoted = sorted(hidden_after - hidden_before)
         if quoted:
             sys.exit(f"{repo}#{num}: after the edit the body names {', '.join(quoted)} after a closing keyword inside "
                      "a code span or a fence, which GitHub does not list for the body. A squash merge carries the body to the default "

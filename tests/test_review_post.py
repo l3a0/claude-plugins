@@ -1693,14 +1693,27 @@ Closes #109
           and state(30).get('edits') is None)
     seed(30, SECTIONED)
     code, out = part('## Decision', 'One fact decides it. Closes `x` #5.\n')
-    check('section refuses a closing line whose reference follows a code span', code != 0 and state(30).get('edits') is None)
+    check('section refuses a closing line whose reference follows a code span', code != 0 and 'which may close an issue' in out
+          and state(30).get('edits') is None)
     seed(31)
     code, out = revise('--line', '`ccccccc` closes `x` #5.', pull='o/r#31')
-    check('revision refuses a closing keyword whose reference follows a code span', code != 0 and state(31).get('edits') is None)
+    check('revision refuses a closing keyword whose reference follows a code span', code != 0 and 'which may close an issue' in out
+          and state(31).get('edits') is None)
+    seed(31, BODY.replace('Because.', 'Because.\n\n`ccccccc` closes `x` #5.'))
+    code, out = revise('--line', '`ccccccc` closes `x` #5.', pull='o/r#31')
+    check('revision refuses a closing line the body already holds elsewhere, read with code spans removed', code != 0
+          and 'which may close an issue' in out and state(31).get('edits') is None)
     seed(30, SECTIONED)
     code, out = part('## Decision', 'One fact, quoting `closes #5`.\n')
-    check('section refuses a closing keyword it adds inside a code span', code != 0 and 'inside a code span or a fence cannot' in out
+    check('section refuses a closing keyword it adds inside a code span', code != 0 and 'inside a code span or a fence for an issue' in out
           and state(30).get('edits') is None)
+    seed(30, SECTIONED.replace('Because.', 'Because.\n\n```text\nCloses #5\n```'))
+    code, out = part('## Decision', 'Closes #5\n')
+    check('section refuses a plain closing line whose words a code fence elsewhere already holds', code != 0
+          and state(30).get('edits') is None)
+    seed(30, SECTIONED.replace('Two facts decide it.', 'Two facts decide it.\n\n```text\ngit commit -m "fixes #7"\n```'))
+    code, out = part('## Decision', 'Two facts decide it.\n\n```text\ngit commit -m "fixes #7"\n```\n\nA line added after it.\n')
+    check('section edits a section beside an unchanged fence that quotes a closing keyword', code == 0 and state(30)['edits'] == 1)
     seed(31)
     code, out = revise('--line', '`ccccccc` answers round 3, part of #117.', pull='o/r#31')
     check('revision accepts a line that is part of an issue, which closes nothing', code == 0 and state(31)['edits'] == 1)
@@ -1819,7 +1832,7 @@ Closes #109
     seed(40, WORDED)
     code, out = reword('which closes #247,', 'which tracks #247,', 'none', '--wait', '1', STUB_CLOSES_SEQ='[[], [77], []]')
     check('reword keeps reading after the first match until the wait runs out', code != 0 and 'now closes o/r#77' in out)
-    for label, old_text, new_text, closes in (('wraps the passage in a code span', 'o/r#265, which closes #247', '`o/r#265, which closes #247`', 'none'),
+    for label, old_text, new_text, closes in (('wraps the passage in a code span', 'Round 1 of', '`Round 1 of`', 'o/r#247'),
                                                ('appends to the passage', 'which closes #247,', 'which closes #247, and tracks #248,', '#247')):
         seed(40, WORDED)
         reword(old_text, new_text, closes, STUB_LOST='edit')
@@ -1997,6 +2010,10 @@ Closes #109
     code, out = reword('PLACEHOLDER', '#7', 'o/r#247')
     check('reword refuses a reference it completes inside a code fence', code != 0 and 'o/r#7' in out
           and state(40).get('edits') is None)
+    seed(40, WORDED)
+    code, out = reword('which closes #247,', '`which closes #247`,', 'none')
+    check('reword refuses quoting a plain closing phrase in a code span, which the squash commit still carries', code != 0
+          and 'inside a code span or a fence' in out and state(40).get('edits') is None)
     seed(40, WORDED)
     code, out = reword('Adds the', 'Brings the', 'none')
     check('reword refuses a passage the body holds more than once', code != 0 and '3 times' in out and state(40).get('edits') is None)
