@@ -321,9 +321,14 @@ with tempfile.TemporaryDirectory() as root:
 
     # Python 3.9's hint for a print statement quotes the source line and 3.14's does not, so only a run on a Python
     # that quotes it tests this call of plain(). The check of plain() itself below holds on every version.
-    d6 = commit(repo, {'tests/test_deep.py': None, 'tests/test_p2.py': "check('a', 1)\nprint 'x\x1b[31mRED'\n"})
+    p2 = "check('a', 1)\nprint 'x\x1b[31mRED'\n"
+    try:
+        compile(p2, 'test_p2.py', 'exec')
+        quoted = False
+    except SyntaxError as e:
+        quoted = "'x" in e.msg
+    d6 = commit(repo, {'tests/test_deep.py': None, 'tests/test_p2.py': p2})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d6}')
-    quoted = "Did you mean print('x" in out
     check('a fails line escapes a raw character the parser quotes from the source',
           code == 1 and '- fails tests/test_p2.py (' in out and '\x1b' not in out
           and (not quoted or "print('x\\x1b[31mRED')" in out))
@@ -331,7 +336,7 @@ with tempfile.TemporaryDirectory() as root:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     check('plain() escapes each character that cannot be printed and keeps the rest',
-          module.plain('a\x1b[2K\u202e\x00\x7f\x9b b') == 'a\\x1b[2K\\u202e\\x00\\x7f\\x9b b')
+          module.plain('a\x1b[2K\u202e\x00\x7f\x9b\n\r\t b') == 'a\\x1b[2K\\u202e\\x00\\x7f\\x9b\\n\\r\\t b')
     with tempfile.TemporaryDirectory() as place:
         git(place, 'init', '-q')
         e1 = commit(place, {'tests/test_a.py': "check('a', 1)\n"})
