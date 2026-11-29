@@ -308,16 +308,28 @@ with tempfile.TemporaryDirectory() as root:
     check('a first argument that is a constant but not a string does not count', 'check(42' not in out)
 
     # Python 3.9 raises ValueError on a NUL byte and RecursionError on deep nesting, and 3.12 raises SyntaxError and
-    # MemoryError, so each fixture reaches a different handler on each version and asserts only the fails line.
+    # MemoryError, so each fixture reaches a different handler on each version and asserts only the fails line. CI
+    # runs one recent Python, so only a run on 3.9 tests the ValueError and RecursionError handlers.
     d3 = commit(repo, {'tests/test_nul.py': "check('a', 1)\x00\n"})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d3}')
     check('a file holding a NUL byte gets a fails line rather than a crash',
-          code == 1 and '- fails tests/test_nul.py (' in out and 'Traceback' not in out)
+          code == 1 and '- fails tests/test_nul.py (' in out and 'line None' not in out and 'Traceback' not in out)
     d4 = commit(repo, {'tests/test_deep.py': "check('deep', " + '-' * 100000 + "1)\n", 'tests/test_nul.py': None})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d4}')
     check('a file nested too deep to read gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_deep.py (' in out and 'Traceback' not in out)
 
+    d6 = commit(repo, {'tests/test_deep.py': None, 'tests/test_p2.py': "check('a', 1)\nprint 'x\x1b[31mRED'\n"})
+    code, out = run('--calls', 'check', f'{repo}={d2}..{d6}')
+    check('a fails line escapes a raw character the parser quotes from the source',
+          code == 1 and '- fails tests/test_p2.py (' in out and '\x1b' not in out)
+    with tempfile.TemporaryDirectory() as place:
+        git(place, 'init', '-q')
+        e1 = commit(place, {'tests/test_a.py': "check('a', 1)\n"})
+        e2 = commit(place, {'tests/test_a.py': None, 'tests/test_b\x1b[2K.py': "check('a', 1)\n"})
+        code, out = run('--calls', 'check', f'{place}={e1}..{e2}')
+        check('a file name that cannot be printed is refused at TO too',
+              code != 0 and 'cannot be printed' in out and '\x1b[' not in out and 'moved' not in out)
     for odd in ('\r\x1b[2K', '\x7f', '\x9b2J', '\u202e'):
         with tempfile.TemporaryDirectory() as place:
             git(place, 'init', '-q')

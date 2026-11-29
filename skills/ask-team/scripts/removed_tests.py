@@ -10,9 +10,9 @@ name defined with `def test...` or `async def test...` that FROM holds more ofte
 it at each commit. A test moved to another file, or kept while its body changed, does not show. A test renamed shows
 under its old name, and so does a test a merge of the base removed, so each name needs reading: a rename or a merge
 into another test keeps its check, and a test cut outright removes one. It reads the commits rather than the working
-tree, changes nothing, and exits 0 whatever it finds, unless a file it must parse cannot be read. A file name that
-holds a character that cannot be printed, such as a control character, stops the run, so no name can rewrite a
-line of the report on a terminal.
+tree, changes nothing, and exits 0 whatever it finds, unless a file it must parse cannot be read. A `.py` file name
+under the folders read that holds a character that cannot be printed, such as a control character, or that is not
+UTF-8, stops the run, so no name can rewrite a line of the report on a terminal.
 
 It matches the names by pattern, as pytest's default does, so a function a decorator or a conftest hides from pytest
 still counts, and a test generated at run time, such as one a parametrize id names, does not. A DIR that FROM does
@@ -148,13 +148,18 @@ def calls(read, functions):
                 here.append((path, node.func.id, name, node.func.id + ast.dump(
                     ast.Call(func=ast.Name(id="", ctx=ast.Load()), args=node.args[1:], keywords=node.keywords))))
         except SyntaxError as e:
-            broken.append(f"{path} (line {e.lineno}: {e.msg})")
+            broken.append(f"{path} ({'' if e.lineno is None else f'line {e.lineno}: '}{plain(e.msg)})")
             continue
         except (ValueError, RecursionError, MemoryError) as e:
-            broken.append(f"{path} ({type(e).__name__}: {e})")
+            broken.append(f"{path} ({type(e).__name__}: {plain(str(e))})")
             continue
         found += here
     return found, broken
+
+
+def plain(text):
+    """Return text with each character that cannot be printed escaped, since Python 3.9 quotes source in a hint."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text)
 
 
 def shown(function, name):
