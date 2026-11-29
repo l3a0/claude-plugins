@@ -120,10 +120,18 @@ Before writing a fix, name the cause, and fix that rather than the form the lens
 
    Run over the fixes of l3a0/ithildin-runtime PR #51's round 10, it shows a sentence cut from the design and still in the plugin's risk engineer, which round 11 raised as a must-fix. Run over round 13's, it prints the words on working orders that the comment left out, which round 14 raised.
 
-   Before each push, also run the second script below over the same ranges. A fix that deletes a test deletes the check it made, and a long diff hides that. The script prints each test function name the round's anchor defines more often than the new commit, with the files that held it at each. A rename or a merge into another test keeps its check, and a name a merge of the base removed is not the fix's. Any other name is a check the fix removed, and the round's comment says why it went. `--path` reads a folder other than `tests`. The script sees only test functions, so in a repository whose tests are plain scripts of `check(...)` calls, such as l3a0/claude-plugins, read the removed `check(` lines in the diff instead. Then push.
+   Before each push, also run the second script below over the same ranges. A fix that deletes a test deletes the check it made, and a long diff hides that. The script prints each test function name the round's anchor defines more often than the new commit, with the files that held it at each. A rename or a merge into another test keeps its check, and a name a merge of the base removed is not the fix's. Any other name is a check the fix removed, and the round's comment says why it went. `--path` reads a folder other than `tests`. In a repository whose tests are plain scripts of `check('<name>', ...)` calls, such as l3a0/claude-plugins, add `--calls check`, and a `--path` for every folder that holds such scripts, which here are `tests` and `skills/kindle-highlights/tests`. The script then also prints each such name the anchor holds more often than the new commit, and a name that only moved to another file as moved. Beside each gone name it names any added name in the same file whose other arguments match and no other call there shares, and up to three added names spelled like it. Those are places to look rather than proof of a rename, so read both checks before calling one a rename. Four things need reading in the diff by hand.
+
+   1. A file the script names on a `fails` line, because it could not read it. The run then exits 1.
+   2. A value cut from a loop that feeds an f-string name, because the name stands for every value and still shows once.
+   3. A `check` line in a shell script, such as `tests/test_board_guard.sh`, because the script reads only `.py` files.
+   4. A bare `assert`, such as those in `tests/test_table_titles.py`.
+
+   Then push.
 
    ```bash
    python3 <this skill>/scripts/removed_tests.py <checkout>=<anchor>..<new commit> <companion checkout>=<anchor>..<new commit>
+   python3 <this skill>/scripts/removed_tests.py --path <folder of such scripts> --calls check <checkout>=<anchor>..<new commit>
    ```
 6. Watch the pull request's checks until they settle, with `gh pr checks <n> --watch`, and fix any red one before posting.
 
