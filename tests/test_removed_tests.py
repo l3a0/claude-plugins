@@ -235,11 +235,11 @@ with tempfile.TemporaryDirectory() as root:
 
     c3 = commit(repo, {'tests/test_s.py': cut(S, ("check('kept', True)", "check('kept', True")), 'tests/test_t.py': T})
     code, out = run('--calls', 'check', f'{repo}={c1}..{c3}', f'{repo}={c1}..{c1}')
-    check('--calls names a file that does not parse at TO, and exits 1 after every report',
-          code == 1 and '- fails tests/test_s.py (line ' in out and f'does not parse at {c3}' in out
+    check('--calls names a file that cannot be read at TO, and exits 1 after every report',
+          code == 1 and '- fails tests/test_s.py (line ' in out and f'cannot be read at {c3}' in out
           and f'{repo} {c1}..{c1}: 0 check() name(s) gone' in out and 'may miss a check it removed' in out)
     code, out = run('--calls', 'check', f'{repo}={c3}..{c1}')
-    check('--calls names a file that does not parse at FROM', code == 1 and f'does not parse at {c3}' in out)
+    check('--calls names a file that cannot be read at FROM', code == 1 and f'cannot be read at {c3}' in out)
 
 # The leads to a rename, the forms of f-string field, and files the script will not read.
 L = '''check('cut beside a shared condition', code == 0)
@@ -253,6 +253,7 @@ check(42, True)
 expect('x one', ok_func)
 check('first of two cut alike', pair_cond)
 check('second of two cut alike', pair_cond)
+check('cut beside two added alike', only_once_before)
 '''
 M = '''check('kept with that condition', code == 0)
 check('prints the help', code == 0)
@@ -266,6 +267,8 @@ check(f'part {bad} at {x:>3}', ok_field)
 check('y two', ok_func)
 check('x one too', 9)
 check('one added alike', pair_cond)
+check('first added alike', only_once_before)
+check('second added alike', only_once_before)
 '''
 
 with tempfile.TemporaryDirectory() as root:
@@ -293,6 +296,9 @@ with tempfile.TemporaryDirectory() as root:
     check('other arguments two cut checks shared at FROM give no lead',
           lead("check('first of two cut alike')") != '' and 'same other arguments' not in lead("check('first of two cut alike')")
           and 'same other arguments' not in lead("check('second of two cut alike')"))
+    check('other arguments two added checks share at TO give no lead',
+          lead("check('cut beside two added alike')") != ''
+          and 'same other arguments' not in lead("check('cut beside two added alike')"))
     check('a short name is compared without the check() around it', lead("check('exits 0')") != ''
           and 'spelled like it' not in lead("check('exits 0')"))
     check('at most three names spelled like it are listed',
@@ -301,6 +307,8 @@ with tempfile.TemporaryDirectory() as root:
           lead("check('part {bad!r} at {x:>3}')").endswith("same other arguments: check('part {bad} at {x:>3}')"))
     check('a first argument that is a constant but not a string does not count', 'check(42' not in out)
 
+    # Python 3.9 raises ValueError on a NUL byte and RecursionError on deep nesting, and 3.12 raises SyntaxError and
+    # MemoryError, so each fixture reaches a different handler on each version and asserts only the fails line.
     d3 = commit(repo, {'tests/test_nul.py': "check('a', 1)\x00\n"})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d3}')
     check('a file holding a NUL byte gets a fails line rather than a crash',
@@ -310,10 +318,24 @@ with tempfile.TemporaryDirectory() as root:
     check('a file nested too deep to read gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_deep.py (' in out and 'Traceback' not in out)
 
-    d5 = commit(repo, {'tests/test_deep.py': None, 'tests/test_b\r\x1b[2K.py': "check('hidden', 1)\n"})
-    code, out = run(f'{repo}={d5}..{d2}')
-    check('a file name holding a control character is refused, and not printed raw',
-          code != 0 and 'another control character' in out and '\x1b' not in out and 'Traceback' not in out)
+    for odd in ('\r\x1b[2K', '\x7f', '\x9b2J', '\u202e'):
+        with tempfile.TemporaryDirectory() as place:
+            git(place, 'init', '-q')
+            e1 = commit(place, {f'tests/test_b{odd}.py': "check('hidden', 1)\n"})
+            code, out = run(f'{place}={e1}..{e1}')
+            check(f'a file name holding {odd!r} is refused, and not printed raw',
+                  code != 0 and 'cannot be printed' in out and odd not in out and 'Traceback' not in out)
+    with tempfile.TemporaryDirectory() as place:
+        git(place, 'init', '-q')
+        e1 = commit(place, {'tests/test_ok.py': "check('kept', 1)\n"})
+        blob = subprocess.run(['git', '-C', place, 'hash-object', '-w', '--stdin'], input=b"check('a', 1)\n",
+                              capture_output=True, check=True).stdout.decode().strip()
+        subprocess.run([b'git', b'-C', place.encode(), b'update-index', b'--add', b'--cacheinfo',
+                        b'100644,' + blob.encode() + b',tests/test_\xff.py'], check=True, capture_output=True)
+        git(place, 'commit', '-qm', 'c')
+        code, out = run(f'{place}=HEAD..HEAD')
+        check('a file name that is not UTF-8 is refused rather than crashing',
+              code != 0 and 'cannot be printed or read as UTF-8' in out and 'Traceback' not in out)
 
 print('all passed' if not failures else f'{failures} failed')
 sys.exit(1 if failures else 0)

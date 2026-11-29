@@ -10,7 +10,9 @@ name defined with `def test...` or `async def test...` that FROM holds more ofte
 it at each commit. A test moved to another file, or kept while its body changed, does not show. A test renamed shows
 under its old name, and so does a test a merge of the base removed, so each name needs reading: a rename or a merge
 into another test keeps its check, and a test cut outright removes one. It reads the commits rather than the working
-tree, changes nothing, and exits 0 whatever it finds, unless a file it must parse does not parse.
+tree, changes nothing, and exits 0 whatever it finds, unless a file it must parse cannot be read. A file name that
+holds a character that cannot be printed, such as a control character, stops the run, so no name can rewrite a
+line of the report on a terminal.
 
 It matches the names by pattern, as pytest's default does, so a function a decorator or a conftest hides from pytest
 still counts, and a test generated at run time, such as one a parametrize id names, does not. A DIR that FROM does
@@ -26,7 +28,7 @@ string, and prints three kinds of line under the test functions:
    A lead is only a place to look, so read both checks before calling a gone name a rename, and read the diff for
    a rename with neither lead before calling it a cut.
 2. `moved`, for a name TO holds as often as FROM, but in other files. A move keeps its check.
-3. `fails`, for a file that names the function but cannot be parsed at one of the commits, such as one that holds
+3. `fails`, for a file that names the function but cannot be read at one of the commits, such as one that holds
    a syntax error or syntax newer than the Python running the script. The run then exits 1 after its report,
    because a file the script cannot read would hide what it removed.
 
@@ -71,7 +73,8 @@ def commit(checkout, name):
 def files(checkout, commit, paths, required):
     listed = []
     for path in paths:
-        found = git(checkout, "ls-tree", "-r", "-z", "--name-only", commit, "--", path).decode().split("\0")
+        found = git(checkout, "ls-tree", "-r", "-z", "--name-only", commit, "--", path).decode(
+            errors="surrogateescape").split("\0")
         found = [f for f in found if f]
         if required and not found:
             sys.exit(f"{checkout} holds nothing at {path} in {commit}, so no test could be read there")
@@ -82,10 +85,10 @@ def files(checkout, commit, paths, required):
 def bodies(checkout, commit, paths, required):
     """Return [(file, text), ...] for every `.py` file under the paths at the commit."""
     listed = files(checkout, commit, paths, required)
-    odd = [f for f in listed if any(c < " " or c == "\x7f" for c in f)]
+    odd = [f for f in listed if not f.isprintable()]
     if odd:
-        sys.exit(f"{checkout} has a file name holding a line break or another control character at {commit}, which "
-                 f"this script will not read or print: {odd[0]!r}")
+        sys.exit(f"{checkout} has a file name holding a line break, a control character or another character that "
+                 f"cannot be printed or read as UTF-8 at {commit}, which this script will not read or print: {odd[0]!r}")
     if not listed:
         return []
     out = git(checkout, "cat-file", "--batch", stdin="".join(f"{commit}:{f}\n" for f in listed).encode())
@@ -128,7 +131,7 @@ def label(node):
 
 
 def calls(read, functions):
-    """Return ([(file, function, name, argument dump), ...], [file that cannot be parsed, ...])."""
+    """Return ([(file, function, name, argument dump), ...], [file that cannot be read, ...])."""
     found, broken = [], []
     for path, body in read:
         if not any(f in body for f in functions):
@@ -208,7 +211,7 @@ def report(spec, paths, functions):
         print(f"- moved {name}: was in {where(before, name)}; now in {where(after, name)}")
     for side, broken in ((m["base"], broken_before), (m["head"], broken_after)):
         for path in broken:
-            print(f"- fails {path} does not parse at {side}, so its calls were not read")
+            print(f"- fails {path} cannot be read at {side}, so its calls were not counted")
     return not (broken_before or broken_after)
 
 
@@ -223,7 +226,7 @@ def main():
         sys.exit(f"--calls takes a function name: {next(f for f in args.calls if not f.isidentifier())}")
     readable = [report(spec, args.path or ["tests"], sorted(set(args.calls))) for spec in args.ranges]
     if not all(readable):
-        sys.exit("a file that does not parse was not read, so the list above may miss a check it removed")
+        sys.exit("a file that cannot be read was not counted, so the list above may miss a check it removed")
 
 
 if __name__ == "__main__":
