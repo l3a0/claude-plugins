@@ -56,6 +56,7 @@ This lowers no veto, no hard limit and no guarantee under `## Out of scope`.
 - A form of another tool's grammar that the subject reads by patterns and states in writing that it does not read, unless the statement is false. A limit on anything a role protects stays in review.
 - <For a plan, a design or a pull request, where it writes rules, the mechanics other work owns, one line each with its repository and link, what it owns and its kind as defined below, such as "#10 owns the account's lease and how cancels are sent, by the owner's rulings". Write "none, after reading <issues and pull requests>" when nothing is owned, and "not applicable, this change writes no rules" for any other subject.>
 - <Questions waiting for the owner's ruling, each with its link. Write "none waiting, after reading <issues and pull requests>" when nothing waits.>
+- <Passages the owner froze under `review-round.md`'s step 1, each with its file, the commit it is frozen at and a link to the ruling. Lenses report nothing about a frozen passage, apart from a veto or a guarantee kept in full below that it leaves missing or weakened. Delete this line when nothing is frozen.>
 - <Anything else, such as a follow-up already filed, with its link.>
 
 What other work owns comes in two kinds.
@@ -74,4 +75,4 @@ Listing other work or a waiting question takes nothing a role protects out of re
 - A recorded value, which nothing may overwrite or silently drop.
 - A deploy's rollback and a drilled alarm.
 
-<Delete the paragraphs from "What other work owns" to here only when the mechanics line above says none or not applicable and nothing waits.>
+<Delete the paragraphs from "What other work owns" to here only when the mechanics line above says none or not applicable, nothing waits and nothing is frozen.>

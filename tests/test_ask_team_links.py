@@ -77,6 +77,20 @@ step3 = ROUND.split("## 3. Run the blind round")[1].split("## 4. ")[0]
 check("the limits do not bind an irreversible path", "Neither limit binds the path to an irreversible action" in step3)
 check("a session reads the state before pushing", "--json state` before pushing" in step5)
 check("a session names the cause", "name the cause, and fix that" in step5)
+freeze = step1.split("check for a passage that keeps drawing findings")
+check("step 1 checks for a passage that keeps drawing findings", len(freeze) == 2 and freeze[0].count("From round 3 on, before writing the brief") == 1)
+freeze = freeze[-1]
+check("the check lists passages with a must-fix or should-fix in both of the last two rounds", "drew a must-fix or a should-fix in both of them" in freeze)
+check("the check asks whether a fix wrote the text", "come from text a fix itself wrote" in freeze)
+check("the check asks whether the passage rests on something not yet built", "how to use or prove something not yet built" in freeze)
+check("the check cuts to what must hold and points to the owning issue", "cut the passage to what must hold, and point to the issue that owns the rest" in freeze)
+check("the cut lands before the next brief, so that round reads it", "Commit the cut before running `brief_anchors.py --next`" in freeze)
+check("two more rounds of findings after the cut go to the owner", "in each of the two rounds after its cut, stop fixing it" in freeze and "with the line that it waits for the ruling" in freeze)
+check("the owner's question carries a recommendation and the cost so far", "It recommends the freeze" in freeze and "their cost from their `## Cost` comments" in freeze)
+check("a frozen passage goes in the brief's out-of-scope list with the ruling", "`## Out of scope` lists the frozen passage" in freeze and "a link to the ruling, and lenses report nothing about it" in freeze)
+check("a freeze keeps vetoes and guarantees in review", "A freeze takes nothing a role protects out of review" in freeze)
+check("the check sits before step 2 seats the lenses", ROUND.find("check for a passage that keeps drawing findings") < ROUND.find("## 2. Choose the lenses"))
+check("step 6 points at the check", "step 1's check for a passage that keeps drawing findings" in step6)
 check("the paragraph step 5 points at sits above it", 0 <= step5.find("Where a passage this change adds") < step5.find("the first sentence of the paragraph above"))
 between = step5.split("Where a passage this change adds")[1].split("the first sentence of the paragraph above")[0]
 check("nothing sits between them", between.count("\n\n") == 1)
@@ -90,6 +104,8 @@ check("the kinds lower no veto or limit", "lowers no veto, no hard limit" in kin
 check("a rare fault on something protected stays a must fix", "however rare" in kinds and "reaches nothing a role protects" in kinds)
 outside = BRIEF.split("\n## Out of scope")[1]
 check("a limit on what a role protects stays in review", "A limit on anything a role protects stays in review" in outside)
+check("the brief's out-of-scope list has a line for a frozen passage", "- <Passages the owner froze under `review-round.md`'s step 1" in outside)
+check("the brief keeps its paragraphs on owning work while a passage is frozen", "nothing waits and nothing is frozen.>" in outside)
 step3skill = SKILL.split("### 3. Blind round")[1].split("### 4. ")[0]
 check("every prompt gets the kinds", "`## What each kind means`" in step3skill)
 slot = BRIEF.split("Fill it with what this round reads")[1].split("Delete this line in round 1")[0]
