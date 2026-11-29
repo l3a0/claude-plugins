@@ -33,7 +33,7 @@ Round <N>, of `<anchor sha>`<, run together with the review of <companion links>
 
 ### Findings in two rounds
 
-- <A passage that meets the second-round condition in `review-round.md`'s step 5, or that step 1's check for a passage that keeps drawing findings found, naming the rounds and what was done to it: moved, cut, asked to freeze, frozen, unfrozen by an edit, or why not. Delete this section when no passage does.>
+- <A passage that meets the second-round condition in `review-round.md`'s step 5, or that step 1's check for a passage that keeps drawing findings found, naming the rounds and what was done to it: moved, cut, asked to freeze, frozen, unfrozen by an edit or a move, or why not. Delete this section when no passage does.>
 
 ### Checks
 
