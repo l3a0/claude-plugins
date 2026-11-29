@@ -47,3 +47,22 @@ jobs:
         run: python3 tests/test_fast_mutation.py
       - name: rewrite-calls script tests
         run: python3 tests/test_rewrite_calls.py
+  removed-tests-on-python-3-9:
+    # Python 3.9's parser quotes the source line in a hint, and raises ValueError on a NUL byte where a recent Python
+    # raises SyntaxError. So only a run on 3.9 tests removed_tests.py's escape of the quoted line, and its ValueError
+    # handler on real source. The script's docstring names 3.9 as the oldest Python it supports. REMOVED_TESTS_PY39
+    # makes the test fail, rather than skip its 3.9 checks, if this job ever runs another Python.
+    # setup-python has no 3.9 build for Ubuntu 26.04, which ubuntu-latest now names, so this job pins 24.04. The
+    # price is that the job breaks when GitHub retires the 24.04 image, and needs another way to fetch 3.9 then.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: Test the removed-tests script on Python 3.9
+        run: python tests/test_removed_tests.py
+        env:
+          REMOVED_TESTS_PY39: "1"
