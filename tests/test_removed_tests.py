@@ -307,23 +307,31 @@ with tempfile.TemporaryDirectory() as root:
           lead("check('part {bad!r} at {x:>3}')").endswith("same other arguments: check('part {bad} at {x:>3}')"))
     check('a first argument that is a constant but not a string does not count', 'check(42' not in out)
 
-    # Python 3.9 raises ValueError on a NUL byte and RecursionError on deep nesting, and 3.12 raises SyntaxError and
-    # MemoryError, so each fixture reaches a different handler on each version. CI runs this file on 3.9 as well as
-    # on a recent Python, and on 3.9 each fixture also checks that it reached the handler only 3.9 reaches.
+    # Python 3.9 raises ValueError on a NUL byte, where 3.12 raises SyntaxError, so only a run on 3.9 reaches the
+    # ValueError handler from real source. CI runs this file on 3.9 as well as on a recent Python, with
+    # REMOVED_TESTS_PY39 set so a run on another Python fails rather than skip the 3.9 checks. Nesting 100000
+    # deep makes the parser raise MemoryError from 3.9.10 on, and nesting 2000 deep parses but makes ast.dump raise
+    # RecursionError on every version, so each of those handlers is checked on its own fixture.
     d3 = commit(repo, {'tests/test_nul.py': "check('a', 1)\x00\n"})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d3}')
     check('a file holding a NUL byte gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_nul.py (' in out and 'line None' not in out and 'Traceback' not in out)
     old = sys.version_info[:2] == (3, 9)
+    if os.environ.get('REMOVED_TESTS_PY39'):
+        check('REMOVED_TESTS_PY39 is set, and this is Python 3.9, so the 3.9 checks run', old)
     if old:
         check('on Python 3.9 a NUL byte reaches the ValueError handler', '- fails tests/test_nul.py (ValueError: ' in out)
     d4 = commit(repo, {'tests/test_deep.py': "check('deep', " + '-' * 100000 + "1)\n", 'tests/test_nul.py': None})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d4}')
     check('a file nested too deep to read gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_deep.py (' in out and 'Traceback' not in out)
-    if old:
-        check('on Python 3.9 deep nesting reaches the RecursionError handler',
-              '- fails tests/test_deep.py (RecursionError: ' in out)
+    if sys.version_info >= (3, 9, 10):
+        check('nesting the parser cannot hold reaches the MemoryError handler',
+              '- fails tests/test_deep.py (MemoryError: ' in out)
+    d5 = commit(repo, {'tests/test_deep.py': "check('deep', " + '-' * 2000 + "1)\n"})
+    code, out = run('--calls', 'check', f'{repo}={d2}..{d5}')
+    check('nesting the parser holds but ast.dump cannot reaches the RecursionError handler',
+          code == 1 and '- fails tests/test_deep.py (RecursionError: ' in out and 'Traceback' not in out)
 
     # Python 3.9's hint for a print statement quotes the source line and 3.14's does not, so only a run on a Python
     # that quotes it tests this call of plain(), which is why CI also runs this file on 3.9. The check of plain()
@@ -334,7 +342,7 @@ with tempfile.TemporaryDirectory() as root:
         quoted = False
     except SyntaxError as e:
         quoted = "'x" in e.msg
-    if old:
+    if old or os.environ.get('REMOVED_TESTS_PY39'):
         check("on Python 3.9 the parser's hint quotes the source line, so the next check tests the escape", quoted)
     d6 = commit(repo, {'tests/test_deep.py': None, 'tests/test_p2.py': p2})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d6}')
@@ -346,6 +354,24 @@ with tempfile.TemporaryDirectory() as root:
     spec.loader.exec_module(module)
     check('plain() escapes each character that cannot be printed and keeps the rest',
           module.plain('a\x1b[2K\u202e\x00\x7f\x9b\n\r\t b') == 'a\\x1b[2K\\u202e\\x00\\x7f\\x9b\\n\\r\\t b')
+    # Each handler for an error other than SyntaxError, and its escape of the message, checked on every Python by
+    # making the parser raise the error, since which source reaches which handler changes between versions.
+    real_parse = module.ast.parse
+    try:
+        for error in (ValueError('v\x1b[2K'), RecursionError('r\x1b[2K'), MemoryError('m\x1b[2K')):
+            def parse(body, error=error):
+                raise error
+            module.ast.parse = parse
+            name = type(error).__name__
+            try:
+                found, broken = module.calls([('tests/t.py', "check('a', 1)\n")], ['check'])
+                held = found == [] and broken == [f'tests/t.py ({name}: {str(error)[0]}\\x1b[2K)']
+            except BaseException as e:
+                held = False
+                print(f'     {name} raised {type(e).__name__} out of calls()')
+            check(f'calls() reports a {name} from the parser as a fails entry with its message escaped', held)
+    finally:
+        module.ast.parse = real_parse
     with tempfile.TemporaryDirectory() as place:
         git(place, 'init', '-q')
         e1 = commit(place, {'tests/test_a.py': "check('a', 1)\n"})
