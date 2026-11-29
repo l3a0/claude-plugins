@@ -3,7 +3,7 @@
 
     python3 tests/test_removed_tests.py
 """
-import importlib.util, os, subprocess, sys, tempfile
+import ast, importlib.util, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'removed_tests.py')
@@ -328,7 +328,14 @@ with tempfile.TemporaryDirectory() as root:
     if sys.version_info >= (3, 9, 10):
         check('nesting the parser cannot hold reaches the MemoryError handler',
               '- fails tests/test_deep.py (MemoryError: ' in out)
-    d5 = commit(repo, {'tests/test_deep.py': "check('deep', " + '-' * 2000 + "1)\n"})
+    held = "check('deep', " + '-' * 2000 + "1)\n"
+    try:
+        ast.parse(held)
+        parsed = True
+    except (RecursionError, MemoryError):
+        parsed = False
+    check('the parser holds nesting 2000 deep, so the next check reaches ast.dump', parsed)
+    d5 = commit(repo, {'tests/test_deep.py': held})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d5}')
     check('nesting the parser holds but ast.dump cannot reaches the RecursionError handler',
           code == 1 and '- fails tests/test_deep.py (RecursionError: ' in out and 'Traceback' not in out)
