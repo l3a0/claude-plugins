@@ -20,19 +20,25 @@ Some repositories write their tests as plain scripts of calls such as `check('re
 the string names the check. `--calls check` also reads every call of `check` whose first argument is written as a
 string, and prints three kinds of line under the test functions:
 
-1. `gone`, for a name FROM holds more often than TO, with the files at each commit. A name the range added beside
-   it may be its rename, so the line names each added name that passes the same other arguments, which makes the
-   same check, and up to three added names spelled most like it. A gone name with neither is most likely a check
-   the range cut.
+1. `gone`, for a name FROM holds more often than TO, with the files at each commit. The line also names two kinds
+   of lead to a rename. One is an added name in the same file whose other arguments match, where no other call in
+   that file passes those arguments at either commit. The other is up to three added names spelled most like it.
+   A lead is only a place to look, so read both checks before calling a gone name a rename, and read the diff for
+   a rename with neither lead before calling it a cut.
 2. `moved`, for a name TO holds as often as FROM, but in other files. A move keeps its check.
-3. `fails`, for a file that names the function but does not parse at one of the commits. The run then exits 1
-   after its report, because a file the script cannot read would hide what it removed.
+3. `fails`, for a file that names the function but cannot be parsed at one of the commits, such as one that holds
+   a syntax error or syntax newer than the Python running the script. The run then exits 1 after its report,
+   because a file the script cannot read would hide what it removed.
 
 The header line also counts the names the range added. The script parses each file, so a string that runs on over
-several lines, as two literals Python joins, is one name, and rewrapping it changes nothing. A name built at run
-time, such as an f-string in a loop, shows as its source with each value in braces, as in `check('cuts at {mark}')`.
-A call of `obj.check`, or one whose name is a variable, does not count, and neither does a check kept under its name
-while its other arguments changed. `--calls` repeats, for a repository with more than one such function.
+several lines, as two literals Python joins, is one name, and rewrapping it changes nothing. A name written as an
+f-string shows as its source with each field in braces, as in `check('cuts at {mark!r}')`. Such a name stands for
+every value its loop gives it, so a value cut from the loop removes a check and shows nothing here, and the diff of
+the lines that feed the loop needs reading. A call of `obj.check` does not count, and neither does one whose name is
+a variable, is built with `%`, `+` or `.format`, or is passed by keyword, or a check kept under its name while its
+other arguments changed. The script reads only `.py` files, so a check in a shell script or a bare `assert` needs
+reading in the diff. `--calls` repeats, for a repository with more than one such function. It needs Python 3.9 or
+later, for `ast.unparse`.
 """
 
 import argparse
@@ -76,9 +82,10 @@ def files(checkout, commit, paths, required):
 def bodies(checkout, commit, paths, required):
     """Return [(file, text), ...] for every `.py` file under the paths at the commit."""
     listed = files(checkout, commit, paths, required)
-    odd = [f for f in listed if "\n" in f]
+    odd = [f for f in listed if any(c < " " or c == "\x7f" for c in f)]
     if odd:
-        sys.exit(f"{checkout} has a file name holding a line break at {commit}, which this script cannot read: {odd[0]!r}")
+        sys.exit(f"{checkout} has a file name holding a line break or another control character at {commit}, which "
+                 f"this script will not read or print: {odd[0]!r}")
     if not listed:
         return []
     out = git(checkout, "cat-file", "--batch", stdin="".join(f"{commit}:{f}\n" for f in listed).encode())
@@ -109,35 +116,46 @@ def label(node):
         for part in node.values:
             if isinstance(part, ast.Constant):
                 parts.append(part.value)
-            else:
-                parts.append("{" + ast.unparse(part.value) + "}")
+                continue
+            field = ast.unparse(part.value)
+            if part.conversion != -1:
+                field += "!" + chr(part.conversion)
+            if part.format_spec is not None:
+                field += ":" + label(part.format_spec)
+            parts.append("{" + field + "}")
         return "".join(parts)
     return None
 
 
 def calls(read, functions):
-    """Return ({shown name: [file, ...]}, {shown name: {argument dump, ...}}, [file that does not parse, ...])."""
-    names, made, broken = collections.defaultdict(list), collections.defaultdict(set), []
+    """Return ([(file, function, name, argument dump), ...], [file that cannot be parsed, ...])."""
+    found, broken = [], []
     for path, body in read:
         if not any(f in body for f in functions):
             continue
         try:
-            tree = ast.parse(body)
+            tree, here = ast.parse(body), []
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                        and node.func.id in functions and node.args):
+                    continue
+                name = label(node.args[0])
+                if name is None:
+                    continue
+                here.append((path, node.func.id, name, node.func.id + ast.dump(
+                    ast.Call(func=ast.Name(id="", ctx=ast.Load()), args=node.args[1:], keywords=node.keywords))))
         except SyntaxError as e:
             broken.append(f"{path} (line {e.lineno}: {e.msg})")
             continue
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in functions
-                    and node.args):
-                continue
-            name = label(node.args[0])
-            if name is None:
-                continue
-            shown = f"{node.func.id}({name!r})"
-            names[shown].append(path)
-            made[shown].add(node.func.id + ast.dump(ast.Call(func=ast.Name(id="", ctx=ast.Load()),
-                                                              args=node.args[1:], keywords=node.keywords)))
-    return names, made, broken
+        except (ValueError, RecursionError, MemoryError) as e:
+            broken.append(f"{path} ({type(e).__name__}: {e})")
+            continue
+        found += here
+    return found, broken
+
+
+def shown(function, name):
+    return f"{function}({name!r})"
 
 
 def where(found, name):
@@ -158,8 +176,17 @@ def report(spec, paths, functions):
         print(f"- {name}: was in {where(before, name)}; now in {where(after, name)}")
     if not functions:
         return True
-    (before, made_before, broken_before), (after, made_after, broken_after) = (
-        calls(read_before, functions), calls(read_after, functions))
+    (calls_before, broken_before), (calls_after, broken_after) = calls(read_before, functions), calls(read_after, functions)
+    before, after = collections.defaultdict(list), collections.defaultdict(list)
+    made_before, made_after = collections.defaultdict(set), collections.defaultdict(set)
+    bare = {}
+    for found, names, made in ((calls_before, before, made_before), (calls_after, after, made_after)):
+        for path, function, name, dump in found:
+            names[shown(function, name)].append(path)
+            made[shown(function, name)].add((path, dump))
+            bare[shown(function, name)] = (function, name)
+    uses_before = collections.Counter((path, dump) for path, _, _, dump in calls_before)
+    uses_after = collections.Counter((path, dump) for path, _, _, dump in calls_after)
     gone = sorted(n for n in before if len(before[n]) > len(after.get(n, [])))
     added = sorted(n for n in after if len(after[n]) > len(before.get(n, [])))
     moved = sorted(n for n in before if n in after and len(before[n]) == len(after[n])
@@ -168,10 +195,14 @@ def report(spec, paths, functions):
     print(f"{checkout} {m['base']}..{m['head']}: {len(gone)} {kinds} name(s) gone, {len(moved)} moved, "
           f"{len(added)} added")
     for name in gone:
-        same = [n for n in added if made_before[name] & made_after[n]]
-        like = [n for n in difflib.get_close_matches(name, added, n=3, cutoff=0.6) if n not in same]
-        also = "".join(f"; {kind} {', '.join(found)}" for kind, found in
-                       (("added with the same other arguments:", same), ("added and spelled like it:", like)) if found)
+        same = [n for n in added if any(key in made_after[n] and uses_before[key] == 1 and uses_after[key] == 1
+                                        for key in made_before[name])]
+        function = bare[name][0]
+        spelled = {bare[n][1]: n for n in added if bare[n][0] == function and n not in same}
+        like = [spelled[n] for n in difflib.get_close_matches(bare[name][1], list(spelled), n=3, cutoff=0.6)]
+        also = "".join(f"; {kind} {', '.join(leads)}" for kind, leads in
+                       (("added in the same file with the same other arguments:", same),
+                        ("added and spelled like it:", like)) if leads)
         print(f"- gone {name}: was in {where(before, name)}; now in {where(after, name)}{also}")
     for name in moved:
         print(f"- moved {name}: was in {where(before, name)}; now in {where(after, name)}")
