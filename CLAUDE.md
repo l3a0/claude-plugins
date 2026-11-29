@@ -101,6 +101,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   2. The cost decision sits in the `cost` paragraph of that docstring and in step 7's paragraph on the `## Cost` comment, which starts "One pull request is the main one".
 
   `tests/test_review_post.py` holds what `check` refuses, and that `cost` posts with an anchor GitHub cannot compare, so a change to either changes a test too.
+- **The checks on an edit that may change which issues a pull request body closes** are described in three places besides the code in `skills/ask-team/scripts/review_post.py`. So a change to what `revision`, `section` or `reword` refuses because an edit may change which issues the body closes, or to what their lines print about those issues, is checked against all three, and changes each one that states it. Round 8 of the review of [PR #125](https://github.com/l3a0/claude-plugins/pull/125) found step 8 stating the code-span check with a condition the code does not use.
+  1. That script's docstring, in the `revision` and `section` paragraphs and in every paragraph from the one that starts "`reword` replaces the one passage" to the one that starts "A rerun finds the new passage".
+  2. Step 8 of `skills/ask-team/review-round.md`, in the paragraph that starts "A passage that may close an issue".
+  3. The `review_post.py` item of [SECURITY.md](SECURITY.md)'s scope list.
+
+  `tests/test_review_post.py` holds what each of the three commands refuses and prints, so a change to a check changes a test too. A pull request that changes a check and describes it in its own body checks that body against the three as well.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
