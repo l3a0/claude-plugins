@@ -299,7 +299,7 @@ with tempfile.TemporaryDirectory() as root:
           lead("check('cut a b c d')").split('spelled like it: ')[-1].count("check('cut a b c ") == 3)
     check("an f-string field keeps its conversion and its format spec",
           lead("check('part {bad!r} at {x:>3}')").endswith("same other arguments: check('part {bad} at {x:>3}')"))
-    check('a first argument that is a constant but not a string does not count', '42' not in out)
+    check('a first argument that is a constant but not a string does not count', 'check(42' not in out)
 
     d3 = commit(repo, {'tests/test_nul.py': "check('a', 1)\x00\n"})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d3}')
