@@ -47,3 +47,17 @@ jobs:
         run: python3 tests/test_fast_mutation.py
       - name: rewrite-calls script tests
         run: python3 tests/test_rewrite_calls.py
+  removed-tests-on-python-3-9:
+    # Python 3.9 raises ValueError and RecursionError where a recent Python raises SyntaxError and MemoryError, and its
+    # parser quotes the source line in a hint. So only a run on 3.9 reaches removed_tests.py's handlers for those
+    # errors and its escape of the quoted line. The script's docstring names 3.9 as the oldest Python it supports.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+      - name: Test the removed-tests script on Python 3.9
+        run: python tests/test_removed_tests.py

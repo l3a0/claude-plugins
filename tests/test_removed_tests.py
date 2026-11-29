@@ -308,25 +308,34 @@ with tempfile.TemporaryDirectory() as root:
     check('a first argument that is a constant but not a string does not count', 'check(42' not in out)
 
     # Python 3.9 raises ValueError on a NUL byte and RecursionError on deep nesting, and 3.12 raises SyntaxError and
-    # MemoryError, so each fixture reaches a different handler on each version and asserts only the fails line. CI
-    # runs one recent Python, so only a run on 3.9 tests the ValueError and RecursionError handlers.
+    # MemoryError, so each fixture reaches a different handler on each version. CI runs this file on 3.9 as well as
+    # on a recent Python, and on 3.9 each fixture also checks that it reached the handler only 3.9 reaches.
     d3 = commit(repo, {'tests/test_nul.py': "check('a', 1)\x00\n"})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d3}')
     check('a file holding a NUL byte gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_nul.py (' in out and 'line None' not in out and 'Traceback' not in out)
+    old = sys.version_info[:2] == (3, 9)
+    if old:
+        check('on Python 3.9 a NUL byte reaches the ValueError handler', '- fails tests/test_nul.py (ValueError: ' in out)
     d4 = commit(repo, {'tests/test_deep.py': "check('deep', " + '-' * 100000 + "1)\n", 'tests/test_nul.py': None})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d4}')
     check('a file nested too deep to read gets a fails line rather than a crash',
           code == 1 and '- fails tests/test_deep.py (' in out and 'Traceback' not in out)
+    if old:
+        check('on Python 3.9 deep nesting reaches the RecursionError handler',
+              '- fails tests/test_deep.py (RecursionError: ' in out)
 
     # Python 3.9's hint for a print statement quotes the source line and 3.14's does not, so only a run on a Python
-    # that quotes it tests this call of plain(). The check of plain() itself below holds on every version.
+    # that quotes it tests this call of plain(), which is why CI also runs this file on 3.9. The check of plain()
+    # itself below holds on every version.
     p2 = "check('a', 1)\nprint 'x\x1b[31mRED'\n"
     try:
         compile(p2, 'test_p2.py', 'exec')
         quoted = False
     except SyntaxError as e:
         quoted = "'x" in e.msg
+    if old:
+        check("on Python 3.9 the parser's hint quotes the source line, so the next check tests the escape", quoted)
     d6 = commit(repo, {'tests/test_deep.py': None, 'tests/test_p2.py': p2})
     code, out = run('--calls', 'check', f'{repo}={d2}..{d6}')
     check('a fails line escapes a raw character the parser quotes from the source',
