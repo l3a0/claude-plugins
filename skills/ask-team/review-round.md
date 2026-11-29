@@ -120,10 +120,11 @@ Before writing a fix, name the cause, and fix that rather than the form the lens
 
    Run over the fixes of l3a0/ithildin-runtime PR #51's round 10, it shows a sentence cut from the design and still in the plugin's risk engineer, which round 11 raised as a must-fix. Run over round 13's, it prints the words on working orders that the comment left out, which round 14 raised.
 
-   Before each push, also run the second script below over the same ranges. A fix that deletes a test deletes the check it made, and a long diff hides that. The script prints each test function name the round's anchor defines more often than the new commit, with the files that held it at each. A rename or a merge into another test keeps its check, and a name a merge of the base removed is not the fix's. Any other name is a check the fix removed, and the round's comment says why it went. `--path` reads a folder other than `tests`. The script sees only test functions, so in a repository whose tests are plain scripts of `check(...)` calls, such as l3a0/claude-plugins, read the removed `check(` lines in the diff instead. Then push.
+   Before each push, also run the second script below over the same ranges. A fix that deletes a test deletes the check it made, and a long diff hides that. The script prints each test function name the round's anchor defines more often than the new commit, with the files that held it at each. A rename or a merge into another test keeps its check, and a name a merge of the base removed is not the fix's. Any other name is a check the fix removed, and the round's comment says why it went. `--path` reads a folder other than `tests`. In a repository whose tests are plain scripts of `check('<name>', ...)` calls, such as l3a0/claude-plugins, add `--calls check`. The script then also prints each such name the anchor holds more often than the new commit. Beside each one it names any name the range added that makes the same check, or that is spelled like it, so a rename reads apart from a cut. It prints a name that only moved to another file as moved. Then push.
 
    ```bash
    python3 <this skill>/scripts/removed_tests.py <checkout>=<anchor>..<new commit> <companion checkout>=<anchor>..<new commit>
+   python3 <this skill>/scripts/removed_tests.py --calls check <checkout>=<anchor>..<new commit>
    ```
 6. Watch the pull request's checks until they settle, with `gh pr checks <n> --watch`, and fix any red one before posting.
 
