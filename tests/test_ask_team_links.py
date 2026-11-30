@@ -102,6 +102,9 @@ check("a freeze keeps vetoes, later findings and what a role protects in review"
 check("a lens unsure reports it for the verifier", "A lens unsure whether its finding is one of these reports it, and the verifier decides" in freeze and "A lens unsure which it has reports it." in (ROOT / "skills/ask-team/templates/review-brief.md").read_text())
 items5 = re.findall(r"^(\d)\. ", step5.split("1. Apply the fixes")[1].split("Read each pull request's state")[0], re.M) if "1. Apply the fixes" in step5 else []
 check("step 5 has the items 1 to 6 that step 1 names", "1. Apply the fixes" in step5 and ["1"] + items5 == list("123456"))
+check("review-round.md's opening list names the check", "- a check before each later round for a passage that keeps drawing findings, which the owner can freeze," in ROUND)
+check("step 1 carries a frozen passage forward in the next brief", "the questions still waiting and any frozen passage" in step1)
+check("the README summarises the freeze", "From round 3 on, a passage that drew findings in the last two rounds, on text a fix wrote about something not yet built, is cut to what must hold, and where findings keep coming the owner can freeze it and move its remaining work to the issue that owns it." in (ROOT / "README.md").read_text())
 check("the check sits before step 2 seats the lenses", 0 <= ROUND.find("check for a passage that keeps drawing findings") < ROUND.find("## 2. Choose the lenses"))
 check("step 6 points at the check", "step 1's check for a passage that keeps drawing findings" in step6)
 check("the paragraph step 5 points at sits above it", 0 <= step5.find("Where a passage this change adds") < step5.find("the first sentence of the paragraph above"))

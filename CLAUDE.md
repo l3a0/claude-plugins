@@ -107,9 +107,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. The `review_post.py` item of [SECURITY.md](SECURITY.md)'s scope list.
 
   `tests/test_review_post.py` holds what each of the three commands refuses and prints, so a change to a check changes a test too. A pull request that changes a check and describes it in its own body checks that body against the three as well.
-- **The freeze of a passage that keeps drawing findings** is stated in five places. So a change to when the check runs, what a cut keeps, what the owner is asked, or what stays in review on a frozen passage is checked against all five. Round 1 of the review of [PR #131](https://github.com/l3a0/claude-plugins/pull/131) found the rule in these places with no entry here naming them.
+- **The freeze of a passage that keeps drawing findings** is stated in five places. So a change to when the check runs, what a cut keeps, what the owner is asked, or what stays in review on a frozen passage is checked against all five. The review of [PR #131](https://github.com/l3a0/claude-plugins/pull/131) found the rule in these places with no entry here naming them, and its closing comment asked for one.
   1. Step 1 of `skills/ask-team/review-round.md`, from the paragraph that starts "From round 3 on, before writing the brief" through the paragraph on [l3a0/ithildin-runtime PR #270](https://github.com/l3a0/ithildin-runtime/pull/270). The same file's opening list, step 1's sentence that carries `## Out of scope` forward, and step 6's sentence that points at the check name it too.
-  2. Three places under `## Out of scope` in `skills/ask-team/templates/review-brief.md`: the line for passages the owner froze, the paragraph that starts "Listing other work", and the last line, which keeps those paragraphs while a passage is frozen.
+  2. Three places under `## Out of scope` in `skills/ask-team/templates/review-brief.md`.
+     1. The line for passages the owner froze.
+     2. The paragraph that starts "Listing other work".
+     3. The last line, which keeps those paragraphs while a passage is frozen.
   3. The `### Findings in two rounds` line of `skills/ask-team/templates/review-comment.md`.
   4. Step 1's sentence on listing other work, and step 5's sentence on a finding that waits for a freeze ruling, in `skills/ask-team/SKILL.md`.
   5. The sentence that starts "From round 3 on" in [README.md](README.md)'s `### ask-team` section.
