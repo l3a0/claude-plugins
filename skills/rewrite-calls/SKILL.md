@@ -50,7 +50,7 @@ Run the steps in this order, from the root of the repository being changed. `<th
    uv run --no-project --python '>=3.12' python <this skill>/scripts/check_strings.py src/app/*.py
    ```
 
-6. **Run the changed files' tests, then let CI run the rest.** Run the tests of the files the rewrite changed. The rewrite can leave an import missing, such as the `Alarm` the template names, and only the linter and the tests see that. Push, and read CI's run of the whole suite, `ruff check` and `ruff format --check`, rather than running them on the laptop first, since CI runs them on every push. In a repository whose CI runs neither, run them here.
+6. **Leave the suite and the linter to CI.** Run any test the rewrite added or edited. The rewrite can leave an import missing, such as the `Alarm` the template names, and only the linter and the tests see that. Leave the whole suite, `ruff check` and `ruff format --check` to CI's run on the push that follows step 7, and read its result. Run each of them here that no CI job runs.
 7. **Search for calls the match missed.** The match is exact on the spelling, so a call through another name, such as `alerts = self._alerts` followed by `alerts.alarm(...)`, is not rewritten. Search for the bare method name, such as `rg -n '\.alarm\('`, and handle what is left.
 
 Each step leaves the tree in a state worth reading, so review `git diff` between steps rather than only at the end.

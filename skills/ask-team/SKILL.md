@@ -32,7 +32,7 @@ Each role is an agent in this plugin, launched with the Agent tool's `subagent_t
 
 The owner is not a role agent. The owner rules on what an issue reserves, merges, and switches anything to live.
 
-**The role agents edit nothing.** Each has Read, Grep, Glob and Bash. Bash lets a role run the test suite, a search or a small call that shows its claim, and it could also write a file, so the limit is an instruction in each agent file rather than a hook. Each role writes only to its own scratch folder, and mutates code only in a copy taken with `git archive`. The plugin's `hooks/board-guard.sh` confines only the board's agents, whose names start with `l3a0:board-`, so it neither blocks nor watches a team agent.
+**The role agents edit nothing.** Each has Read, Grep, Glob and Bash. Bash lets a role run a test, a search or a small call that shows its claim, and it could also write a file, so the limit is an instruction in each agent file rather than a hook. Each role writes only to its own scratch folder, and mutates code only in a copy taken with `git archive`. The plugin's `hooks/board-guard.sh` confines only the board's agents, whose names start with `l3a0:board-`, so it neither blocks nor watches a team agent.
 
 ## What goes to the board instead
 
@@ -169,7 +169,7 @@ For a plan audit, a surviving finding goes on the issue, because the build sessi
 
 ### 6. Post and price
 
-Post one comment on the pull request or issue whose first line is the review heading the repository's build board reads, which the `update-build-board` skill's moment 5 names. A final pull request comment headed `## Review complete`, posted after the last push, satisfies every board that skill knows. It holds four parts, except the closing comment `review-round.md` describes, which links the round's comment instead.
+Post one comment on the pull request or issue whose first line is the review heading the repository's build board reads, which the `update-build-board` skill's moment 5 names. A final pull request comment headed `## Review complete`, posted after the last push on a head whose CI checks have all settled green, satisfies every board that skill knows. It holds four parts, except the closing comment `review-round.md` describes, which links the round's comment instead.
 
 1. The roles and lenses seated, the anchor commit, and the charter's commit or its absence.
 2. What was found and fixed, one numbered line each, and for a fix that adds a new kind of record or stored state, which existing records it weighed and why each falls short, or the owner's ruling or request that asks for it.
