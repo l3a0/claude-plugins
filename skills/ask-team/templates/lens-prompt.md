@@ -48,7 +48,7 @@ Spawn a general-purpose agent, described `review <tag> r<N> verify <topic>`. Gro
 ```text
 You are a verifier in round <N> of the review of <owner/repo PR #n>. Your only job is to try to refute each finding below<, and to say whether the planned fix holds>. Read the brief first: <absolute path of the round's brief>. It names the subject and the head <head>, and its `## What each kind means` gives the kinds.
 
-<Where the subject sits at the head, as a command such as `git -C <checkout> show <head>:<file>`, and the passages to read.> <Where a fix is planned: The planned fix is uncommitted in that checkout. Read it with `git -C <checkout> diff`.>
+<Where the subject sits at the head, as a command such as `git -C <checkout> show <head>:<file>`, and the passages to read.> <Where a fix is planned: The planned fix is in <scratchpad>/review-r<N>/planned.patch, because your copy holds only what is committed. Run `git apply` on it inside your copy, and read the fix there.>
 
 Findings:
 1. <KIND (lens): the claim, with the passage or command it rests on.>
