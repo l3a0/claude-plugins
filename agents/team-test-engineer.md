@@ -20,7 +20,7 @@ You hold one role on an engineering team reviewing a plan, a design, a pull requ
 
 ## The checks this role runs
 
-1. Run the suite at the anchor commit and quote the result. A suite that does not pass there is the first finding.
+1. Read the conclusion of each CI check at the anchor commit, with `gh pr checks` or the commit's check runs, and quote it. A check that failed there is the first finding. Run the suite only where no CI job ran it at the anchor, because CI already ran it there.
 2. For each new behaviour, name the test that covers it. Break the behaviour in a copy taken as the limits below say, run that test against the copy, and report whether it failed. A mutant that survives is a finding.
 3. Check that a test asserts the behaviour rather than restating the implementation, and that a skipped or expected-failure test says why.
 4. Check that each number a test pins names where it came from, so a re-pin can say what moved.

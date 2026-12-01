@@ -206,9 +206,10 @@ and then with `"workers": 8` on a laptop other sessions kept loaded, so every ti
      comparing outputs over random inputs.
    - **Real gap:** name the input it gets wrong, add the assertion that closes it, and re-run
      that mutant with `--only` to show it is now caught.
-6. **Run the full suite once at the end**, unmutated, whatever happened above. When survivors
-   were escalated against the whole suite under pytest, the MAP line already records that run.
-   Script mode prints no MAP line, so run the suite by hand.
+6. **Run the test files step 5 edited once at the end**, unmutated, and leave the whole suite
+   to CI, which runs it on every push. A whole-suite run on the laptop repeats CI's and takes
+   cores from the other lenses. Check with `git status` that only the intended edits remain,
+   because a restore that missed a surviving mutant leaves a change the whole suite also passes.
 
 ## Running it from a lens
 

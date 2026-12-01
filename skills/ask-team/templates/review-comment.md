@@ -37,7 +37,7 @@ Round <N>, of `<anchor sha>`<, run together with the review of <companion links>
 
 ### Checks
 
-<The repository's checks run at the head the comment names, `<head sha>`, which is the fix commit unless a merge of the base sits on top of it, and what each printed, such as "`gen_team.py --check` passes, and `tests/test_board_guard.sh` passes 106 of 106".>
+<CI's checks on the head the comment names, `<head sha>`, which is the fix commit unless a merge of the base sits on top of it, with each one's conclusion, such as "board-guard-test and Plugin Security Scan passed", and the cause its log gives for any that failed. Then the checks CI cannot see that the session ran before pushing, and what each printed: the tests the fix added or edited, `removed_text.py`, `removed_tests.py`, and for a merge, the read of its diff against each parent.>
 
 ### Yield per lens
 
