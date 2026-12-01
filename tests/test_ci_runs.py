@@ -268,14 +268,16 @@ check('a pair is counted per job name', '2 pairs, 4 jobs, 1 did not succeed: 1 p
 
 # Text from GitHub in a row is escaped too.
 odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'),
-                             name='test\n0 jobs\u202e\U000e0100\xe9\u2028\u0301\x1f') | {'runner_name': 'r\u0301', 'conclusion': 'ok\x1f'},
+                             name='test\n0 jobs\u202e\U000e0100\xe9\u2028\u0301\x1f\u0100\U00010000\r') | {'runner_name': 'r\u0301', 'conclusion': 'ok\x1f'},
                          never(812, T('09:00:01'), T('09:15:01'), name='lint')]}
 found = answers([run(81, 'push\x1f', 'h', T('09:00:00'), branch='b\tx')
                  | {'headSha': '\x1b' + 'h' * 39, 'createdAt': T('09:00:00') + '\x1f'}], odd, key=DAY)
 found[notes_key(812)] = [{'annotation_level': 'warn\u0301', 'message': 'm'}]
 out, code, calls = main_out(BASE + ['--annotations'], found)
-check('a job name or branch with characters outside printable ASCII stays on its own row',
-      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', '\\x1bhhhhhh', 'test\\n0 jobs\\u202e\\U000e0100\\xe9\\u2028\\u0301\\x1f'])
+# U+0100 and U+10000 sit on the edges where the escape's form changes, so \\x100 or \\u10000 would read as two characters.
+check('a job name, branch or commit with characters outside printable ASCII stays on its own row',
+      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', '\\x1bhhhhhh',
+                                               'test\\n0 jobs\\u202e\\U000e0100\\xe9\\u2028\\u0301\\x1f\\u0100\\U00010000\\r'])
 check('a run\'s creation time and event print escaped too',
       out.splitlines()[1].split('\t')[0] == T('09:00:00') + '\\x1f' and out.splitlines()[1].split('\t')[3] == 'push\\x1f')
 check('a runner name, a conclusion and a note\'s level print escaped too',
@@ -344,6 +346,8 @@ try:
     stopped = ''
 except SystemExit as stop:
     stopped = str(stop.code)
+except Exception as error:
+    stopped = type(error).__name__
 finally:
     ci_runs.subprocess.run = real_run
 check('gh\'s error text and the call print escaped', stopped == 'gh api x\\ty failed: HTTP 404\\n80 jobs\\x1b[2K')

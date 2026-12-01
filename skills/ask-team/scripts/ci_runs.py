@@ -101,7 +101,7 @@ def gh(*args):
 
 
 def clean(text):
-    """Return text from GitHub in printable ASCII, with every other character written as an escape.
+    """Return text in printable ASCII, with every other character written as an escape.
 
     A list of invisible or reordering characters never ends, so everything outside printable ASCII is escaped. A
     backslash is doubled, so an escape and the same characters in the text never look alike.
