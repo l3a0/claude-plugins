@@ -224,6 +224,7 @@ check('--annotations prints a note under its own job, with control characters es
       lines[2] == '\tfailure: ' + NOTE + '\\x1b[2K\\nForged row\\tx\\x7f\\\\n')
 rerun = next(i for i, line in enumerate(lines) if line.split('\t')[1:3] == ['31', '2'])
 check('--annotations prints a rerun\'s note under that rerun', lines[rerun + 1] == '\tfailure: ' + NOTE)
+check('a job with fewer than 100 notes says nothing about more', 'more annotations may exist' not in out)
 check('no text from GitHub adds a row', sum(line.startswith('2026-12-01T') for line in lines) == 24)
 
 # A window from --after: GitHub is asked for it, and the script keeps only runs inside it.
@@ -237,6 +238,22 @@ out, code, calls = main_out(BASE, answers(key=DAY))
 check('with no window the whole day counts', calls[0] == DAY and '5 pairs, 10 jobs' in out
       and 'Pairs that lost no job, one, both: 2, 2, 1.' in out)
 
+# A job copied into a later attempt is a copy even when it never started, since its times match all the same.
+copied = {jobs_key(102, 1): [ran(1031, T('09:00:01'), T('09:00:02'), T('09:00:10'), conclusion='failure'),
+                             job(1032, 'lint', T('09:00:01'), None, T('09:00:05'), None, 'cancelled', 0)],
+          jobs_key(102, 2): [ran(1041, T('09:10:01'), T('09:10:02'), T('09:10:10')),
+                             job(1042, 'lint', T('09:10:01'), None, T('09:00:05'), None, 'cancelled', 0)]}
+out, code, calls = main_out(BASE, answers([run(102, 'push', 'n', T('09:00:00'), attempt=2)], copied, key=DAY))
+check('a copied job with no start time is left out too', '1 jobs copied into a later attempt' in out
+      and '3 jobs, 0 still pending' in out)
+
+# A skipped job is in no pair, so its partner from the other event counts as lone.
+half = {jobs_key(84, 1): [skipped(841, T('09:00:01'), name='test')],
+        jobs_key(85, 1): [ran(851, T('09:00:02'), T('09:00:03'), T('09:00:10'))]}
+out, code, calls = main_out(BASE, answers([run(84, 'push', 'p', T('09:00:00')),
+                                           run(85, 'pull_request', 'p', T('09:00:01'))], half, key=DAY))
+check('a skipped job leaves its partner lone', '0 pairs, 0 jobs' in out and '1 lone jobs' in out)
+
 # A pair is counted per job name, so a workflow with two jobs gives two pairs per commit.
 two = {
     jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10')),
@@ -249,10 +266,12 @@ out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00')),
 check('a pair is counted per job name', '2 pairs, 4 jobs, 1 did not succeed: 1 push and 0 pull_request.' in out)
 
 # Text from GitHub in a row is escaped too.
-odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'), name='test\n0 jobs\u202e')]}
+odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'),
+                             name='test\n0 jobs\u202e\U000e0100\xe9\u2028')]}
 out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00'), branch='b\tx')], odd, key=DAY))
 check('a job name or branch with control characters stays on its own row',
-      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs\\u202e'])
+      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs\\u202e\\U000e0100\\xe9\\u2028'])
+check('every printed character is printable ASCII, or a tab or newline', all(c in '\t\n' or 32 <= ord(c) < 127 for c in out))
 
 # The window's last second is in it, a neutral job counts as skipped, and a job with 100 notes says more may exist.
 edge = {jobs_key(83, 1): [ran(831, T('17:59:59'), T('18:00:01'), T('18:00:10')),
@@ -281,12 +300,17 @@ out, code, calls = main_out(BASE, paged)
 check('it stops when an attempt\'s answer gives no total', code and 'are all of them' in str(code))
 for bad, said in ((['--date', '2026-13-01'], 'bad --date'),
                   (['--date', '2026-12-01', '--before', '25:00'], 'bad --date'),
-                  (['--date', '2026-12-01', '--after', '9:00', '--before', '13:00'], 'two digits'),
                   (['--date', '2026-12-01', '--after', '16:00', '--before', '16:00'], 'the window is empty'),
                   (['--date', '2026-12-01', '--before', '00:00'], 'the window is empty')):
     out, code, calls = main_out([REPO, '--workflow', WORKFLOW] + bad, answers())
     check(f'it refuses {" ".join(bad)} before calling gh', code and said in str(code) and not calls)
-for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x', '-X/DELETE', '../..', 'o/..', 'o/.', 'a/b\n'):
+out, code, calls = main_out(BASE + ['--after', '9:30', '--before', '10:00'],
+                            answers(key=listing('2026-12-01T09:30:00Z..2026-12-01T09:59:59Z')))
+check('a one-digit hour makes the same window as two digits', code == 0 and calls[0][7].startswith('2026-12-01T09:30:00Z'))
+out, code, calls = main_out(['octocat_acme/r'] + BASE[1:], {}, fallback=lambda args: [])
+check('an owner with an underscore, as an Enterprise Managed Users login has, is accepted',
+      calls and calls[0][3] == 'octocat_acme/r')
+for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x', '-X/DELETE', '../..', 'o/..', 'o/.', 'a/b\n', '../x', 'o/r\xe9'):
     with contextlib.redirect_stderr(io.StringIO()):
         out, code, calls = main_out([repo] + BASE[1:], answers())
     # argparse itself refuses a repository that starts with a dash, as an option it does not know, with exit 2.

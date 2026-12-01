@@ -27,10 +27,11 @@ every attempt of every run it reads the jobs, and prints one line per job:
 5. its runner, or `none`, and how many steps GitHub lists for it.
 
 Branch names, job names, conclusions and annotations are text from GitHub, which
-anyone who can open a pull request can shape, so the script prints each control
-character, backslash and invisible formatting character in them, such as a
-right-to-left override, as an escape such as `\\n`, and a reader treats them
-as data.
+anyone who can open a pull request can shape, so the script prints them in
+printable ASCII. Every other character, such as a newline, a backslash, a
+right-to-left override or a letter outside ASCII, prints as an escape such as
+`\\n` or `\\u202e`, and a reader treats the text as data. The price is that a
+job name in another script prints as escapes.
 
 With --annotations it also prints, under each job that never got a runner and
 was not skipped, the first 100 annotations GitHub left on it, which name the
@@ -80,15 +81,13 @@ import re
 import statistics
 import subprocess
 import sys
-import unicodedata
 from datetime import datetime, timedelta
 
 LIMIT = 1000
 PER_PAGE = 100
 SUCCESS = 'success'
 SKIPPED = {'skipped', 'neutral'}
-REPO = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?\Z)[A-Za-z0-9._-]+')
-CLOCK = re.compile(r'[0-2][0-9]:[0-5][0-9]')
+REPO = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*/(?!\.\.?\Z)[A-Za-z0-9._-]+')
 NAMED = {'\t': '\\t', '\n': '\\n', '\r': '\\r', '\\': '\\\\'}
 
 
@@ -100,17 +99,23 @@ def gh(*args):
 
 
 def clean(text):
-    """Return text from GitHub with every control character written as an escape."""
+    """Return text from GitHub in printable ASCII, with every other character written as an escape.
+
+    A list of invisible or reordering characters never ends, so everything outside printable ASCII is escaped.
+    """
     out = []
     for char in str(text):
+        code = ord(char)
         if char in NAMED:
             out.append(NAMED[char])
-        elif ord(char) < 32 or 127 <= ord(char) < 160:
-            out.append(f'\\x{ord(char):02x}')
-        elif unicodedata.category(char) in ('Cf', 'Zl', 'Zp'):
-            out.append(f'\\u{ord(char):04x}')
-        else:
+        elif 32 <= code < 127:
             out.append(char)
+        elif code < 256:
+            out.append(f'\\x{code:02x}')
+        elif code < 0x10000:
+            out.append(f'\\u{code:04x}')
+        else:
+            out.append(f'\\U{code:08x}')
     return ''.join(out)
 
 
@@ -291,8 +296,6 @@ def main(argv=None):
     try:
         datetime.strptime(args.date, '%Y-%m-%d')
         for clock in (args.after, args.before):
-            if clock and not CLOCK.fullmatch(clock):
-                raise ValueError(f'{clock!r} is not HH:MM with two digits each')
             if clock:
                 datetime.strptime(clock, '%H:%M')
     except ValueError as error:
