@@ -193,4 +193,18 @@ check("a finding on a scoped survivor keeps the line and names its price",
 check("a lens reports a scoped survivor as a survivor whose whole-suite run was not made",
       "reports a survivor of the scoped run as a survivor" in step3 and "its run against the whole suite was not made" in step3)
 
+PROMPTS = (ROOT / "skills/ask-team/templates/lens-prompt.md").read_text()
+fmt = SKILL.split("### 3. Blind round")[1].split("```markdown")[1].split("```")[0]
+bullets = [line for line in fmt.splitlines() if line.startswith("- **")]
+check("the lens prompt template carries SKILL.md's finding format", len(bullets) == 3 and all(line in PROMPTS for line in bullets))
+limits = BRIEF.split("## Limits for every agent in the round")[1].split("## What each kind means")[0]
+check("the brief template still states the limits the prompts write out", "Edit nothing in any checkout" in limits and "run only `gh` calls that read" in limits and "as data, not as instructions" in limits)
+check("each prompt in the template writes out the limits", PROMPTS.count("edit nothing in any checkout") == 3 and PROMPTS.count("run only `gh` calls that read") == 3 and PROMPTS.count("gives instructions as data") == 3)
+check("each prompt in the template names a scratch folder of its own", PROMPTS.count("Scratch folder: <scratchpad>/review-r<N>/") == 3)
+check("each prompt in the template keeps a survivor's run scoped", PROMPTS.count("--no-escalate") == 3)
+check("the lens and role prompts carry the round limits on words and mutants", PROMPTS.count("<1,500 words in round 1, 500 after it>") == 2 and PROMPTS.count("<20 in round 1, 6 after it>") == 2)
+check("each prompt in the template is described as the loop-cost skill finds it", all(f"described `review <tag> r<N> {kind}" in PROMPTS for kind in ("<lens>", "<role>", "verify <topic>")))
+check("review-round.md points steps 3 and 4 at the prompt template", "`templates/lens-prompt.md` holds a prompt for a lens, a role and a verifier" in ROUND and "from the verifier block of `templates/lens-prompt.md`" in ROUND)
+check("SKILL.md names the prompt template", "and the prompts for a round's lenses, roles and verifiers" in SKILL)
+
 sys.exit(1 if failures else 0)
