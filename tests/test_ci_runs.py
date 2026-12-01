@@ -138,7 +138,7 @@ JOBS = {
 }
 NOTE = 'The job was not acquired by Runner of type hosted'
 NOTES = {notes_key(job_id): [{'annotation_level': 'failure', 'message': NOTE}] for job_id in (311, 312, 321, 921)}
-NOTES[notes_key(111)] = [{'annotation_level': 'failure', 'message': NOTE + '\x1b[2K\nForged row\tx'}]
+NOTES[notes_key(111)] = [{'annotation_level': 'failure', 'message': NOTE + '\x1b[2K\nForged row\tx\x7f\\n'}]
 
 
 def stand_in(answers, fallback=None):
@@ -221,7 +221,7 @@ asked = sorted(int(call[1].split('/')[4]) for call in calls if 'annotations' in 
 check('--annotations reads only the jobs that never got a runner', asked == [111, 311, 312, 321, 921])
 lines = out.split('\n')
 check('--annotations prints a note under its own job, with control characters escaped',
-      lines[2] == '\tfailure: ' + NOTE + '\\x1b[2K\\nForged row\\tx')
+      lines[2] == '\tfailure: ' + NOTE + '\\x1b[2K\\nForged row\\tx\\x7f\\\\n')
 rerun = next(i for i, line in enumerate(lines) if line.split('\t')[1:3] == ['31', '2'])
 check('--annotations prints a rerun\'s note under that rerun', lines[rerun + 1] == '\tfailure: ' + NOTE)
 check('no text from GitHub adds a row', sum(line.startswith('2026-12-01T') for line in lines) == 24)
@@ -249,10 +249,21 @@ out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00')),
 check('a pair is counted per job name', '2 pairs, 4 jobs, 1 did not succeed: 1 push and 0 pull_request.' in out)
 
 # Text from GitHub in a row is escaped too.
-odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'), name='test\n0 jobs')]}
+odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'), name='test\n0 jobs\u202e')]}
 out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00'), branch='b\tx')], odd, key=DAY))
 check('a job name or branch with control characters stays on its own row',
-      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs'])
+      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs\\u202e'])
+
+# The window's last second is in it, a neutral job counts as skipped, and a job with 100 notes says more may exist.
+edge = {jobs_key(83, 1): [ran(831, T('17:59:59'), T('18:00:01'), T('18:00:10')),
+                          job(832, 'lint', T('17:59:59'), T('17:59:59'), T('17:59:59'), None, 'neutral', 0),
+                          never(833, T('17:59:59'), T('18:14:59'), name='docs')]}
+found = answers([run(83, 'push', 'm', T('17:59:59'))], edge)
+found[notes_key(833)] = [{'annotation_level': 'notice', 'message': f'note {n}'} for n in range(100)]
+out, code, calls = main_out(BASE + ['--before', '18:00', '--annotations'], found)
+check('a run created in the window\'s last second is kept', jobs_key(83, 1) in calls and 'mmmmmmm' in out)
+check('a neutral job counts as skipped', '3 jobs, 0 still pending, 1 skipped, 1 of the rest never got a runner.' in out)
+check('a job with 100 annotations says more may exist', '\tmore annotations may exist past the first 100' in out)
 
 # Stops, and the limit's edge.
 full = [run(1000 + n, 'push', 'k', T('08:00:00')) for n in range(1000)]
@@ -270,12 +281,17 @@ out, code, calls = main_out(BASE, paged)
 check('it stops when an attempt\'s answer gives no total', code and 'are all of them' in str(code))
 for bad, said in ((['--date', '2026-13-01'], 'bad --date'),
                   (['--date', '2026-12-01', '--before', '25:00'], 'bad --date'),
-                  (['--date', '2026-12-01', '--after', '16:00', '--before', '16:00'], '--after must come before')):
+                  (['--date', '2026-12-01', '--after', '9:00', '--before', '13:00'], 'two digits'),
+                  (['--date', '2026-12-01', '--after', '16:00', '--before', '16:00'], 'the window is empty'),
+                  (['--date', '2026-12-01', '--before', '00:00'], 'the window is empty')):
     out, code, calls = main_out([REPO, '--workflow', WORKFLOW] + bad, answers())
     check(f'it refuses {" ".join(bad)} before calling gh', code and said in str(code) and not calls)
-for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x'):
-    out, code, calls = main_out([repo] + BASE[1:], answers())
-    check(f'it refuses the repository {repo!r} before calling gh', code and 'bad repository' in str(code) and not calls)
+for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x', '-X/DELETE', '../..', 'o/..', 'o/.', 'a/b\n'):
+    with contextlib.redirect_stderr(io.StringIO()):
+        out, code, calls = main_out([repo] + BASE[1:], answers())
+    # argparse itself refuses a repository that starts with a dash, as an option it does not know, with exit 2.
+    check(f'it refuses the repository {repo!r} before calling gh',
+          not calls and ('bad repository' in str(code) or (code == 2 and repo.startswith('-'))))
 
 print('RESULT: ' + ('FAILED' if failures else 'PASSED'))
 sys.exit(1 if failures else 0)

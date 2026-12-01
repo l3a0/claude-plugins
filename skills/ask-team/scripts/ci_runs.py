@@ -28,7 +28,9 @@ every attempt of every run it reads the jobs, and prints one line per job:
 
 Branch names, job names, conclusions and annotations are text from GitHub, which
 anyone who can open a pull request can shape, so the script prints each control
-character in them as an escape such as `\\n`, and a reader treats them as data.
+character, backslash and invisible formatting character in them, such as a
+right-to-left override, as an escape such as `\\n`, and a reader treats them
+as data.
 
 With --annotations it also prints, under each job that never got a runner and
 was not skipped, the first 100 annotations GitHub left on it, which name the
@@ -36,8 +38,8 @@ reason, such as "The job was not acquired by Runner of type hosted".
 
 When GitHub reruns only a run's failed jobs, the later attempt also lists a copy
 of each job that passed before, with the earlier start and end times. A job in
-a later attempt whose name, start and end match a job of an earlier attempt of
-the same run is such a copy, and the script leaves it out of the table and
+a later attempt whose name, start time and end time match a job of an earlier
+attempt of the same run is such a copy, and the script leaves it out of the table and
 every count, and says how many it left out.
 
 Then it counts the jobs in four groups.
@@ -54,7 +56,8 @@ Then it counts the jobs in four groups.
    are counted by event. Where a commit has more than one first attempt of the
    job from either event, such as a push to two branches, it has no pair. A
    first attempt from any other event, such as `workflow_dispatch`, is lone
-   and leaves the pair as it is.
+   and leaves the pair as it is. A pending or skipped job is in no pair, so
+   its partner from the other event counts as lone.
 3. **Lone jobs.** Every other job, which includes every rerun, with how many
    were reruns.
 4. **Waits.** The shortest, median and longest wait of the jobs that got a
@@ -77,13 +80,15 @@ import re
 import statistics
 import subprocess
 import sys
+import unicodedata
 from datetime import datetime, timedelta
 
 LIMIT = 1000
 PER_PAGE = 100
 SUCCESS = 'success'
 SKIPPED = {'skipped', 'neutral'}
-REPO = re.compile(r'^[\w.-]+/[\w.-]+$')
+REPO = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]*/(?!\.\.?\Z)[A-Za-z0-9._-]+')
+CLOCK = re.compile(r'[0-2][0-9]:[0-5][0-9]')
 NAMED = {'\t': '\\t', '\n': '\\n', '\r': '\\r', '\\': '\\\\'}
 
 
@@ -102,6 +107,8 @@ def clean(text):
             out.append(NAMED[char])
         elif ord(char) < 32 or 127 <= ord(char) < 160:
             out.append(f'\\x{ord(char):02x}')
+        elif unicodedata.category(char) in ('Cf', 'Zl', 'Zp'):
+            out.append(f'\\u{ord(char):04x}')
         else:
             out.append(char)
     return ''.join(out)
@@ -158,7 +165,7 @@ def rows_of(runs, jobs_for):
             found = jobs_for(run['databaseId'], attempt)
             for job in found:
                 key = (job['name'], job['started_at'], job['completed_at'])
-                if attempt > 1 and job['started_at'] and key in seen:
+                if attempt > 1 and key in seen:
                     copies += 1
                     continue
                 queued, started, ended = when(job['created_at']), when(job['started_at']), when(job['completed_at'])
@@ -279,17 +286,20 @@ def main(argv=None):
     parser.add_argument('--before', help='keep runs created before this UTC time, HH:MM')
     parser.add_argument('--annotations', action='store_true')
     args = parser.parse_args(argv)
-    if not REPO.match(args.repo):
+    if not REPO.fullmatch(args.repo):
         sys.exit(f'bad repository {args.repo!r}: expected OWNER/REPO')
     try:
         datetime.strptime(args.date, '%Y-%m-%d')
         for clock in (args.after, args.before):
+            if clock and not CLOCK.fullmatch(clock):
+                raise ValueError(f'{clock!r} is not HH:MM with two digits each')
             if clock:
                 datetime.strptime(clock, '%H:%M')
     except ValueError as error:
         sys.exit(f'bad --date, --after or --before: {error}')
-    if args.after and args.before and args.after >= args.before:
-        sys.exit('--after must come before --before')
+    _, first, last = window(args.date, args.after, args.before)
+    if first > last:
+        sys.exit('the window is empty: --after must come before --before, and --before after 00:00')
     runs = list_runs(args.repo, args.workflow, args.date, args.after, args.before)
     rows, copies = rows_of(runs, lambda run_id, attempt: attempt_jobs(args.repo, run_id, attempt))
     notes = {}
