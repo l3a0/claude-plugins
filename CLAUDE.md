@@ -118,6 +118,15 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   5. The sentence that starts "From round 3 on" in [README.md](README.md)'s `### ask-team` section.
 
   `tests/test_ask_team_links.py` holds the wording in each, so a change to one changes a test too.
+- **The cut of a passage that drew findings in two rounds running to the plain action** is stated in six places. So a change to when the cut fires, what it keeps, what a later fix may add, or who checks it is checked against all six. [PR #134](https://github.com/l3a0/claude-plugins/pull/134) added the rule and named this entry as a follow-up.
+  1. Step 5 of `skills/ask-team/review-round.md`, in the two paragraphs that start "Where one passage of the subject" and "A passage this cut has already made plain". The same step's paragraph that starts "From round 2 on, before editing" lists such a passage, and the move paragraph's sentence that starts "With no answer" names the cut.
+  2. Step 1's sentence that starts "Where step 5 cut the passage to the plain action", in the same file.
+  3. Step 4's paragraph that starts "Where the session weighs cutting", in the same file: its first sentence's clause on a cut to the plain action, and its sentence that starts "For a cut to the plain action".
+  4. In `skills/ask-team/SKILL.md`, step 4's sentence on what `review-round.md`'s step 4 adds, and step 5's list of fixes that keep to `review-round.md`'s step 5.
+  5. The `### Findings in two rounds` line of `skills/ask-team/templates/review-comment.md`.
+  6. The three sentences that start "A passage that drew a must-fix or a should-fix in two rounds running" in [README.md](README.md)'s `### ask-team` section.
+
+  `agents/team-risk-engineer.md` is not a seventh place, because the cut paragraph links to its checks rather than restating them. `tests/test_ask_team_links.py` holds the main sentences of each of the six places, so a change to one of those changes a test too.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
