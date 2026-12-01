@@ -128,7 +128,7 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 
   `agents/team-risk-engineer.md` is not a seventh place, because the cut paragraph links to its checks rather than restating them. `tests/test_ask_team_links.py` holds the main sentences of each of the six places, so a change to one of those changes a test too.
 - **The `ci_runs.py` command and what it covers** are stated in four places. So a change to its options, to how the workflow name is quoted, or to what it covers is checked against every passage below. Round 1 of the review of [PR #141](https://github.com/l3a0/claude-plugins/pull/141) found two of them quoting the workflow name differently.
-  1. In `skills/ask-team/scripts/ci_runs.py`'s docstring, its opening line, which `--help` also prints, the `Usage:` line, the paragraph that starts "A claim about CI", and the **Pairs.** item in the list after the line "Then it counts the jobs in four groups".
+  1. `skills/ask-team/scripts/ci_runs.py` itself: its whole docstring and its options' `help` text.
   2. Item 4 of step 4 in `skills/ask-team/SKILL.md`.
   3. The sentence in step 1 of `skills/ask-team/review-round.md` that starts "Where the subject makes a claim about CI runs".
   4. The facts line in `skills/ask-team/templates/review-brief.md` that starts "<Where the subject makes a claim about CI runs".
