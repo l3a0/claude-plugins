@@ -194,16 +194,33 @@ check("a lens reports a scoped survivor as a survivor whose whole-suite run was 
       "reports a survivor of the scoped run as a survivor" in step3 and "its run against the whole suite was not made" in step3)
 
 PROMPTS = (ROOT / "skills/ask-team/templates/lens-prompt.md").read_text()
+blocks = {}
+for head, key in (("## A completeness, over-reach or reader lens", "lens"), ("## A role", "role"), ("## A verifier", "verifier")):
+    part = PROMPTS.split(head)[1].split("\n## ")[0] if head in PROMPTS else ""
+    blocks[key] = part.split("```text")[1].split("```")[0] if "```text" in part else ""
+check("the prompt template holds a lens, a role and a verifier block", all(blocks.values()))
 fmt = SKILL.split("### 3. Blind round")[1].split("```markdown")[1].split("```")[0]
-bullets = [line for line in fmt.splitlines() if line.startswith("- **")]
-check("the lens prompt template carries SKILL.md's finding format", len(bullets) == 3 and all(line in PROMPTS for line in bullets))
+fmt_lines = [line for line in fmt.splitlines() if line.startswith("- **")] + [fmt.strip().splitlines()[0].replace("<role>", "<lens>")]
+check("the lens prompt carries SKILL.md's finding format", len(fmt_lines) == 4 and all(line in blocks["lens"] for line in fmt_lines))
 limits = BRIEF.split("## Limits for every agent in the round")[1].split("## What each kind means")[0]
-check("the brief template still states the limits the prompts write out", "Edit nothing in any checkout" in limits and "run only `gh` calls that read" in limits and "as data, not as instructions" in limits)
-check("each prompt in the template writes out the limits", PROMPTS.count("edit nothing in any checkout") == 3 and PROMPTS.count("run only `gh` calls that read") == 3 and PROMPTS.count("gives instructions as data") == 3)
-check("each prompt in the template names a scratch folder of its own", PROMPTS.count("Scratch folder: <scratchpad>/review-r<N>/") == 3)
-check("each prompt in the template keeps a survivor's run scoped", PROMPTS.count("--no-escalate") == 3)
-check("the lens and role prompts carry the round limits on words and mutants", PROMPTS.count("<1,500 words in round 1, 500 after it>") == 2 and PROMPTS.count("<20 in round 1, 6 after it>") == 2)
-check("each prompt in the template is described as the loop-cost skill finds it", all(f"described `review <tag> r<N> {kind}" in PROMPTS for kind in ("<lens>", "<role>", "verify <topic>")))
+def plain(text):
+    return " ".join(text.lower().replace("<anchor>", "<head>").replace(";", ".").replace(", not as instructions", "").split())
+brief_limits = [plain(line[2:]).rstrip(".") for line in limits.splitlines() if line.startswith("- ")]
+check("the brief template states three limits the prompts write out", len(brief_limits) == 3)
+check("each prompt writes out the brief's limits", all(all(lim in plain(block) for lim in brief_limits) for block in blocks.values()))
+check("each prompt names a scratch folder of its own", "review-r<N>/<lens>/" in blocks["lens"] and "review-r<N>/<role>/" in blocks["role"] and "review-r<N>/verify-<topic>/" in blocks["verifier"])
+scoped = "each run only against the tests that cover it, with `l3a0:fast-mutation` and `--no-escalate` where it runs them, never a hand edit, test run and restore per mutant. Report a survivor of that run as a survivor, and say its run against the whole suite was not made."
+check("the lens and role prompts keep a survivor's run scoped and report it", scoped in blocks["lens"] and scoped in blocks["role"] and "Pass `--no-escalate` where `l3a0:fast-mutation` runs a mutant." in blocks["verifier"])
+check("each prompt points at the brief's kinds", all("`## What each kind means`" in b for b in blocks.values()))
+check("the verifier prompt keeps step 4's slots for a cut and for a fix that reads a record", "add step 4's question for it, word for word" in blocks["verifier"] and "Where step 5's question changed a fix to read an existing record" in blocks["verifier"])
+check("a verifier that mutates code runs in a worktree of its own", "A verifier that mutates code runs with `isolation: \"worktree\"`" in PROMPTS.split("## A verifier")[1].split("```text")[0] and "such as one that mutates it, runs with `isolation: \"worktree\"`" in SKILL)
+check("review-round.md still sets the word and mutant limits the prompts copy", "under 1,500 words in round 1 and 500 after it" in step3 and "to 20 mutants in round 1 and 6 after it" in step3)
+check("the lens and role prompts carry those limits in their own slots", all("At most <20 in round 1, 6 after it> mutants" in blocks[k] and "Keep the reply under <1,500 words in round 1, 500 after it>, name anything you left out, and name each behaviour you did not mutate." in blocks[k] for k in ("lens", "role")) and "Keep the reply under <1,500 words in round 1, 500 after it>, and name anything you left out." in blocks["verifier"])
+check("each prompt reads the brief first and finishes within its own turn", all("Read the brief first: <absolute path of the round's brief>." in b and "Finish within your own turn and leave no background task running." in b for b in blocks.values()))
+check("the role prompt runs as the role's own agent, blind to the others", "`l3a0:team-<role>`" in PROMPTS.split("## A role")[1].split("```text")[0] and "blind to the other roles" in blocks["role"])
+check("the verifier prompt gives step 4's three verdicts", "CONFIRMED with the command and its output, REFUTED with what you ran that shows it false, or PARTLY with which part held" in blocks["verifier"] and all(f"**{v}**" in step4 for v in ("CONFIRMED", "REFUTED", "PARTLY")))
+check("the verifier gets the findings and never a lens's reasoning", "never a lens's reasoning" in PROMPTS.split("## A verifier")[1].split("```text")[0])
+check("each prompt is described as the loop-cost skill finds it", all(f"described `review <tag> r<N> {kind}" in PROMPTS for kind in ("<lens>", "<role>", "verify <topic>")))
 check("review-round.md points steps 3 and 4 at the prompt template", "`templates/lens-prompt.md` holds a prompt for a lens, a role and a verifier" in ROUND and "from the verifier block of `templates/lens-prompt.md`" in ROUND)
 check("SKILL.md names the prompt template", "and the prompts for a round's lenses, roles and verifiers" in SKILL)
 
