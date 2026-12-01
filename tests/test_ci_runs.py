@@ -267,10 +267,16 @@ check('a pair is counted per job name', '2 pairs, 4 jobs, 1 did not succeed: 1 p
 
 # Text from GitHub in a row is escaped too.
 odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'),
-                             name='test\n0 jobs\u202e\U000e0100\xe9\u2028')]}
-out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00'), branch='b\tx')], odd, key=DAY))
-check('a job name or branch with control characters stays on its own row',
-      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs\\u202e\\U000e0100\\xe9\\u2028'])
+                             name='test\n0 jobs\u202e\U000e0100\xe9\u2028\u0301\x1f') | {'runner_name': 'r\u0301', 'conclusion': 'ok\x1f'},
+                         never(812, T('09:00:01'), T('09:15:01'), name='lint')]}
+found = answers([run(81, 'push', 'h', T('09:00:00'), branch='b\tx')], odd, key=DAY)
+found[notes_key(812)] = [{'annotation_level': 'warn\u0301', 'message': 'm'}]
+out, code, calls = main_out(BASE + ['--annotations'], found)
+check('a job name or branch with characters outside printable ASCII stays on its own row',
+      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs\\u202e\\U000e0100\\xe9\\u2028\\u0301\\x1f'])
+check('a runner name, a conclusion and a note\'s level print escaped too',
+      out.splitlines()[1].split('\t')[7] == 'ok\\x1f' and out.splitlines()[1].split('\t')[9] == 'r\\u0301'
+      and '\twarn\\u0301: m' in out)
 check('every printed character is printable ASCII, or a tab or newline', all(c in '\t\n' or 32 <= ord(c) < 127 for c in out))
 
 # The window's last second is in it, a neutral job counts as skipped, and a job with 100 notes says more may exist.
@@ -279,10 +285,15 @@ edge = {jobs_key(83, 1): [ran(831, T('17:59:59'), T('18:00:01'), T('18:00:10')),
                           never(833, T('17:59:59'), T('18:14:59'), name='docs')]}
 found = answers([run(83, 'push', 'm', T('17:59:59'))], edge)
 found[notes_key(833)] = [{'annotation_level': 'notice', 'message': f'note {n}'} for n in range(100)]
+edge[jobs_key(83, 1)].append(never(834, T('17:59:59'), T('18:14:59'), name='lint2'))
+found[jobs_key(83, 1)] = wrap(edge[jobs_key(83, 1)])
+found[notes_key(834)] = [{'annotation_level': 'notice', 'message': f'other {n}'} for n in range(99)]
 out, code, calls = main_out(BASE + ['--before', '18:00', '--annotations'], found)
 check('a run created in the window\'s last second is kept', jobs_key(83, 1) in calls and 'mmmmmmm' in out)
-check('a neutral job counts as skipped', '3 jobs, 0 still pending, 1 skipped, 1 of the rest never got a runner.' in out)
-check('a job with 100 annotations says more may exist', '\tmore annotations may exist past the first 100' in out)
+check('a neutral job counts as skipped', '4 jobs, 0 still pending, 1 skipped, 2 of the rest never got a runner.' in out)
+check('a job with 100 annotations says more may exist, and one with 99 does not',
+      out.count('\tmore annotations may exist past the first 100') == 1
+      and out.index('more annotations may exist') < out.index('other 0'))
 
 # Stops, and the limit's edge.
 full = [run(1000 + n, 'push', 'k', T('08:00:00')) for n in range(1000)]
@@ -310,7 +321,7 @@ check('a one-digit hour makes the same window as two digits', code == 0 and call
 out, code, calls = main_out(['octocat_acme/r'] + BASE[1:], {}, fallback=lambda args: [])
 check('an owner with an underscore, as an Enterprise Managed Users login has, is accepted',
       calls and calls[0][3] == 'octocat_acme/r')
-for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x', '-X/DELETE', '../..', 'o/..', 'o/.', 'a/b\n', '../x', 'o/r\xe9'):
+for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x', '-X/DELETE', '../..', 'o/..', 'o/.', 'a/b\n', '../x', 'o/r\xe9', '_o/r'):
     with contextlib.redirect_stderr(io.StringIO()):
         out, code, calls = main_out([repo] + BASE[1:], answers())
     # argparse itself refuses a repository that starts with a dash, as an option it does not know, with exit 2.

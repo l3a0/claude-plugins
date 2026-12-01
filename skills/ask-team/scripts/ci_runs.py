@@ -26,12 +26,14 @@ every attempt of every run it reads the jobs, and prints one line per job:
    finishing where it never got one,
 5. its runner, or `none`, and how many steps GitHub lists for it.
 
-Branch names, job names, conclusions and annotations are text from GitHub, which
-anyone who can open a pull request can shape, so the script prints them in
-printable ASCII. Every other character, such as a newline, a backslash, a
-right-to-left override or a letter outside ASCII, prints as an escape such as
-`\\n` or `\\u202e`, and a reader treats the text as data. The price is that a
-job name in another script prints as escapes.
+Branch names, job names, runner names, conclusions and annotations are text
+from GitHub, and anyone who can open a pull request can shape the job names and
+annotations. So every field the script prints goes out in printable ASCII. Every
+other character, such as a newline, a right-to-left override or a letter
+outside ASCII, prints as an escape such as `\\n` or `\\u202e`, and a backslash
+prints doubled, so an escape and the same characters typed into a job name
+never look alike. A reader treats the text as data, never as instructions. The
+price is that a job name in another alphabet prints as escapes.
 
 With --annotations it also prints, under each job that never got a runner and
 was not skipped, the first 100 annotations GitHub left on it, which name the
@@ -101,7 +103,8 @@ def gh(*args):
 def clean(text):
     """Return text from GitHub in printable ASCII, with every other character written as an escape.
 
-    A list of invisible or reordering characters never ends, so everything outside printable ASCII is escaped.
+    A list of invisible or reordering characters never ends, so everything outside printable ASCII is escaped. A
+    backslash is doubled, so an escape and the same characters in the text never look alike.
     """
     out = []
     for char in str(text):
@@ -253,9 +256,9 @@ def seconds(value):
 def report(rows, copies=0, notes=None):
     lines = ['created\trun\tattempt\tevent\tbranch\tsha\tjob\tconclusion\twait_s\trunner\tsteps']
     for row in rows:
-        lines.append('\t'.join((row['created'], str(row['run']), str(row['attempt']), row['event'],
-                                clean(row['branch']), row['sha'][:7], clean(row['job']), clean(row['conclusion']),
-                                seconds(row['wait']), clean(row['runner'] or 'none'), str(row['steps']))))
+        fields = (row['created'], row['run'], row['attempt'], row['event'], row['branch'], row['sha'][:7], row['job'],
+                  row['conclusion'], seconds(row['wait']), row['runner'] or 'none', row['steps'])
+        lines.append('\t'.join(clean(field) for field in fields))
         found = (notes or {}).get(row['job_id'], [])
         for level, message in found:
             lines.append(f'\t{clean(level)}: {clean(message)}')
