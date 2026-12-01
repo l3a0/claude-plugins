@@ -127,6 +127,13 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   6. The three sentences that start "A passage that drew a must-fix or a should-fix in two rounds running" in [README.md](README.md)'s `### ask-team` section.
 
   `agents/team-risk-engineer.md` is not a seventh place, because the cut paragraph links to its checks rather than restating them. `tests/test_ask_team_links.py` holds the main sentences of each of the six places, so a change to one of those changes a test too.
+- **The `ci_runs.py` command and what it covers** are stated in four places. So a change to its options, to how the workflow name is quoted, or to what it covers, which is one workflow in one UTC day with pairs only for a workflow that runs on both `push` and `pull_request`, is checked against all four. Round 1 of the review of [PR #141](https://github.com/l3a0/claude-plugins/pull/141) found two of them quoting the workflow name differently.
+  1. The `Usage:` line and the opening paragraphs of `skills/ask-team/scripts/ci_runs.py`'s docstring.
+  2. Item 4 of step 4 in `skills/ask-team/SKILL.md`.
+  3. The sentence in step 1 of `skills/ask-team/review-round.md` that starts "Where the subject makes a claim about CI runs".
+  4. The facts line in `skills/ask-team/templates/review-brief.md` that starts "<Where the subject makes a claim about CI runs".
+
+  No test holds the four together, so the check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
