@@ -27,8 +27,8 @@ every attempt of every run it reads the jobs, and prints one line per job:
 5. its runner, or `none`, and how many steps GitHub lists for it.
 
 Branch names, job names, runner names, conclusions and annotations are text
-from GitHub, and anyone who can open a pull request can shape the job names and
-annotations. So every field the script prints goes out in printable ASCII. Every
+from GitHub, and anyone who can open a pull request can shape the branch names,
+job names and annotations. So every field the script prints goes out in printable ASCII. Every
 other character, such as a newline, a right-to-left override or a letter
 outside ASCII, prints as an escape such as `\\n` or `\\u202e`, and a backslash
 prints doubled, so an escape and the same characters typed into a job name
@@ -96,7 +96,7 @@ NAMED = {'\t': '\\t', '\n': '\\n', '\r': '\\r', '\\': '\\\\'}
 def gh(*args):
     done = subprocess.run(('gh', *args), capture_output=True, text=True)
     if done.returncode:
-        sys.exit(f"gh {' '.join(args)} failed: {done.stderr.strip()}")
+        sys.exit(f"gh {clean(' '.join(args))} failed: {clean(done.stderr.strip())}")
     return json.loads(done.stdout)
 
 
