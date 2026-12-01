@@ -1,5 +1,13 @@
 name: kindle-highlights JavaScript checks
-on: [pull_request, push]
+# A push to a pull request branch already starts the pull_request run, so push runs only on main. Each run
+# needs a macOS runner. On 2026-12-01 GitHub found none free for many jobs and cancelled each one after about
+# 15 minutes, and a push that started two runs gave that shortage two jobs to cancel instead of one (#137).
+# The price is no run of this check on a push to a branch with no pull request, or on a pull request that
+# conflicts with main.
+on:
+  pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
