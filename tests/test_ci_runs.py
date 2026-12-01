@@ -4,7 +4,10 @@
     python3 tests/test_ci_runs.py
 
 The stand-in answers from a dictionary keyed by the exact `gh` arguments, and fails on any other call, so a script
-that asked for the wrong run, attempt, repository or page size fails too. No network and no GitHub login are needed.
+that asked for the wrong run, attempt, repository, window or page size fails too. No network and no GitHub login are
+needed. The fixture's shapes follow GitHub's own answers: 40-character commits, `gh run list` newest first, an empty
+runner name on a job that never got a runner, and a rerun of failed jobs whose later attempt lists copies of the jobs
+that passed, as run 46568527728 of l3a0/marketlake's Infra workflow does.
 """
 import contextlib, importlib.util, io, os, sys
 
@@ -26,55 +29,81 @@ def check(name, cond):
 
 REPO = 'o/r'
 WORKFLOW = 'JS checks'
-LIST = ('run', 'list', '-R', REPO, '--workflow', WORKFLOW, '--created', '2026-12-01', '--limit', '1000',
-        '--json', 'databaseId,event,headSha,headBranch,createdAt,attempt')
+FIELDS = 'databaseId,event,headSha,headBranch,createdAt,attempt'
 
 
-def run(run_id, event, sha, created, attempt=1, branch='feat'):
-    return {'databaseId': run_id, 'event': event, 'headSha': sha, 'headBranch': branch, 'createdAt': created,
+def listing(created):
+    return ('run', 'list', '-R', REPO, '--workflow', WORKFLOW, '--created', created, '--limit', '1000', '--json', FIELDS)
+
+
+DAY = listing('2026-12-01T00:00:00Z..2026-12-01T23:59:59Z')
+TO_18 = listing('2026-12-01T00:00:00Z..2026-12-01T17:59:59Z')
+
+
+def sha(letter):
+    return letter * 40
+
+
+def run(run_id, event, commit, created, attempt=1, branch='feat'):
+    return {'databaseId': run_id, 'event': event, 'headSha': sha(commit), 'headBranch': branch, 'createdAt': created,
             'attempt': attempt}
-
-
-def job(job_id, queued, started=None, ended=None, runner=None, conclusion='success', steps=3, name='test',
-        status='completed'):
-    return {'id': job_id, 'name': name, 'status': status, 'conclusion': conclusion if status == 'completed' else None,
-            'created_at': queued, 'started_at': started or queued, 'completed_at': ended, 'runner_name': runner,
-            'steps': [{}] * steps}
-
-
-def jobs_key(run_id, attempt):
-    return ('api', f'repos/{REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
-
-
-def ran(job_id, queued, started, ended, conclusion='success', name='test'):
-    return job(job_id, queued, started, ended, runner='GitHub Actions 1', conclusion=conclusion, name=name)
-
-
-def never(job_id, queued, ended):
-    return job(job_id, queued, queued, ended, runner=None, conclusion='cancelled', steps=0)
 
 
 def T(clock):
     return f'2026-12-01T{clock}Z'
 
 
-# One day of runs:
+def job(job_id, name, queued, started, ended, runner, conclusion, steps, status='completed'):
+    return {'id': job_id, 'name': name, 'status': status, 'conclusion': conclusion if status == 'completed' else None,
+            'created_at': queued, 'started_at': started, 'completed_at': ended, 'runner_name': runner,
+            'steps': [{}] * steps}
+
+
+def ran(job_id, queued, started, ended, conclusion='success', name='test'):
+    return job(job_id, name, queued, started, ended, 'GitHub Actions 1', conclusion, 3)
+
+
+def never(job_id, queued, ended, name='test'):
+    # GitHub gives a job that never got a runner an empty runner name and no steps.
+    return job(job_id, name, queued, queued, ended, '', 'cancelled', 0)
+
+
+def skipped(job_id, queued, name='apply'):
+    # GitHub gives a skipped job no runner and a completion time before its creation time.
+    return job(job_id, name, queued, queued, T('09:59:59'), None, 'skipped', 0)
+
+
+def jobs_key(run_id, attempt):
+    return ('api', f'repos/{REPO}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100')
+
+
+def notes_key(job_id):
+    return ('api', f'repos/{REPO}/check-runs/{job_id}/annotations?per_page=100')
+
+
+# One day of runs, all on branch feat unless named:
 #   aaa: a pair, push cancelled with no runner after 900 s, pull_request passed after a 60 s wait.
 #   bbb: a pair, both passed.
 #   ccc: a pair, both cancelled with no runner, and the push run rerun twice: attempt 2 cancelled, attempt 3 passed.
 #   ddd: main's lone push run, which failed its tests on a runner.
 #   eee: two push runs on two branches and one pull_request run, so no pair.
-#   fff: a pull_request run whose job is still queued.
+#   fff: a pull_request run whose three jobs are queued, waiting and in progress.
+#   iii: a pair whose pull_request job never got a runner, and a workflow_dispatch run on the same commit.
+#   jjj: a push run of four jobs whose failed job was rerun. Attempt 2 lists two copies of jobs that passed in
+#        attempt 1, and the skipped job again.
 #   ggg: a pair whose push run was created at 18:00:00 exactly, which --before 18:00 leaves out.
 RUNS = [
-    run(11, 'push', 'aaa1111', T('10:00:00')), run(12, 'pull_request', 'aaa1111', T('10:00:03')),
-    run(21, 'push', 'bbb2222', T('11:00:00')), run(22, 'pull_request', 'bbb2222', T('11:00:02')),
-    run(31, 'push', 'ccc3333', T('12:00:00'), attempt=3), run(32, 'pull_request', 'ccc3333', T('12:00:01')),
-    run(41, 'push', 'ddd4444', T('13:00:00'), branch='main'),
-    run(51, 'push', 'eee5555', T('14:00:00')), run(52, 'push', 'eee5555', T('14:00:00'), branch='other'),
-    run(53, 'pull_request', 'eee5555', T('14:00:01')),
-    run(61, 'pull_request', 'fff6666', T('15:00:00')),
-    run(71, 'push', 'ggg7777', T('18:00:00')), run(72, 'pull_request', 'ggg7777', T('18:00:01')),
+    run(11, 'push', 'a', T('10:00:00')), run(12, 'pull_request', 'a', T('10:00:03')),
+    run(21, 'push', 'b', T('11:00:00')), run(22, 'pull_request', 'b', T('11:00:02')),
+    run(31, 'push', 'c', T('12:00:00'), attempt=3), run(32, 'pull_request', 'c', T('12:00:01')),
+    run(41, 'push', 'd', T('13:00:00'), branch='main'),
+    run(51, 'push', 'e', T('14:00:00')), run(52, 'push', 'e', T('14:00:00'), branch='other'),
+    run(53, 'pull_request', 'e', T('14:00:01')),
+    run(61, 'pull_request', 'f', T('15:00:00')),
+    run(91, 'push', 'i', T('16:00:00')), run(92, 'pull_request', 'i', T('16:00:01')),
+    run(93, 'workflow_dispatch', 'i', T('16:00:02')),
+    run(101, 'push', 'j', T('17:00:00'), attempt=2),
+    run(71, 'push', 'g', T('18:00:00')), run(72, 'pull_request', 'g', T('18:00:01')),
 ]
 JOBS = {
     jobs_key(11, 1): [never(111, T('10:00:01'), T('10:15:01'))],
@@ -89,42 +118,56 @@ JOBS = {
     jobs_key(51, 1): [ran(511, T('14:00:01'), T('14:00:02'), T('14:00:10'))],
     jobs_key(52, 1): [ran(521, T('14:00:01'), T('14:00:02'), T('14:00:10'))],
     jobs_key(53, 1): [ran(531, T('14:00:02'), T('14:00:03'), T('14:00:10'))],
-    jobs_key(61, 1): [job(611, T('15:00:01'), status='queued')],
-    jobs_key(71, 1): [ran(711, T('19:00:01'), T('19:00:02'), T('19:00:10'))],
-    jobs_key(72, 1): [ran(721, T('19:00:02'), T('19:00:03'), T('19:00:10'))],
+    jobs_key(61, 1): [job(611, 'test', T('15:00:01'), None, None, None, None, 0, status='queued'),
+                      job(612, 'lint', T('15:00:01'), None, None, None, None, 0, status='waiting'),
+                      job(613, 'docs', T('15:00:01'), T('15:00:02'), None, 'GitHub Actions 2', None, 1,
+                          status='in_progress')],
+    jobs_key(91, 1): [ran(911, T('16:00:01'), T('16:00:06'), T('16:00:30'))],
+    jobs_key(92, 1): [never(921, T('16:00:02'), T('16:15:52'))],
+    jobs_key(93, 1): [ran(931, T('16:00:03'), T('16:00:10'), T('16:00:30'))],
+    jobs_key(101, 1): [ran(1011, T('17:00:01'), T('17:00:21'), T('17:01:00'), conclusion='failure'),
+                       ran(1012, T('17:00:01'), T('17:00:31'), T('17:01:00'), name='lint'),
+                       ran(1013, T('17:00:01'), T('17:00:07'), T('17:01:00'), name='docs'),
+                       skipped(1014, T('17:00:02'))],
+    jobs_key(101, 2): [ran(1021, T('17:10:00'), T('17:10:09'), T('17:11:00')),
+                       ran(1022, T('17:10:00'), T('17:00:31'), T('17:01:00'), name='lint'),
+                       ran(1023, T('17:10:01'), T('17:00:07'), T('17:01:00'), name='docs'),
+                       skipped(1024, T('17:10:01'))],
+    jobs_key(71, 1): [ran(711, T('18:00:01'), T('18:00:02'), T('18:00:10'))],
+    jobs_key(72, 1): [ran(721, T('18:00:02'), T('18:00:03'), T('18:00:10'))],
 }
-NOTES = {
-    ('api', f'repos/{REPO}/check-runs/{job_id}/annotations'): [
-        {'annotation_level': 'failure', 'message': 'The job was not acquired by Runner of type hosted'}]
-    for job_id in (111, 311, 312, 321)
-}
+NOTE = 'The job was not acquired by Runner of type hosted'
+NOTES = {notes_key(job_id): [{'annotation_level': 'failure', 'message': NOTE}] for job_id in (311, 312, 321, 921)}
+NOTES[notes_key(111)] = [{'annotation_level': 'failure', 'message': NOTE + '\x1b[2K\nForged row\tx'}]
 
 
-def stand_in(answers):
+def stand_in(answers, fallback=None):
     calls = []
 
     def gh(*args):
         calls.append(args)
-        if args not in answers:
-            raise AssertionError(f'stand-in gh: unexpected call: {args}')
-        return answers[args]
+        if args in answers:
+            return answers[args]
+        if fallback:
+            return fallback(args)
+        raise AssertionError(f'stand-in gh: unexpected call: {args}')
     return gh, calls
 
 
-def wrap(answer):
-    return {'total_count': len(answer), 'jobs': answer}
+def wrap(found):
+    return {'total_count': len(found), 'jobs': found}
 
 
-def answers(runs=RUNS, jobs=JOBS):
+def answers(runs=RUNS, jobs=JOBS, key=TO_18):
     # gh run list answers newest first, so the script must sort the runs itself.
-    found = {LIST: list(reversed(runs))}
-    found.update({key: wrap(value) for key, value in jobs.items()})
+    found = {key: sorted(runs, key=lambda r: (r['createdAt'], r['databaseId']), reverse=True)}
+    found.update({k: wrap(v) for k, v in jobs.items()})
     found.update(NOTES)
     return found
 
 
-def main_out(argv, found):
-    ci_runs.gh, calls = stand_in(found)
+def main_out(argv, found, fallback=None):
+    ci_runs.gh, calls = stand_in(found, fallback)
     out, code = io.StringIO(), 0
     with contextlib.redirect_stdout(out):
         try:
@@ -136,66 +179,103 @@ def main_out(argv, found):
 
 BASE = [REPO, '--workflow', WORKFLOW, '--date', '2026-12-01']
 
-# The counts, before 18:00.
+# The counts, before 18:00. The stand-in answers every run, so the script's own filter must drop the 18:00 pair.
 out, code, calls = main_out(BASE + ['--before', '18:00'], answers())
 check('a full run exits cleanly', code == 0)
-check('--before leaves out a run created at the cutoff itself', jobs_key(71, 1) not in calls and '7777' not in out)
+check('--before asks GitHub for the window up to one second before it', calls[0] == TO_18)
+check('--before leaves out a run created at the cutoff itself', jobs_key(71, 1) not in calls and 'ggggggg' not in out)
 check('every attempt of a rerun run is read', all(jobs_key(31, n) in calls for n in (1, 2, 3)))
 check('no annotations are read without --annotations', not any('annotations' in call[1] for call in calls[1:]))
-check('it counts every job, the pending one included',
-      '13 jobs, 1 still pending, 4 of the finished ones never got a runner.' in out)
-check('a pair is one commit\'s push and pull_request first attempts, and a commit with two push runs is no pair',
-      '3 pairs, 6 jobs, 3 did not succeed: 2 push and 1 pull_request.' in out)
+check('it counts the jobs, pending and skipped ones apart, and leaves the copies out',
+      '24 jobs, 3 still pending, 2 skipped, 5 of the rest never got a runner. 2 jobs copied into a later attempt '
+      'by a rerun of failed jobs are left out.' in out)
+check('a pair is one push and one pull_request first attempt, and a third event leaves it a pair',
+      '4 pairs, 8 jobs, 4 did not succeed: 2 push and 2 pull_request.' in out)
 check('pairs are split by how many of their jobs did not succeed',
-      'Pairs that lost no job, one, both: 1, 1, 1.' in out)
-check('lone jobs include reruns, main\'s run and the commit with two push runs, and a failure on a runner counts',
-      '6 lone jobs, 2 of them reruns, 2 did not succeed, 1 of those reruns.' in out)
-check('a job that got a runner waits from queued to started',
-      'Wait for a runner, among jobs that got one: 1 s shortest, 2 s median, 60 s longest.' in out)
-check('a job that never got a runner waits from queued to completed',
-      'Queued to cancelled, among jobs that never got a runner: 900 s to 990 s.' in out)
+      'Pairs that lost no job, one, both: 1, 2, 1.' in out)
+check('lone jobs include reruns, main\'s run, two push runs of one commit, the dispatch run and a failed rerun',
+      '11 lone jobs, 3 of them reruns, 3 did not succeed, 1 of those reruns.' in out)
+# The 14 waits of jobs that got a runner, sorted: 1 1 1 2 3 4 5 6 7 9 10 20 30 60, so the median is (5 + 6) / 2.
+check('a job that got a runner waits from queued to started, and the median of an even count is the mean of two',
+      'Wait for a runner, among jobs that got one: 1 s shortest, 5.5 s median, 60 s longest.' in out)
+check('a job that never got a runner waits from queued to finished',
+      'Queued to finished, among jobs that never got a runner: 900 s to 990 s.' in out)
 
 lines = out.splitlines()
-first = lines[1].split('\t')
+rows = [line.split('\t') for line in lines[1:lines.index('')]]
 check('a row names its run, attempt, event, branch, short commit, job, conclusion, wait, runner and steps',
-      first == [T('10:00:00'), '11', '1', 'push', 'feat', 'aaa1111', 'test', 'cancelled', '900', 'none', '0'])
-check('rows follow the runs\' creation order', [line.split('\t')[1] for line in lines[1:4]] == ['11', '12', '21'])
-pending = next(line for line in lines if line.split('\t')[1:2] == ['61'])
-check('a pending job shows its status and no wait', pending.split('\t')[7:9] == ['queued', '-'])
+      rows[0] == [T('10:00:00'), '11', '1', 'push', 'feat', 'aaaaaaa', 'test', 'cancelled', '900', 'none', '0'])
+check('a row that ran shows its runner and its steps', rows[1][8:] == ['60', 'GitHub Actions 1', '3'])
+check('rows follow the runs\' creation order, then their ids', [row[1] for row in rows[:3]] == ['11', '12', '21']
+      and [row[1] for row in rows].index('51') < [row[1] for row in rows].index('52'))
+pending = [row for row in rows if row[1] == '61']
+check('a queued, waiting or in-progress job shows its status and no wait',
+      [row[7:9] for row in pending] == [['queued', '-'], ['waiting', '-'], ['in_progress', '-']])
+check('a skipped job shows no wait', [row[8] for row in rows if row[7] == 'skipped'] == ['-', '-'])
+check('a copied job is left out of the table', [row[6] for row in rows if row[1] == '101' and row[2] == '2']
+      == ['test', 'apply'])
 
-# Annotations are read only for finished jobs that never got a runner.
+# Annotations are read only for finished, unskipped jobs that never got a runner, and print escaped.
 out, code, calls = main_out(BASE + ['--before', '18:00', '--annotations'], answers())
 asked = sorted(int(call[1].split('/')[4]) for call in calls if 'annotations' in call[1])
-check('--annotations reads only the jobs that never got a runner', asked == [111, 311, 312, 321])
-check('--annotations prints each note under its job',
-      '\tfailure: The job was not acquired by Runner of type hosted' in out.split('\n')[2])
+check('--annotations reads only the jobs that never got a runner', asked == [111, 311, 312, 321, 921])
+lines = out.split('\n')
+check('--annotations prints a note under its own job, with control characters escaped',
+      lines[2] == '\tfailure: ' + NOTE + '\\x1b[2K\\nForged row\\tx')
+rerun = next(i for i, line in enumerate(lines) if line.split('\t')[1:3] == ['31', '2'])
+check('--annotations prints a rerun\'s note under that rerun', lines[rerun + 1] == '\tfailure: ' + NOTE)
+check('no text from GitHub adds a row', sum(line.startswith('2026-12-01T') for line in lines) == 24)
 
-# The whole day, with no --before, takes the 19:00 pair in.
-out, code, calls = main_out(BASE, answers())
-check('with no --before the whole day counts', '4 pairs, 8 jobs' in out and 'Pairs that lost no job, one, both: 2, 1, 1.' in out)
+# A window from --after: GitHub is asked for it, and the script keeps only runs inside it.
+out, code, calls = main_out(BASE + ['--after', '12:00', '--before', '18:00'],
+                            answers(key=listing('2026-12-01T12:00:00Z..2026-12-01T17:59:59Z')))
+check('--after asks GitHub for the window from its first second', code == 0 and jobs_key(11, 1) not in calls)
+check('--after leaves out the runs before it', '2 pairs, 4 jobs' in out and 'aaaaaaa' not in out)
+
+# The whole day, with no window, takes the 18:00 pair in.
+out, code, calls = main_out(BASE, answers(key=DAY))
+check('with no window the whole day counts', calls[0] == DAY and '5 pairs, 10 jobs' in out
+      and 'Pairs that lost no job, one, both: 2, 2, 1.' in out)
 
 # A pair is counted per job name, so a workflow with two jobs gives two pairs per commit.
 two = {
     jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10')),
-                      never(812, T('09:00:01'), T('09:15:01')) | {'name': 'lint'}],
+                      never(812, T('09:00:01'), T('09:15:01'), name='lint')],
     jobs_key(82, 1): [ran(821, T('09:00:02'), T('09:00:03'), T('09:00:10')),
                       ran(822, T('09:00:02'), T('09:00:03'), T('09:00:10'), name='lint')],
 }
-out, code, calls = main_out(BASE, answers([run(81, 'push', 'hhh8888', T('09:00:00')),
-                                           run(82, 'pull_request', 'hhh8888', T('09:00:01'))], two))
+out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00')),
+                                           run(82, 'pull_request', 'h', T('09:00:01'))], two, key=DAY))
 check('a pair is counted per job name', '2 pairs, 4 jobs, 1 did not succeed: 1 push and 0 pull_request.' in out)
 
-# Stops.
-full = [run(1000 + n, 'push', f'{n:07d}', T('08:00:00')) for n in range(1000)]
-out, code, calls = main_out(BASE, {LIST: full})
-check('it stops when gh run list returns as many runs as its limit', code and 'limit' in str(code) and out == '')
-paged = answers()
+# Text from GitHub in a row is escaped too.
+odd = {jobs_key(81, 1): [ran(811, T('09:00:01'), T('09:00:02'), T('09:00:10'), name='test\n0 jobs')]}
+out, code, calls = main_out(BASE, answers([run(81, 'push', 'h', T('09:00:00'), branch='b\tx')], odd, key=DAY))
+check('a job name or branch with control characters stays on its own row',
+      out.splitlines()[1].split('\t')[4:7] == ['b\\tx', 'hhhhhhh', 'test\\n0 jobs'])
+
+# Stops, and the limit's edge.
+full = [run(1000 + n, 'push', 'k', T('08:00:00')) for n in range(1000)]
+out, code, calls = main_out(BASE, {DAY: full})
+check('it stops when gh run list returns as many runs as its limit', code and 'Narrow the window' in str(code)
+      and out == '')
+out, code, calls = main_out(BASE, {DAY: full[:999]}, fallback=lambda args: wrap([]))
+check('it carries on with one run fewer than its limit', code == 0 and '0 jobs' in out)
+paged = answers(key=DAY)
 paged[jobs_key(11, 1)] = {'total_count': 101, 'jobs': JOBS[jobs_key(11, 1)]}
 out, code, calls = main_out(BASE, paged)
-check('it stops when an attempt holds more jobs than one page', code and 'more than one page' in str(code))
-for bad in (['--date', '2026-13-01'], ['--date', '2026-12-01', '--before', '25:00']):
+check('it stops when an attempt holds more jobs than one page', code and 'are all of them' in str(code))
+paged[jobs_key(11, 1)] = {'jobs': JOBS[jobs_key(11, 1)]}
+out, code, calls = main_out(BASE, paged)
+check('it stops when an attempt\'s answer gives no total', code and 'are all of them' in str(code))
+for bad, said in ((['--date', '2026-13-01'], 'bad --date'),
+                  (['--date', '2026-12-01', '--before', '25:00'], 'bad --date'),
+                  (['--date', '2026-12-01', '--after', '16:00', '--before', '16:00'], '--after must come before')):
     out, code, calls = main_out([REPO, '--workflow', WORKFLOW] + bad, answers())
-    check(f'it refuses {bad[-1]!r} before calling gh', code and 'bad --date or --before' in str(code) and not calls)
+    check(f'it refuses {" ".join(bad)} before calling gh', code and said in str(code) and not calls)
+for repo in ('o/r/../x', 'host/o/r', '-X/DELETE x'):
+    out, code, calls = main_out([repo] + BASE[1:], answers())
+    check(f'it refuses the repository {repo!r} before calling gh', code and 'bad repository' in str(code) and not calls)
 
 print('RESULT: ' + ('FAILED' if failures else 'PASSED'))
 sys.exit(1 if failures else 0)
