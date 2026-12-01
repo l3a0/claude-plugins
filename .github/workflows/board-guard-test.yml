@@ -23,6 +23,8 @@ jobs:
         run: python3 tests/test_brief_anchors.py
       - name: ask-team review_post tests
         run: python3 tests/test_review_post.py
+      - name: ask-team ci_runs tests
+        run: python3 tests/test_ci_runs.py
       - name: Test the removed-text script
         run: python3 tests/test_removed_text.py
       - name: Test the removed-tests script
