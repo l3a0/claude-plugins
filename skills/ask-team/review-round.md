@@ -127,8 +127,8 @@ A should-fix whose fix would change a limit, a halt condition, a record, an orde
 
 Wherever a verifier reads a fix the session plans but has not committed, hand the fix over as a patch, one for each checkout the fix changes, because the verifier mutates an archive copy and `git archive` copies only what is committed.
 
-1. Run `git -C <checkout> add -N <each file the fix adds>`, so those files are in the patch and no other untracked file is.
-2. Write the patch with `git -C <checkout> diff HEAD --binary > <scratchpad>/review-r<N>/planned-<repo>.patch`, which holds staged and unstaged edits, deleted files and binary files.
+1. Run `git -C <checkout> add -N <each file the fix adds, including the new name of a file it renames>`, so those files are in the patch and no other untracked file is.
+2. Write the patch with `git -C <checkout> diff HEAD --binary > <scratchpad>/review-r<N>/planned-<repo>.patch`, which holds staged and unstaged edits, deleted files and binary files. It holds every uncommitted edit to a tracked file, so the checkout holds none outside the fix.
 3. Name each patch in the verifier's prompt. The verifier runs `git apply --check -v` on it inside its copy, stops on any `Skipped` line, and then runs `git apply`, which needs no repository there.
 
 ## 5. Apply the fixes to every pull request
