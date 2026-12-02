@@ -810,6 +810,29 @@ with tempfile.TemporaryDirectory() as BIN:
                     '--left', 'x.')
     check('--next --left adds its bullet after the first list outside a fence', c == 0
           and '- quoted\n```\n' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    # Round 4 of the review of PR #142.
+    inline = R2_TEXT.replace('- Plain scripts CI runs', '```ithildin status``` only reads.\n\n- Plain scripts CI runs')
+    c, o, t = probe('inline-code', inline, '--left', 'x.')
+    check('--next reads a line that opens with ``` inline code as a paragraph, not a fence', c == 0 and MOVED in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    twice = no_bullet.replace('- Prose style beyond', 'Nothing yet.\n\n## Sources\n\n- s\n\n## Out of scope\n\n'
+                              '- Prose style beyond', 1)
+    c, o, t = probe('scope-twice', twice, '--left', 'x.')
+    check('--next --left adds its bullet inside ## Out of scope, not in a section between two of them', c == 0
+          and '- s\n\n## Out of scope' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    loose = no_bullet.replace('- Prose style beyond the clarity of the change.\n',
+                              '- Prose style beyond the clarity of the change.\n\n')
+    c, o, t = probe('loose-list', loose, '--left', 'x.')
+    check('--next --left adds its bullet after a loose list, not inside it', c == 0
+          and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    c, o, t = probe('no-newline', R2_TEXT[:R2_TEXT.index('\nWhat other work owns')].rstrip('\n'), '--left', 'x.')
+    check('--next --left adds after the last entry of a brief with no final newline', c == 0
+          and t.endswith('  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.'))
+    c, o, t = probe('heading-after', R2_TEXT.replace('read-back.\n\nWhat other work owns', 'read-back.\n## Next\n\nWhat other work owns'),
+                    '--left', 'x.')
+    check('--next --left adds after the last entry when a heading follows it with no blank line', c == 0
+          and 'read-back.\n  - Round 2: x.\n## Next' in t)
+
     c, o, t = probe('appendix', R2_TEXT + '\n# Appendix\n\n- Copy with `git -C /co archive 1234567`.\n')
     check('--next ends out of scope at a # heading, so an archive line after it still stops the run', c != 0
           and 'archive line names 1234567' in o)

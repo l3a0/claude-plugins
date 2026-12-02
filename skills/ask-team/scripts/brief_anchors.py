@@ -68,10 +68,11 @@ does not document. The run changes six things and keeps every other line.
 6. Each --left TEXT becomes a line `  - Round <N>: TEXT` under the bullet that
    starts `- Left for a follow-up issue` and a comma or a colon, in
    `## Out of scope`, after its last entry. Where that section has no such
-   bullet, the run adds one after the section's first list. It stops on a brief with no `## Out of scope`
-   section, or one that holds no list, before it calls GitHub. The scan for
-   lines that still name an old head skips the entries it adds, and numbers
-   lines as the written brief does.
+   bullet, the run adds one after the section's first list of `- ` bullets.
+   It stops on a brief with no `## Out of scope` section, or one that holds
+   no such list, before it calls GitHub. The scan for lines that still name
+   an old head skips the entries it adds, and numbers lines as the written
+   brief does.
 
 Changes 3, 5 and 6 read a section as the lines under a `# ` or `## ` heading,
 and skip a heading or a bullet inside a code fence. A fence closes only on a
@@ -111,7 +112,8 @@ FACTS = "## Facts not to re-derive"
 # The bullet the script reads, which round 1 may have worded more briefly, as `- Left for a follow-up issue:`. A
 # bullet such as "- Left for a follow-up issue already filed" is another one.
 LEFT_BULLET = re.compile(r"- Left for a follow-up issue[,:]")
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+# A backtick fence's opening line holds no other backtick, as in CommonMark, so "```x``` reads" is inline code.
+FENCE = re.compile(r"^\s*(`{3,}(?!.*`)|~{3,})")
 HEADING = re.compile(r"^#{1,2}\s")
 OUT_OF_SCOPE = "## Out of scope"
 READS = ("This round reads", "<This round reads", "<From round 2 on,")
@@ -256,7 +258,10 @@ def add_left(lines, left, finished, previous):
         sys.exit(f"{previous}: no '{OUT_OF_SCOPE}' section to add --left to. Writing nothing")
     start, end = inside[0], inside[-1] + 1
     new = [f"  - Round {finished}: {text}" for text in left]
-    bullet = next((i for i in range(start + 1, end) if not where[i][1] and LEFT_BULLET.match(lines[i])), None)
+    # A line counts only under `## Out of scope` and outside a fence, since another section can sit between two
+    # headings of that name.
+    usable = [where[i] == (OUT_OF_SCOPE, False) for i in range(len(lines))]
+    bullet = next((i for i in range(start + 1, end) if usable[i] and LEFT_BULLET.match(lines[i])), None)
     if bullet is not None:
         at = bullet + 1
         # A blank line inside the list of entries does not end it, so a new entry goes after the last one.
@@ -265,11 +270,13 @@ def add_left(lines, left, finished, previous):
             at += 1
         lines[at:at] = new
         return range(at, at + len(new))
-    first = next((i for i in range(start + 1, end) if not where[i][1] and lines[i].startswith("- ")), None)
+    first = next((i for i in range(start + 1, end) if usable[i] and lines[i].startswith("- ")), None)
     if first is None:
         sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list to add --left to. Writing nothing")
     at = first
-    while at < end and (lines[at].startswith("- ") or lines[at].startswith("  ")):
+    # A blank line between two items of a loose list does not end it, so the new bullet goes after its last item.
+    while at < end and (lines[at].startswith("- ") or lines[at].startswith("  ") or (
+            not lines[at].strip() and at + 1 < end and lines[at + 1].startswith(("- ", "  ")))):
         at += 1
     lines[at:at] = [LEFT] + new
     return range(at, at + 1 + len(new))
