@@ -820,6 +820,29 @@ with tempfile.TemporaryDirectory() as BIN:
     c, o, t = probe('scope-twice', twice, '--left', 'x.')
     check('--next --left adds its bullet inside ## Out of scope, not in a section between two of them', c == 0
           and '- s\n\n## Out of scope' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    bullet_between = R2_TEXT.replace('- Prose style beyond', 'Nothing yet.\n\n## Sources\n\n- Left for a follow-up issue, '
+                                     'so not one here:\n  - Round 1: a source.\n\n## Out of scope\n\n- Prose style beyond', 1)
+    c, o, t = probe('bullet-between', bullet_between, '--left', 'x.')
+    check('--next --left adds under the follow-up bullet in ## Out of scope, not one in a section between', c == 0
+          and '  - Round 1: a source.\n\n## Out of scope' in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    second = no_bullet.replace('- Prose style beyond the clarity of the change.\n',
+                               '- Prose style beyond the clarity of the change.\n\n  Second paragraph.\n')
+    c, o, t = probe('second-paragraph', second, '--left', 'x.')
+    check('--next --left keeps an item\'s second paragraph with it', c == 0
+          and '- Prose style beyond the clarity of the change.\n\n  Second paragraph.\n' in t
+          and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    c, o, t = probe('tilde-info', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`."
+                    "\n\n~~~ `sh`\n$ gh api user  # at `eeeeeee`\n~~~"))
+    check('--next opens a tilde fence whose info string holds a backtick', c == 0 and '# at `eeeeeee`' in t
+          and MOVED in t)
+    numbered = no_bullet.replace('- Prose style beyond the clarity of the change.\n- Anything', '1. Prose style.\n2. Anything')
+    numbered = numbered.replace('\n- o/r#10 owns', '\n3. o/r#10 owns').replace('\n- Questions waiting', '\n4. Questions waiting')
+    numbered = numbered[:numbered.index('\nWhat other work owns')]
+    c, o, t = probe('numbered', numbered, '--left', 'x.')
+    check('--next --left says it needs a list of - bullets when out of scope holds only a numbered list', c != 0
+          and 'holds no list of `- ` bullets' in o)
+
     loose = no_bullet.replace('- Prose style beyond the clarity of the change.\n',
                               '- Prose style beyond the clarity of the change.\n\n')
     c, o, t = probe('loose-list', loose, '--left', 'x.')

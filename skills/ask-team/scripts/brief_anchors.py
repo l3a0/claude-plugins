@@ -75,8 +75,9 @@ does not document. The run changes six things and keeps every other line.
    brief does.
 
 Changes 3, 5 and 6 read a section as the lines under a `# ` or `## ` heading,
-and skip a heading or a bullet inside a code fence. A fence closes only on a
-line of the character that opened it, at least as long, as in CommonMark.
+and skip a heading or a bullet inside a code fence. As in CommonMark, a
+backtick fence's opening line holds no other backtick, and a fence closes only
+on a line of the character that opened it, at least as long.
 
 TEXT for --reads and --left is one line, because a line break would start a
 paragraph or a list item the next run reads as its own.
@@ -272,7 +273,7 @@ def add_left(lines, left, finished, previous):
         return range(at, at + len(new))
     first = next((i for i in range(start + 1, end) if usable[i] and lines[i].startswith("- ")), None)
     if first is None:
-        sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list to add --left to. Writing nothing")
+        sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list of `- ` bullets to add --left to. Writing nothing")
     at = first
     # A blank line between two items of a loose list does not end it, so the new bullet goes after its last item.
     while at < end and (lines[at].startswith("- ") or lines[at].startswith("  ") or (
