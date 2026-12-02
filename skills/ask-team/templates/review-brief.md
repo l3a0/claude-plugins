@@ -59,7 +59,7 @@ This lowers no veto, no hard limit and no guarantee under `## Out of scope`.
 - <Questions waiting for the owner's ruling, each with its link. Write "none waiting, after reading <issues and pull requests>" when nothing waits.>
 - <Passages the owner froze under `review-round.md`'s step 1, each with its file, the heading it sits under, its opening words, the commit it is frozen at in each checkout, which the owner's question names, one for each pull request that carries the passage, and a link to the ruling. Lenses report nothing about a frozen passage, apart from any veto, and a finding the ruling does not name, which includes every later one, that reaches what a role protects, such as a credential, recorded data, an irreversible action, a gate, a halt or a hard limit, or that shows a sentence of the passage false of what is already built. A lens unsure which it has reports it. A passage whose text differs from its text at the frozen commit, or that has moved from its file or heading, is no longer frozen, and a lens that sees it differ or move reports it. Delete this line when nothing is frozen.>
 - <Anything else, such as a follow-up already filed, with its link.>
-- <Findings left for a follow-up issue not yet filed, which `brief_anchors.py --next --left` adds from round 2 on, under one bullet that starts `- Left for a follow-up issue`. Delete this line in round 1.>
+- <Findings left for a follow-up issue not yet filed, which `brief_anchors.py --next --left` adds from round 2 on, under the bullet `- Left for a follow-up issue, so not a new finding unless this change made it worse:`. Delete this line in round 1.>
 
 What other work owns comes in two kinds.
 

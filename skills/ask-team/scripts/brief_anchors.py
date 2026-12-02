@@ -43,7 +43,8 @@ does not document. The run changes six things and keeps every other line.
    commit no one pushed. The line's list of earlier rounds' anchors gains
    the round just finished and its head.
 3. Every `archive <commit>` that names a pull request's old head names its new
-   one. One that names another commit stops the run.
+   one. One that names another commit stops the run. Neither reaches
+   `## Out of scope`, where earlier rounds' findings may quote a command.
 4. The paragraph that starts `This round reads`, with any list right under
    it and the indented lines inside that list, is replaced by a blank, in
    angle brackets, for the session to fill. The blank names the diff from
@@ -65,10 +66,13 @@ does not document. The run changes six things and keeps every other line.
    is named on standard error, since a fact can tell history. An "at" mention
    anywhere else, such as the commit a passage is frozen at, stays.
 6. Each --left TEXT becomes a line `  - Round <N>: TEXT` under the bullet that
-   starts `- Left for a follow-up issue` in `## Out of scope`, after its last
-   entry. Where that section has no such bullet, the run adds one after the
-   section's first list. It stops on a brief with no `## Out of scope`
-   section, or one that holds no list.
+   starts `- Left for a follow-up issue` and a comma or a colon, in
+   `## Out of scope`, after its last entry. Where that section has no such
+   bullet, the run adds one after the section's first list. It stops on a brief with no `## Out of scope`
+   section, or one that holds no list, before it calls GitHub. The scan for
+   lines that still name an old head skips the entries it adds, and numbers
+   lines as the written brief does. A code fence closes only on a line of the
+   character that opened it, at least as long, as in CommonMark.
 
 TEXT for --reads and --left is one line, because a line break would start a
 paragraph or a list item the next run reads as its own.
@@ -99,10 +103,12 @@ ARCHIVE = re.compile(r"\barchive\s+([0-9a-f]{7,40})\b")
 AT = re.compile(r"\bat `([0-9a-f]{7,40})`")
 COMMENT = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<num>\d+)"
                      r"#(?:issuecomment|pullrequestreview)-\d+$")
-LEFT_START = "- Left for a follow-up issue"
-LEFT = LEFT_START + ", so not a new finding unless this change made it worse:"
+LEFT = "- Left for a follow-up issue, so not a new finding unless this change made it worse:"
 FACTS = "## Facts not to re-derive"
-FENCE = re.compile(r"^\s*(```|~~~)")
+# The bullet the script reads, which round 1 may have worded more briefly, as `- Left for a follow-up issue:`. A
+# bullet such as "- Left for a follow-up issue already filed" is another one.
+LEFT_BULLET = re.compile(r"- Left for a follow-up issue[,:]")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 OUT_OF_SCOPE = "## Out of scope"
 READS = ("This round reads", "<This round reads", "<From round 2 on,")
 LIST_LINE = re.compile(r"^\s*(\d+[.)]|[-*+])\s")
@@ -245,7 +251,7 @@ def add_left(lines, left, finished, previous):
         sys.exit(f"{previous}: no '{OUT_OF_SCOPE}' section to add --left to. Writing nothing")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
     new = [f"  - Round {finished}: {text}" for text in left]
-    bullet = next((i for i in range(start + 1, end) if lines[i].startswith(LEFT_START)), None)
+    bullet = next((i for i in range(start + 1, end) if LEFT_BULLET.match(lines[i])), None)
     if bullet is not None:
         at = bullet + 1
         # A blank line inside the list of entries does not end it, so a new entry goes after the last one.
@@ -253,7 +259,7 @@ def add_left(lines, left, finished, previous):
                 not lines[at].strip() and at + 1 < end and lines[at + 1].startswith("  "))):
             at += 1
         lines[at:at] = new
-        return
+        return range(at, at + len(new))
     first = next((i for i in range(start + 1, end) if lines[i].startswith("- ")), None)
     if first is None:
         sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list to add --left to. Writing nothing")
@@ -261,6 +267,31 @@ def add_left(lines, left, finished, previous):
     while at < end and (lines[at].startswith("- ") or lines[at].startswith("  ")):
         at += 1
     lines[at:at] = [LEFT] + new
+    return range(at, at + 1 + len(new))
+
+
+def sections(lines):
+    """The `## ` heading each line sits under, and whether it sits inside a code fence.
+
+    A fence closes only on a line of the character that opened it, at least as long, as in CommonMark, so a `~~~`
+    inside a backtick fence, or three backticks inside a fence of four, stays inside it."""
+    found, section, fence = [], None, None
+    for line in lines:
+        m = FENCE.match(line)
+        if fence is None and m:
+            fence = m[1]
+            found.append((section, True))
+            continue
+        if fence is not None:
+            if m and line.strip() == line.strip()[0] * len(line.strip()) and line.strip()[0] == fence[0] \
+                    and len(line.strip()) >= len(fence):
+                fence = None
+            found.append((section, True))
+            continue
+        if line.startswith("## "):
+            section = line.strip()
+        found.append((section, False))
+    return found
 
 
 def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left=()):
@@ -271,6 +302,9 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
         sys.exit(f"{out} already exists. Writing nothing, so a brief already filled is not overwritten")
     with open(previous, encoding="utf-8") as f:
         lines = f.read().split("\n")
+    if left:
+        # Find where --left goes before any call to GitHub, so a brief with nowhere to put it stops first.
+        add_left(list(lines), left, finished=0, previous=previous)
 
     title = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
     m = TITLE.match(lines[title]) if title is not None else None
@@ -425,8 +459,11 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
         sys.exit(f"{previous}: an archive line names {sha}, which is no pull request's round {finished} head. "
                  f"Fix it by hand first. Writing nothing")
 
-    # The paragraph on what the round reads is the session's own text from --reads, so no move reaches it.
-    lines = [line if i == reads_at else ARCHIVE.sub(archived, line) for i, line in enumerate(lines)]
+    # The paragraph on what the round reads is the session's own text from --reads, and `## Out of scope` holds the
+    # earlier rounds' findings, so no move reaches either.
+    where = sections(lines)
+    lines = [line if i == reads_at or where[i][0] == OUT_OF_SCOPE else ARCHIVE.sub(archived, line)
+             for i, line in enumerate(lines)]
 
     # An "at `<commit>`" in the facts that names an old head, such as the commit the charter is read at, moves with
     # it, cut to the length it was written at. Only the facts, outside a code fence, because a commit elsewhere,
@@ -439,21 +476,17 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
                 return f"at `{heads_full[old][:len(sha)]}`"
         return match[0]
 
-    section, fenced = None, False
-    for i, line in enumerate(lines):
-        if FENCE.match(line):
-            fenced = not fenced
-            continue
-        if not fenced and line.startswith("## "):
-            section = line.strip()
-            continue
-        if section == FACTS and not fenced and i != reads_at:
+    for i, (line, (section, fenced)) in enumerate(zip(lines, sections(lines))):
+        if section == FACTS and not fenced:
             moved = AT.sub(at_head, line)
             if moved != line:
                 lines[i] = moved
                 print(f"line {i + 1} moved to the new head: {moved.strip()}", file=sys.stderr)
 
-    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at}
+    # The findings --left adds are the session's own words, so the scan below names none of them, and it runs after
+    # they are in so its line numbers are the written brief's.
+    added = add_left(lines, left, finished, previous) if left else range(0)
+    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at} | set(added)
     for n, line in enumerate(lines, 1):
         if n - 1 in skip:
             continue
@@ -461,9 +494,6 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
             if old != new and re.search(rf"\b{old}", line):
                 print(f"line {n} still names round {finished}'s head {old} of {it['repo']} PR #{it['num']}: "
                       f"{line.strip()}", file=sys.stderr)
-
-    if left:
-        add_left(lines, left, finished, previous)
 
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "x", encoding="utf-8") as f:

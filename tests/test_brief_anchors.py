@@ -701,6 +701,88 @@ with tempfile.TemporaryDirectory() as BIN:
     check('--next --left adds a new follow-up bullet after a wrapped last item, not inside it', code == 0
           and '  and o/r#11.\n- Left for a follow-up issue' in read(os.path.join(SCRATCH, 'wrapped-out.md')))
 
+    # Round 2 of the review of PR #142.
+    wide_lines = wide.split('\n')
+    charter_at = next(n for n, line in enumerate(wide_lines, 1) if 'docs/team-charter.md` at `fffffff`' in line)
+    check('--next names a moved line by its line number in the written brief', f'line {charter_at} moved' in out)
+
+    archived_entry = R2_TEXT.replace('  - Round 1: a pull replaced before its read-back.',
+                                     '  - Round 1: `git -C /co archive eeeeeee` leaves out the tests.')
+    code, out = nxt(brief('arch-entry.md', archived_entry), 'arch-entry-r3.md', '--left',
+                    'the `git -C /co archive eeeeeee` copy holds no tests.', 'fffffff6666', **moved)
+    ae = read(os.path.join(SCRATCH, 'arch-entry-r3.md')) if code == 0 else ''
+    check('--next leaves an archive command in a follow-up entry as it was', code == 0
+          and '  - Round 1: `git -C /co archive eeeeeee` leaves out the tests.' in ae
+          and '  - Round 2: the `git -C /co archive eeeeeee` copy holds no tests.' in ae
+          and 'archive fffffff | tar' in ae)
+    code, out = nxt(os.path.join(SCRATCH, 'arch-entry-r3.md'), 'arch-entry-r4.md', '1234567aaaa',
+                    STUB_SHA='1234567aaaa', STUB_LOCAL='1234567aaaa')
+    check('--next runs again on a brief whose follow-up entries name archive commits', code == 0
+          and 'archive 1234567 | tar' in read(os.path.join(SCRATCH, 'arch-entry-r4.md')))
+
+    named = R2_TEXT.replace('2. **Everything else proposes.**', '2. **Everything else proposes, as read at `eeeeeee`.**')
+    code, out = nxt(brief('named.md', named), 'named-out.md', '--left', 'x.', '--left', 'the head `eeeeeee`.',
+                    'fffffff6666', **moved)
+    no = read(os.path.join(SCRATCH, 'named-out.md')).split('\n') if code == 0 else []
+    at_line = next((n for n, line in enumerate(no, 1) if 'as read at `eeeeeee`' in line), 0)
+    check('--next numbers a line it still names as the written brief does, below the follow-up entries',
+          code == 0 and f'line {at_line} still names' in out)
+    check('--next names no new follow-up entry as still holding the old head', 'Round 2: the head' not in out)
+
+    fresh = FIX_R1.replace('after reading o/r#10 and o/r#11.', 'after reading o/r#10 and o/r#11 at `aaaaaaa`.')
+    code, out = nxt(brief('fresh.md', fresh), 'fresh-out.md', '--left', 'the head `aaaaaaa`.', '--fix', 'eeeeeee5555',
+                    'ccccccc9999', **merged)
+    fo = read(os.path.join(SCRATCH, 'fresh-out.md')).split('\n') if code == 0 else []
+    waiting = next((n for n, line in enumerate(fo, 1) if 'o/r#11 at `aaaaaaa`' in line), 0)
+    check('--next names no entry of a follow-up bullet it added, and numbers the line above it', code == 0
+          and 'Round 1: the head' not in out and f'line {waiting} still names' in out)
+
+    filed = R2_TEXT.replace('- Left for a follow-up issue, so not',
+                            '- Left for a follow-up issue already filed: o/r#77.\n- Left for a follow-up issue, so not')
+    code, out = nxt(brief('filed.md', filed), 'filed-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left skips a bullet about a follow-up already filed', code == 0
+          and 'already filed: o/r#77.\n- Left for a follow-up issue, so not' in read(os.path.join(SCRATCH, 'filed-out.md'))
+          and '  - Round 2: x.' in read(os.path.join(SCRATCH, 'filed-out.md')).split('so not a new finding')[1])
+
+    fences = R2_TEXT.replace('   Changes `order_path.py` and its tests.',
+                             '   Changes `order_path.py` and its tests.\n\n   ````\n   ```\n   ````').replace(
+        '- Plain scripts CI runs', '```\n~~~\n```python\n## Out of scope\n```\n\n- Plain scripts CI runs')
+    code, out = nxt(brief('fences.md', fences), 'fences-out.md', 'fffffff6666', **moved)
+    check('--next closes a fence only on the same character at the same length or more, and ignores a heading in it',
+          code == 0 and 'docs/team-charter.md` at `fffffff`' in read(os.path.join(SCRATCH, 'fences-out.md')))
+
+    code, out = nxt(brief('no-scope-early.md', R2_TEXT[:R2_TEXT.index('## Out of scope')]), 'no-scope-early-out.md',
+                    '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left stops on a brief with no out-of-scope section before it reports a move', code != 0
+          and 'moved to the new head' not in out and 'no \'## Out of scope\' section' in out)
+
+    def probe(name, text, *args):
+        code, out = nxt(brief(name + '.md', text), name + '-out.md', *args, 'fffffff6666', **moved)
+        return code, out, (read(os.path.join(SCRATCH, name + '-out.md')) if code == 0 else '')
+    MOVED = 'docs/team-charter.md` at `fffffff`'
+    c, o, t = probe('ends-left', R2_TEXT[:R2_TEXT.index('\nWhat other work owns')], '--left', 'x.')
+    check('--next --left adds to follow-up entries that end the brief', c == 0
+          and t.endswith('  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.\n'))
+    c, o, t = probe('indented-fence', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is "
+                    "`owner`, shown by:\n\n  ```\n  $ gh api user  # at `eeeeeee`\n  ```"))
+    check('--next leaves an indented fence under a fact as it was', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('closed-fence', R2_TEXT.replace("- The repository's charter", "```\nx\n```\n\n- The repository's charter"))
+    check('--next moves a fact after a closed fence', c == 0 and MOVED in t)
+    c, o, t = probe('subheading', R2_TEXT.replace("- The repository's charter", "### Charter\n\n- The repository's charter"))
+    check('--next moves a fact under a ### subheading of the facts', c == 0 and MOVED in t)
+    c, o, t = probe('tilde-fence', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`."
+                    "\n\n~~~\n$ gh api user  # at `eeeeeee`\n~~~"))
+    check('--next leaves a tilde fence in the facts as it was', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('fenced-heading', R2_TEXT.replace("- The repository's charter",
+                                                      "```\n## not a heading\n```\n\n- The repository's charter"))
+    check('--next moves a fact after a fence that holds a ## line', c == 0 and MOVED in t)
+    c, o, t = probe('mid-line', R2_TEXT.replace('- Questions waiting', '- o/r#12 holds what was Left for a follow-up '
+                    'issue before round 1.\n- Questions waiting'), '--left', 'x.')
+    check('--next --left skips a bullet that holds the phrase mid-line', c == 0
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('heading-space', R2_TEXT.replace('## Facts not to re-derive', '## Facts not to re-derive '))
+    check('--next moves the facts under a heading with a trailing space', c == 0 and MOVED in t)
+
     def refused(name, *args, says):
         code, out = nxt(r2t, name, *args, 'fffffff6666', **moved)
         check(f'--next refuses {says}, and writes nothing', code != 0 and 'Writing nothing' in out
