@@ -776,12 +776,43 @@ with tempfile.TemporaryDirectory() as BIN:
     c, o, t = probe('fenced-heading', R2_TEXT.replace("- The repository's charter",
                                                       "```\n## not a heading\n```\n\n- The repository's charter"))
     check('--next moves a fact after a fence that holds a ## line', c == 0 and MOVED in t)
-    c, o, t = probe('mid-line', R2_TEXT.replace('- Questions waiting', '- o/r#12 holds what was Left for a follow-up '
-                    'issue before round 1.\n- Questions waiting'), '--left', 'x.')
+    c, o, t = probe('mid-line', R2_TEXT.replace('- Questions waiting', '- o/r#12 quotes `- Left for a follow-up issue:` '
+                    'from round 1.\n- Questions waiting'), '--left', 'x.')
     check('--next --left skips a bullet that holds the phrase mid-line', c == 0
           and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
     c, o, t = probe('heading-space', R2_TEXT.replace('## Facts not to re-derive', '## Facts not to re-derive '))
     check('--next moves the facts under a heading with a trailing space', c == 0 and MOVED in t)
+    # Round 3 of the review of PR #142.
+    c, o, t = probe('tilde-in-backtick', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is "
+                    "`owner`.\n\n```\n~~~\n$ gh api user  # at `eeeeeee`\n```"))
+    check('--next keeps a backtick fence open across a ~~~ line', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('fenced-scope', fences, '--left', 'x.')
+    check('--next --left ignores a ## Out of scope line inside a fence', c == 0
+          and t.count('- Left for a follow-up issue') == 1
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('fenced-comment', R2_TEXT.replace('- Questions waiting', '- A command quoted:\n\n```\n# a comment\n'
+                    '```\n\n- Questions waiting'), '--left', 'x.')
+    check('--next --left reads past a # line inside a fence in out of scope', c == 0
+          and t.count('- Left for a follow-up issue') == 1
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('only-fenced-scope', R2_TEXT[:R2_TEXT.index('## Out of scope')] + '```\n## Out of scope\n\n- a\n```\n',
+                    '--left', 'x.')
+    check('--next --left stops when the only ## Out of scope sits inside a fence', c != 0
+          and 'no \'## Out of scope\' section' in o)
+    c, o, t = probe('fenced-bullet', R2_TEXT.replace('- Questions waiting', '```\n- Left for a follow-up issue: quoted.\n'
+                    '```\n\n- Questions waiting'), '--left', 'x.')
+    check('--next --left skips a follow-up bullet quoted inside a fence', c == 0
+          and '- Left for a follow-up issue: quoted.\n```' in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    no_bullet = R2_TEXT.replace('- Left for a follow-up issue, so not a new finding unless this change made it worse:\n'
+                                '  - Round 1: a pull replaced before its read-back.\n', '')
+    c, o, t = probe('fenced-list', no_bullet.replace('## Out of scope\n\n', '## Out of scope\n\n```\n- quoted\n```\n\n'),
+                    '--left', 'x.')
+    check('--next --left adds its bullet after the first list outside a fence', c == 0
+          and '- quoted\n```\n' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    c, o, t = probe('appendix', R2_TEXT + '\n# Appendix\n\n- Copy with `git -C /co archive 1234567`.\n')
+    check('--next ends out of scope at a # heading, so an archive line after it still stops the run', c != 0
+          and 'archive line names 1234567' in o)
 
     def refused(name, *args, says):
         code, out = nxt(r2t, name, *args, 'fffffff6666', **moved)

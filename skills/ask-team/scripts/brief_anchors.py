@@ -71,8 +71,11 @@ does not document. The run changes six things and keeps every other line.
    bullet, the run adds one after the section's first list. It stops on a brief with no `## Out of scope`
    section, or one that holds no list, before it calls GitHub. The scan for
    lines that still name an old head skips the entries it adds, and numbers
-   lines as the written brief does. A code fence closes only on a line of the
-   character that opened it, at least as long, as in CommonMark.
+   lines as the written brief does.
+
+Changes 3, 5 and 6 read a section as the lines under a `# ` or `## ` heading,
+and skip a heading or a bullet inside a code fence. A fence closes only on a
+line of the character that opened it, at least as long, as in CommonMark.
 
 TEXT for --reads and --left is one line, because a line break would start a
 paragraph or a list item the next run reads as its own.
@@ -109,6 +112,7 @@ FACTS = "## Facts not to re-derive"
 # bullet such as "- Left for a follow-up issue already filed" is another one.
 LEFT_BULLET = re.compile(r"- Left for a follow-up issue[,:]")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+HEADING = re.compile(r"^#{1,2}\s")
 OUT_OF_SCOPE = "## Out of scope"
 READS = ("This round reads", "<This round reads", "<From round 2 on,")
 LIST_LINE = re.compile(r"^\s*(\d+[.)]|[-*+])\s")
@@ -246,12 +250,13 @@ def one_line(option, text):
 
 def add_left(lines, left, finished, previous):
     """Add each finding left for a follow-up issue under the LEFT bullet of `## Out of scope`."""
-    start = next((i for i, line in enumerate(lines) if line.strip() == OUT_OF_SCOPE), None)
-    if start is None:
+    where = sections(lines)
+    inside = [i for i, (section, _) in enumerate(where) if section == OUT_OF_SCOPE]
+    if not inside:
         sys.exit(f"{previous}: no '{OUT_OF_SCOPE}' section to add --left to. Writing nothing")
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+    start, end = inside[0], inside[-1] + 1
     new = [f"  - Round {finished}: {text}" for text in left]
-    bullet = next((i for i in range(start + 1, end) if LEFT_BULLET.match(lines[i])), None)
+    bullet = next((i for i in range(start + 1, end) if not where[i][1] and LEFT_BULLET.match(lines[i])), None)
     if bullet is not None:
         at = bullet + 1
         # A blank line inside the list of entries does not end it, so a new entry goes after the last one.
@@ -260,7 +265,7 @@ def add_left(lines, left, finished, previous):
             at += 1
         lines[at:at] = new
         return range(at, at + len(new))
-    first = next((i for i in range(start + 1, end) if lines[i].startswith("- ")), None)
+    first = next((i for i in range(start + 1, end) if not where[i][1] and lines[i].startswith("- ")), None)
     if first is None:
         sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list to add --left to. Writing nothing")
     at = first
@@ -271,10 +276,11 @@ def add_left(lines, left, finished, previous):
 
 
 def sections(lines):
-    """The `## ` heading each line sits under, and whether it sits inside a code fence.
+    """The `#` or `## ` heading each line sits under, and whether it sits inside a code fence.
 
     A fence closes only on a line of the character that opened it, at least as long, as in CommonMark, so a `~~~`
-    inside a backtick fence, or three backticks inside a fence of four, stays inside it."""
+    inside a backtick fence, or three backticks inside a fence of four, stays inside it. A `###` heading or deeper
+    sits inside the section above it."""
     found, section, fence = [], None, None
     for line in lines:
         m = FENCE.match(line)
@@ -288,7 +294,7 @@ def sections(lines):
                 fence = None
             found.append((section, True))
             continue
-        if line.startswith("## "):
+        if HEADING.match(line):
             section = line.strip()
         found.append((section, False))
     return found
