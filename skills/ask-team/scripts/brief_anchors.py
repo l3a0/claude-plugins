@@ -71,8 +71,9 @@ does not document. The run changes six things and keeps every other line.
    bullet, the run adds one after the section's first list of `- ` bullets.
    It stops on a brief with no `## Out of scope` section, or one that holds
    no such list, before it calls GitHub. It reads an item's wrapped lines,
-   and an entry's, only when they are indented, so an unindented line ends
-   the list, as it does in every brief the template produces. The scan for
+   and an entry's, only when they are indented by two spaces or more, so a
+   line indented less, or by a tab, ends the list. The template's items each
+   sit on one line. The scan for
    lines that still name an old head skips the entries it adds, and numbers
    lines as the written brief does.
 
