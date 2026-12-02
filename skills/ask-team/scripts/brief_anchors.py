@@ -56,14 +56,19 @@ does not document. The run changes six things and keeps every other line.
    the first line that is neither blank nor indented. Each --comment adds a
    sentence naming the last round's review comment on its pull request, which
    the URL names, and it stops on a URL that is not a comment or review on a
-   pull request the brief lists. --reads fills the blank: the paragraph then
-   carries no angle brackets, and TEXT follows the diffs it names.
-5. Every "at `<commit>`" that names a pull request's old head, such as the
-   commit the charter is read at, names its new head, cut to the same length.
+   pull request the brief lists, or on a second URL for the same one. --reads
+   fills the blank: the paragraph then carries no angle brackets, and TEXT
+   follows the diffs it names. No other change reaches that paragraph.
+5. Every "at `<commit>`" under `## Facts not to re-derive`, outside a code
+   fence, that names a pull request's old head, such as the commit the charter
+   is read at, names its new head, cut to the same length. Each line it moves
+   is named on standard error, since a fact can tell history. An "at" mention
+   anywhere else, such as the commit a passage is frozen at, stays.
 6. Each --left TEXT becomes a line `  - Round <N>: TEXT` under the bullet that
-   starts `- Left for a follow-up issue` in `## Out of scope`. Where that
-   section has no such bullet, the run adds one after the section's first
-   list. It stops on a brief with no `## Out of scope` section.
+   starts `- Left for a follow-up issue` in `## Out of scope`, after its last
+   entry. Where that section has no such bullet, the run adds one after the
+   section's first list. It stops on a brief with no `## Out of scope`
+   section, or one that holds no list.
 
 TEXT for --reads and --left is one line, because a line break would start a
 paragraph or a list item the next run reads as its own.
@@ -94,7 +99,10 @@ ARCHIVE = re.compile(r"\barchive\s+([0-9a-f]{7,40})\b")
 AT = re.compile(r"\bat `([0-9a-f]{7,40})`")
 COMMENT = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<num>\d+)"
                      r"#(?:issuecomment|pullrequestreview)-\d+$")
-LEFT = "- Left for a follow-up issue, so not a new finding unless this change made it worse:"
+LEFT_START = "- Left for a follow-up issue"
+LEFT = LEFT_START + ", so not a new finding unless this change made it worse:"
+FACTS = "## Facts not to re-derive"
+FENCE = re.compile(r"^\s*(```|~~~)")
 OUT_OF_SCOPE = "## Out of scope"
 READS = ("This round reads", "<This round reads", "<From round 2 on,")
 LIST_LINE = re.compile(r"^\s*(\d+[.)]|[-*+])\s")
@@ -237,10 +245,12 @@ def add_left(lines, left, finished, previous):
         sys.exit(f"{previous}: no '{OUT_OF_SCOPE}' section to add --left to. Writing nothing")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
     new = [f"  - Round {finished}: {text}" for text in left]
-    bullet = next((i for i in range(start + 1, end) if lines[i].startswith(LEFT)), None)
+    bullet = next((i for i in range(start + 1, end) if lines[i].startswith(LEFT_START)), None)
     if bullet is not None:
         at = bullet + 1
-        while at < end and lines[at].startswith("  "):
+        # A blank line inside the list of entries does not end it, so a new entry goes after the last one.
+        while at < end and (lines[at].startswith("  ") or (
+                not lines[at].strip() and at + 1 < end and lines[at + 1].startswith("  "))):
             at += 1
         lines[at:at] = new
         return
@@ -415,10 +425,13 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
         sys.exit(f"{previous}: an archive line names {sha}, which is no pull request's round {finished} head. "
                  f"Fix it by hand first. Writing nothing")
 
-    lines = [ARCHIVE.sub(archived, line) for line in lines]
+    # The paragraph on what the round reads is the session's own text from --reads, so no move reaches it.
+    lines = [line if i == reads_at else ARCHIVE.sub(archived, line) for i, line in enumerate(lines)]
 
-    # An "at `<commit>`" that names an old head, such as the commit the charter is read at, moves with it, cut to
-    # the length it was written at. One that names any other commit is left for the session.
+    # An "at `<commit>`" in the facts that names an old head, such as the commit the charter is read at, moves with
+    # it, cut to the length it was written at. Only the facts, outside a code fence, because a commit elsewhere,
+    # such as one a passage is frozen at or one an earlier round's finding names, records the past. Each moved line
+    # is named on standard error, since a fact can be history too.
     def at_head(match):
         sha = match[1]
         for _, old, _, _, _ in moves:
@@ -426,13 +439,20 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
                 return f"at `{heads_full[old][:len(sha)]}`"
         return match[0]
 
-    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at}
-    lines = [line if i in skip else AT.sub(at_head, line) for i, line in enumerate(lines)]
-    if left:
-        add_left(lines, left, finished, previous)
+    section, fenced = None, False
+    for i, line in enumerate(lines):
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if not fenced and line.startswith("## "):
+            section = line.strip()
+            continue
+        if section == FACTS and not fenced and i != reads_at:
+            moved = AT.sub(at_head, line)
+            if moved != line:
+                lines[i] = moved
+                print(f"line {i + 1} moved to the new head: {moved.strip()}", file=sys.stderr)
 
-    # Read after the replacement, because a paragraph above the items moves their line numbers.
-    reads_at = lines.index(blank)
     skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at}
     for n, line in enumerate(lines, 1):
         if n - 1 in skip:
@@ -442,12 +462,15 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
                 print(f"line {n} still names round {finished}'s head {old} of {it['repo']} PR #{it['num']}: "
                       f"{line.strip()}", file=sys.stderr)
 
+    if left:
+        add_left(lines, left, finished, previous)
+
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "x", encoding="utf-8") as f:
         f.write("\n".join(lines))
     fill = "" if reads is not None else "Fill the blank that starts '<This round reads', and "
     print(f"wrote round {finished + 1}'s brief to {out}. {fill}{'a' if fill else 'A'}dd the owner's rulings since "
-          f"round {finished} to the facts", file=sys.stderr)
+          f"round {finished} to the facts, and re-read '{OUT_OF_SCOPE}'", file=sys.stderr)
 
 
 def main(argv):
