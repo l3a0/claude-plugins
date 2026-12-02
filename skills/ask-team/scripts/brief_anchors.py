@@ -70,9 +70,11 @@ does not document. The run changes six things and keeps every other line.
    `## Out of scope`, after its last entry. Where that section has no such
    bullet, the run adds one after the section's first list of `- ` bullets.
    It stops on a brief with no `## Out of scope` section, or one that holds
-   no such list, before it calls GitHub. The scan for lines that still name
-   an old head skips the entries it adds, and numbers lines as the written
-   brief does.
+   no such list, before it calls GitHub. It reads an item's wrapped lines,
+   and an entry's, only when they are indented, so an unindented line ends
+   the list, as it does in every brief the template produces. The scan for
+   lines that still name an old head skips the entries it adds, and numbers
+   lines as the written brief does.
 
 Changes 3, 5 and 6 read a section as the lines under a `# ` or `## ` heading,
 and skip a heading or a bullet inside a code fence. As in CommonMark, a
@@ -286,9 +288,9 @@ def add_left(lines, left, finished, previous):
 def sections(lines):
     """The `#` or `## ` heading each line sits under, and whether it sits inside a code fence.
 
-    A fence closes only on a line of the character that opened it, at least as long, as in CommonMark, so a `~~~`
-    inside a backtick fence, or three backticks inside a fence of four, stays inside it. A `###` heading or deeper
-    sits inside the section above it."""
+    As in CommonMark, a backtick fence's opening line holds no other backtick, and a fence closes only on a line of
+    the character that opened it, at least as long, so a `~~~` inside a backtick fence, or three backticks inside a
+    fence of four, stays inside it. A `###` heading or deeper sits inside the section above it."""
     found, section, fence = [], None, None
     for line in lines:
         m = FENCE.match(line)
