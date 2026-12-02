@@ -3,8 +3,13 @@
 
 Usage:
     brief_anchors.py OWNER/REPO#N[=CHECKOUT] [OWNER/REPO#N[=CHECKOUT] ...]
-    brief_anchors.py --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix OWNER/REPO#N=FIX ...] OWNER/REPO#N=HEAD [...]
-    brief_anchors.py --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix FIX] HEAD
+    brief_anchors.py --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix OWNER/REPO#N=FIX ...] [OPTIONS] OWNER/REPO#N=HEAD [...]
+    brief_anchors.py --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix FIX] [OPTIONS] HEAD
+
+OPTIONS, each given at most once except --comment and --left:
+    --comment URL   the last round's review comment on one pull request the brief lists
+    --reads TEXT    what the last round's fixes changed, which fills the blank on what the round reads
+    --left TEXT     one finding left for a follow-up issue, added under `## Out of scope`
 
 The first form prints one numbered item per pull request, with its head
 commit, the merge base it is diffed against, its branch, its checkout and its
@@ -29,7 +34,7 @@ then holds the whole rebase rather than the round's fixes. That pull request's
 part of the blank then names the whole change, from the merge base to HEAD,
 as review-round.md's step 1 says. It stops, writing nothing, when GitHub cannot
 compare the two, such as for a head it no longer holds, or gives an answer it
-does not document. The run changes four things and keeps every other line.
+does not document. The run changes six things and keeps every other line.
 
 1. The round number at the end of the title goes up by one.
 2. Each item's first line is printed again from GitHub, as the first form
@@ -48,7 +53,20 @@ does not document. The run changes four things and keeps every other line.
    starts like a list item on is named on standard error, where a misread
    shows. It never replaces an item line. A
    brief with no such paragraph gets the blank after its items, which ends at
-   the first line that is neither blank nor indented.
+   the first line that is neither blank nor indented. Each --comment adds a
+   sentence naming the last round's review comment on its pull request, which
+   the URL names, and it stops on a URL that is not a comment or review on a
+   pull request the brief lists. --reads fills the blank: the paragraph then
+   carries no angle brackets, and TEXT follows the diffs it names.
+5. Every "at `<commit>`" that names a pull request's old head, such as the
+   commit the charter is read at, names its new head, cut to the same length.
+6. Each --left TEXT becomes a line `  - Round <N>: TEXT` under the bullet that
+   starts `- Left for a follow-up issue` in `## Out of scope`. Where that
+   section has no such bullet, the run adds one after the section's first
+   list. It stops on a brief with no `## Out of scope` section.
+
+TEXT for --reads and --left is one line, because a line break would start a
+paragraph or a list item the next run reads as its own.
 
 It also stops on an item's first line that holds anything it did not print,
 such as a description an older version put there, because a reprint would
@@ -73,6 +91,11 @@ CHECKOUT = re.compile(r" Checkout: `(?P<checkout>[^`]+)` \(branch ")
 EARLIER = re.compile(r" Earlier rounds read (?P<list>round \d+ `[0-9a-f]{7,40}`(?:, round \d+ `[0-9a-f]{7,40}`)*)\.\s*$")
 EARLIER_ITEM = re.compile(r"round (\d+) `([0-9a-f]{7,40})`")
 ARCHIVE = re.compile(r"\barchive\s+([0-9a-f]{7,40})\b")
+AT = re.compile(r"\bat `([0-9a-f]{7,40})`")
+COMMENT = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<num>\d+)"
+                     r"#(?:issuecomment|pullrequestreview)-\d+$")
+LEFT = "- Left for a follow-up issue, so not a new finding unless this change made it worse:"
+OUT_OF_SCOPE = "## Out of scope"
 READS = ("This round reads", "<This round reads", "<From round 2 on,")
 LIST_LINE = re.compile(r"^\s*(\d+[.)]|[-*+])\s")
 # Inside a paragraph only a list that starts at 1, or a bullet, begins a list, as in Markdown, so a wrapped line
@@ -201,7 +224,39 @@ def resolve(specs, names, what):
     return found
 
 
-def next_brief(previous, out, specs, fix_specs=()):
+def one_line(option, text):
+    if not text.strip() or "\n" in text or "\r" in text:
+        sys.exit(f"{option} takes one line of text, not {text!r}. Writing nothing")
+    return text.strip()
+
+
+def add_left(lines, left, finished, previous):
+    """Add each finding left for a follow-up issue under the LEFT bullet of `## Out of scope`."""
+    start = next((i for i, line in enumerate(lines) if line.strip() == OUT_OF_SCOPE), None)
+    if start is None:
+        sys.exit(f"{previous}: no '{OUT_OF_SCOPE}' section to add --left to. Writing nothing")
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("#")), len(lines))
+    new = [f"  - Round {finished}: {text}" for text in left]
+    bullet = next((i for i in range(start + 1, end) if lines[i].startswith(LEFT)), None)
+    if bullet is not None:
+        at = bullet + 1
+        while at < end and lines[at].startswith("  "):
+            at += 1
+        lines[at:at] = new
+        return
+    first = next((i for i in range(start + 1, end) if lines[i].startswith("- ")), None)
+    if first is None:
+        sys.exit(f"{previous}: '{OUT_OF_SCOPE}' holds no list to add --left to. Writing nothing")
+    at = first
+    while at < end and (lines[at].startswith("- ") or lines[at].startswith("  ")):
+        at += 1
+    lines[at:at] = [LEFT] + new
+
+
+def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left=()):
+    if reads is not None:
+        reads = one_line("--reads", reads)
+    left = [one_line("--left", text) for text in left]
     if os.path.exists(out):
         sys.exit(f"{out} already exists. Writing nothing, so a brief already filled is not overwritten")
     with open(previous, encoding="utf-8") as f:
@@ -223,6 +278,18 @@ def next_brief(previous, out, specs, fix_specs=()):
 
     heads = resolve(specs, names, "HEAD")
     fixes = resolve(fix_specs, names, "FIX")
+    linked = {}
+    for url in comments:
+        c = COMMENT.match(url)
+        if not c:
+            sys.exit(f"--comment {url}: not the link to a comment or review on a pull request, in the form "
+                     "https://github.com/OWNER/REPO/pull/N#issuecomment-ID. Writing nothing")
+        key = f"{c['repo']}#{int(c['num'])}".lower()
+        if key not in (n.lower() for n in names):
+            sys.exit(f"--comment {url}: the brief lists no such pull request. Writing nothing")
+        if key in linked:
+            sys.exit(f"--comment {url}: that pull request's comment is named twice. Writing nothing")
+        linked[key] = url
     missing = [n for n in names if n.lower() not in heads]
     if missing:
         sys.exit(f"name the head for every pull request the brief lists. Missing: {', '.join(missing)}")
@@ -233,7 +300,7 @@ def next_brief(previous, out, specs, fix_specs=()):
                      f"on {it['repo']} PR #{it['num']}'s first line, which a reprint would drop. Move that text to an "
                      f"indented paragraph under the item, then rerun. Writing nothing")
 
-    moves, rewritten = [], []
+    moves, rewritten, heads_full = [], [], {}
     for i, it in items:
         old = it["head"]
         earlier = EARLIER.search(lines[i])
@@ -278,15 +345,16 @@ def next_brief(previous, out, specs, fix_specs=()):
         listed = ", ".join(f"round {r} `{h}`" for r, h in rounds)
         lines[i] = f"{it['n']}. {line} Earlier rounds read {listed}."
         moves.append((it, old, head[:7], fix[:7], checkout["checkout"] if checkout else "<checkout>"))
+        heads_full[old] = head
         if dropped:
             rewritten.append((it, base[:7], head[:7]))
 
     diffs = "; ".join(f"`git -C {where} diff {old} {fix}` on {it['repo']} PR #{it['num']}"
                       for it, old, _, fix, where in moves)
-    blank = (f"<This round reads round {finished}'s fixes: {diffs}, leaving out what a merge of the base "
-             "brought, and any passage or function that diff touches or that states the same fact. Name those "
-             "here, say so where a fix rewrote the subject and the round reads the whole change, and remove the "
-             "angle brackets.>")
+    said = (f"This round reads round {finished}'s fixes: {diffs}, leaving out what a merge of the base "
+            "brought, and any passage or function that diff touches or that states the same fact.")
+    ask = ("Name those here, say so where a fix rewrote the subject and the round reads the whole change, and "
+           "remove the angle brackets.")
     if rewritten:
         # A force push replaced a head the last round read, so the diff from it holds the whole rebase, and the
         # conflict edits a rebase made sit inside its commits, where no diff of the fixes shows them.
@@ -299,8 +367,14 @@ def next_brief(previous, out, specs, fix_specs=()):
             else:
                 parts.append(f"round {finished}'s fixes, `git -C {where} diff {old} {fix}`, on {it['repo']} "
                              f"PR #{it['num']}, leaving out what a merge of the base brought")
-        blank = (f"<This round reads {'; '.join(parts)}, and any passage or function a diff of fixes touches or "
-                 "that states the same fact. Name those here, and remove the angle brackets.>")
+        said = (f"This round reads {'; '.join(parts)}, and any passage or function a diff of fixes touches or "
+                "that states the same fact.")
+        ask = "Name those here, and remove the angle brackets."
+    for it, *_ in moves:
+        url = linked.get(f"{it['repo']}#{int(it['num'])}".lower())
+        if url:
+            said += f" Round {finished}'s review comment on {it['repo']} PR #{it['num']} is {url}."
+    blank = f"{said} {reads}" if reads is not None else f"<{said} {ask}>"
     start = next((i for i, line in enumerate(lines) if line.startswith(READS)), None)
     if start is not None:
         end = block_end(lines, start)
@@ -330,7 +404,7 @@ def next_brief(previous, out, specs, fix_specs=()):
         while at > items[-1][0] + 1 and not lines[at - 1].strip():
             at -= 1
         lines[at:at] = ["", blank]
-    reads = lines.index(blank)
+    reads_at = lines.index(blank)
 
     # The old paragraph is gone by now, so an earlier round's commit it named stops nothing.
     def archived(match):
@@ -343,8 +417,23 @@ def next_brief(previous, out, specs, fix_specs=()):
 
     lines = [ARCHIVE.sub(archived, line) for line in lines]
 
+    # An "at `<commit>`" that names an old head, such as the commit the charter is read at, moves with it, cut to
+    # the length it was written at. One that names any other commit is left for the session.
+    def at_head(match):
+        sha = match[1]
+        for _, old, _, _, _ in moves:
+            if same(sha, old):
+                return f"at `{heads_full[old][:len(sha)]}`"
+        return match[0]
+
+    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at}
+    lines = [line if i in skip else AT.sub(at_head, line) for i, line in enumerate(lines)]
+    if left:
+        add_left(lines, left, finished, previous)
+
     # Read after the replacement, because a paragraph above the items moves their line numbers.
-    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads}
+    reads_at = lines.index(blank)
+    skip = {i for i, line in enumerate(lines) if ITEM.match(line)} | {reads_at}
     for n, line in enumerate(lines, 1):
         if n - 1 in skip:
             continue
@@ -356,8 +445,9 @@ def next_brief(previous, out, specs, fix_specs=()):
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "x", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    print(f"wrote round {finished + 1}'s brief to {out}. Fill the blank that starts '<This round reads', and add "
-          f"the owner's rulings since round {finished} to the facts", file=sys.stderr)
+    fill = "" if reads is not None else "Fill the blank that starts '<This round reads', and "
+    print(f"wrote round {finished + 1}'s brief to {out}. {fill}{'a' if fill else 'A'}dd the owner's rulings since "
+          f"round {finished} to the facts", file=sys.stderr)
 
 
 def main(argv):
@@ -367,21 +457,26 @@ def main(argv):
         print_anchors(argv)
         return
     usage = ("usage: brief_anchors.py --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix OWNER/REPO#N=FIX ...] "
-             "OWNER/REPO#N=HEAD [...], or --next PREVIOUS_BRIEF --out NEW_BRIEF [--fix FIX] HEAD")
+             "[--comment URL ...] [--reads TEXT] [--left TEXT ...] OWNER/REPO#N=HEAD [...], or --next "
+             "PREVIOUS_BRIEF --out NEW_BRIEF [--fix FIX] [--comment URL] [--reads TEXT] [--left TEXT ...] HEAD")
     if len(argv) < 5 or argv[2] != "--out":
         sys.exit(usage)
-    specs, fixes, rest = [], [], argv[4:]
+    specs, rest = [], argv[4:]
+    given = {"--fix": [], "--comment": [], "--reads": [], "--left": []}
     while rest:
-        if rest[0] == "--fix":
+        if rest[0] in given:
             if len(rest) < 2:
                 sys.exit(usage)
-            fixes.append(rest[1])
+            given[rest[0]].append(rest[1])
             rest = rest[2:]
         else:
             specs.append(rest.pop(0))
     if not specs:
         sys.exit(usage)
-    next_brief(argv[1], argv[3], specs, fixes)
+    if len(given["--reads"]) > 1:
+        sys.exit("--reads is given once, for the whole paragraph. Writing nothing")
+    reads = given["--reads"][0] if given["--reads"] else None
+    next_brief(argv[1], argv[3], specs, given["--fix"], given["--comment"], reads, given["--left"])
 
 
 if __name__ == "__main__":

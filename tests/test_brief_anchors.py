@@ -7,6 +7,8 @@ The stand-ins answer from environment variables, so the test needs no network an
 `gh` gives the merge base and the base branch's tip different commits, so a script that read the wrong one fails.
 The `--next` cases write a round 1 brief from the script's own items, then write later rounds from it. One also
 starts from `fixtures/review-brief-round-1.md`, a whole brief whose round 1 head had the base merged on top of its fix.
+The `--comment`, `--reads` and `--left` cases write round 3 from `fixtures/review-brief-round-2.md` and compare it,
+whole, with `fixtures/review-brief-round-3.md`, so a line the run should have kept and did not fails too.
 Each stand-in also checks its arguments and fails on a call to the wrong repository, pull request, commit or
 checkout, so a script that dropped `-R` or `-C` fails too.
 """
@@ -14,6 +16,8 @@ import os, stat, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, 'fixtures', 'review-brief-round-1.md')
+ROUND_2 = os.path.join(HERE, 'fixtures', 'review-brief-round-2.md')
+ROUND_3 = os.path.join(HERE, 'fixtures', 'review-brief-round-3.md')
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'brief_anchors.py')
 
 GH = '''#!/bin/sh
@@ -178,7 +182,8 @@ with tempfile.TemporaryDirectory() as BIN:
     R2 = r2.replace(r2[r2.index('<This round reads'):r2.index('\n\nReview the head')],
                     'This round reads round 1\'s fixes, `git diff aaaaaaa eeeeeee`,\n'
                     'and the passage `archive aaaaaaa` named, over two lines.')
-    R2 = R2.replace('none in this subject.', 'none in this subject. The risk engineer reads it at `eeeeeee`.')
+    R2 = R2.replace('none in this subject.', 'none in this subject. The risk engineer reads it from `eeeeeee`.')
+    R2 = R2.replace('## Limits', 'The charter is read at `eeeeeee5555`, and the merge base at `bbbbbbb`.\n\n## Limits')
     r2 = brief('r2-filled.md', R2)
     code, out = nxt(r2, 'r3.md', 'o/r#5=fffffff6666', STUB_SHA='fffffff6666', STUB_LOCAL='fffffff6666',
                     STUB_MB='9999999aaaa')
@@ -190,7 +195,9 @@ with tempfile.TemporaryDirectory() as BIN:
           'over two lines' not in r3 and 'diff eeeeeee fffffff' in r3 and r3.count('This round reads') == 1)
     check('--next names a line that still holds the old head', 'still names round 2\'s head eeeeeee' in out
           and 'risk engineer reads it' in out)
-    check('--next does not name a line it moved', 'archive' not in out)
+    check('--next does not name a line it moved', 'archive' not in out and 'charter' not in out)
+    check('--next moves an "at" mention of the old head, at the length it was written',
+          'The charter is read at `fffffff6666`, and the merge base at `bbbbbbb`.' in r3)
     check('--next names only the line it left alone', out.count('still names') == 1)
 
     before = read(os.path.join(SCRATCH, 'r3.md'))
@@ -549,6 +556,78 @@ with tempfile.TemporaryDirectory() as BIN:
     code, out = nxt(fixture, 'fixture-same.md', '--fix', 'ccccccc', 'ccccccc9999', **dict(merged, STUB_FIX='none'))
     check('--next takes a fix that is the head itself, with no compare call', code == 0
           and 'diff aaaaaaa ccccccc' in read(os.path.join(SCRATCH, 'fixture-same.md')))
+
+    # --comment, --reads and --left: round 3 written from a round 2 brief in the template's shape, compared whole.
+    with open(ROUND_2) as f:
+        R2_TEXT = f.read()
+    with open(ROUND_3) as f:
+        R3_WANT = f.read()
+    r2t = brief('round-2.md', R2_TEXT)
+    moved = dict(STUB_SHA='fffffff6666', STUB_LOCAL='fffffff6666')
+    FILLED = ('--comment', 'https://github.com/o/r/pull/5#issuecomment-222',
+              '--reads', 'The fixes make every `strategy off` write a version of its own, in `_stop`.',
+              '--left', '`gh` with no timeout on the pull\'s path.',
+              '--left', 'a refused delete leaving an entry for a login that released nothing.')
+    code, out = nxt(r2t, 'round-3.md', *FILLED, 'fffffff6666', **moved)
+    got = read(os.path.join(SCRATCH, 'round-3.md')) if code == 0 else ''
+    check('--next with --comment, --reads and --left writes the round 3 fixture exactly', code == 0 and got == R3_WANT)
+    check('--next with --reads asks for no blank to fill', "Fill the blank" not in out and 'Add the owner' in out)
+    check('--next names no line still holding the old head when every mention moved', 'still names' not in out)
+
+    code, out = nxt(r2t, 'round-3-blank.md', '--comment', 'https://github.com/o/r/pull/5#pullrequestreview-9',
+                    'fffffff6666', **moved)
+    blank3 = read(os.path.join(SCRATCH, 'round-3-blank.md')) if code == 0 else ''
+    check('--next with --comment and no --reads keeps the blank and names the review in it', code == 0
+          and "Round 2's review comment on o/r PR #5 is https://github.com/o/r/pull/5#pullrequestreview-9. Name "
+              "those here" in blank3 and blank3.count('<This round reads') == 1)
+    check('--next with no --left leaves the follow-up list as it was',
+          '  - Round 1: a pull replaced before its read-back.\n\nWhat other work owns' in blank3)
+
+    code, out = nxt(r2t, 'round-3-history.md', '--reads', 'Round 2 read the charter at `eeeeeee`.', 'fffffff6666',
+                    **moved)
+    hist = read(os.path.join(SCRATCH, 'round-3-history.md')) if code == 0 else ''
+    check('--next leaves an "at" mention of the old head inside --reads, which tells what the last round read',
+          'Round 2 read the charter at `eeeeeee`.' in hist and 'docs/team-charter.md` at `fffffff`' in hist)
+
+    packed = R2_TEXT.replace('o/r#10 and o/r#11.\n- Left for a follow-up issue, so not a new finding unless this '
+                            'change made it worse:\n  - Round 1: a pull replaced before its read-back.\n\n',
+                            'o/r#10 and o/r#11.\n')
+    code, out = nxt(brief('packed.md', packed), 'packed-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left adds the follow-up bullet before a paragraph that follows the list with no blank line',
+          code == 0 and 'o/r#11.\n- Left for a follow-up issue, so not a new finding unless this change made it '
+          'worse:\n  - Round 2: x.\nWhat other work owns' in read(os.path.join(SCRATCH, 'packed-out.md')))
+
+    code, out = nxt(fixture, 'fixture-left.md', '--left', 'a finding for later.', '--fix', 'eeeeeee5555',
+                    'ccccccc9999', **merged)
+    fl = read(os.path.join(SCRATCH, 'fixture-left.md')) if code == 0 else ''
+    check('--next --left adds the follow-up bullet after the first list of a section that had none', code == 0
+          and fl.endswith('after reading o/r#10 and o/r#11.\n- Left for a follow-up issue, so not a new finding '
+                          'unless this change made it worse:\n  - Round 1: a finding for later.\n'))
+
+    def refused(name, *args, says):
+        code, out = nxt(r2t, name, *args, 'fffffff6666', **moved)
+        check(f'--next refuses {says}, and writes nothing', code != 0 and 'Writing nothing' in out
+              and 'Traceback' not in out and not os.path.exists(os.path.join(SCRATCH, name)))
+        return out
+
+    out = refused('c-other.md', '--comment', 'https://github.com/o/r/pull/6#issuecomment-1',
+                  says='a comment on a pull request the brief does not list')
+    check('the refusal names the missing pull request', 'lists no such pull request' in out)
+    refused('c-issue.md', '--comment', 'https://github.com/o/r/issues/5#issuecomment-1',
+            says='a comment link that is not on a pull request')
+    refused('c-bare.md', '--comment', 'https://github.com/o/r/pull/5', says='a link to no comment')
+    refused('c-twice.md', '--comment', 'https://github.com/o/r/pull/5#issuecomment-1', '--comment',
+            'https://github.com/O/R/pull/5#issuecomment-2', says='two comments for one pull request')
+    refused('r-twice.md', '--reads', 'one.', '--reads', 'two.', says='--reads given twice')
+    refused('r-lines.md', '--reads', 'one.\n\n- two.', says='a --reads with a line break')
+    refused('r-empty.md', '--reads', '  ', says='an empty --reads')
+    refused('l-lines.md', '--left', 'one\n- two', says='a --left with a line break')
+    code, out = nxt(brief('no-scope.md', R2_TEXT[:R2_TEXT.index('## Out of scope')]), 'no-scope-out.md', '--left',
+                    'x.', 'fffffff6666', **moved)
+    check('--next --left refuses a brief with no out-of-scope section, and writes nothing', code != 0
+          and 'no \'## Out of scope\' section' in out and not os.path.exists(os.path.join(SCRATCH, 'no-scope-out.md')))
+    code, out = nxt(r2t, 'c-dangling.md', 'fffffff6666', '--comment', **moved)
+    check('--next refuses a --comment with no link after it', code != 0 and 'usage' in out)
 
 print('all passed' if not failures else f'{failures} failed')
 sys.exit(1 if failures else 0)
