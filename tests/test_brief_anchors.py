@@ -7,6 +7,8 @@ The stand-ins answer from environment variables, so the test needs no network an
 `gh` gives the merge base and the base branch's tip different commits, so a script that read the wrong one fails.
 The `--next` cases write a round 1 brief from the script's own items, then write later rounds from it. One also
 starts from `fixtures/review-brief-round-1.md`, a whole brief whose round 1 head had the base merged on top of its fix.
+The `--comment`, `--reads` and `--left` cases write round 3 from `fixtures/review-brief-round-2.md` and compare it,
+whole, with `fixtures/review-brief-round-3.md`, so a line the run should have kept and did not fails too.
 Each stand-in also checks its arguments and fails on a call to the wrong repository, pull request, commit or
 checkout, so a script that dropped `-R` or `-C` fails too.
 """
@@ -14,6 +16,8 @@ import os, stat, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, 'fixtures', 'review-brief-round-1.md')
+ROUND_2 = os.path.join(HERE, 'fixtures', 'review-brief-round-2.md')
+ROUND_3 = os.path.join(HERE, 'fixtures', 'review-brief-round-3.md')
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'brief_anchors.py')
 
 GH = '''#!/bin/sh
@@ -178,7 +182,9 @@ with tempfile.TemporaryDirectory() as BIN:
     R2 = r2.replace(r2[r2.index('<This round reads'):r2.index('\n\nReview the head')],
                     'This round reads round 1\'s fixes, `git diff aaaaaaa eeeeeee`,\n'
                     'and the passage `archive aaaaaaa` named, over two lines.')
-    R2 = R2.replace('none in this subject.', 'none in this subject. The risk engineer reads it at `eeeeeee`.')
+    R2 = R2.replace('none in this subject.', 'none in this subject. The risk engineer reads it from `eeeeeee`.')
+    R2 = R2.replace('## Limits', '## Facts not to re-derive\n\n- The charter is read at `eeeeeee5555`, and the merge '
+                    'base at `bbbbbbb`.\n\n## Limits')
     r2 = brief('r2-filled.md', R2)
     code, out = nxt(r2, 'r3.md', 'o/r#5=fffffff6666', STUB_SHA='fffffff6666', STUB_LOCAL='fffffff6666',
                     STUB_MB='9999999aaaa')
@@ -190,7 +196,11 @@ with tempfile.TemporaryDirectory() as BIN:
           'over two lines' not in r3 and 'diff eeeeeee fffffff' in r3 and r3.count('This round reads') == 1)
     check('--next names a line that still holds the old head', 'still names round 2\'s head eeeeeee' in out
           and 'risk engineer reads it' in out)
-    check('--next does not name a line it moved', 'archive' not in out)
+    check('--next does not name a line it moved as still holding the old head', 'archive' not in out
+          and 'still names round 2\'s head eeeeeee of o/r PR #5: - The charter' not in out
+          and 'moved to the new head: - The charter is read at `fffffff6666`' in out)
+    check('--next moves an "at" mention of the old head, at the length it was written',
+          'The charter is read at `fffffff6666`, and the merge base at `bbbbbbb`.' in r3)
     check('--next names only the line it left alone', out.count('still names') == 1)
 
     before = read(os.path.join(SCRATCH, 'r3.md'))
@@ -255,6 +265,15 @@ with tempfile.TemporaryDirectory() as BIN:
           'replaced', code == 0 and "on o/r PR #5, because a force push replaced round 1's head aaaaaaa; round 1's "
           "fixes, `git -C <checkout> diff 1111111 3333333`, on o/s PR #6," in tm
           and 'bbbbbbb 2222222' not in tm[tm.find('<This round reads'):])
+
+    code, out = run('--next', r1b, '--out', os.path.join(SCRATCH, 'two-comments.md'), 'o/r#5=eeeeeee5555',
+                    'o/s#6=1111111', '--comment', 'https://github.com/o/s/pull/6#issuecomment-2', '--comment',
+                    'https://github.com/o/r/pull/5#issuecomment-1', STUB_SHA='eeeeeee5555', STUB_LOCAL='eeeeeee5555',
+                    STUB_SHA_S='1111111bbbb')
+    tc = read(os.path.join(SCRATCH, 'two-comments.md')) if code == 0 else ''
+    check('--next names each pull request\'s comment, in the order the brief lists them', code == 0
+          and "Round 1's review comment on o/r PR #5 is https://github.com/o/r/pull/5#issuecomment-1. Round 1's "
+              "review comment on o/s PR #6 is https://github.com/o/s/pull/6#issuecomment-2." in tc)
 
     code, out = nxt(r1b, 'two-bare.md', 'eeeeeee5555')
     check('--next refuses a bare head for two pull requests', code != 0 and 'bare HEAD' in out)
@@ -549,6 +568,328 @@ with tempfile.TemporaryDirectory() as BIN:
     code, out = nxt(fixture, 'fixture-same.md', '--fix', 'ccccccc', 'ccccccc9999', **dict(merged, STUB_FIX='none'))
     check('--next takes a fix that is the head itself, with no compare call', code == 0
           and 'diff aaaaaaa ccccccc' in read(os.path.join(SCRATCH, 'fixture-same.md')))
+
+    # --comment, --reads and --left: round 3 written from a round 2 brief in the template's shape, compared whole.
+    with open(ROUND_2) as f:
+        R2_TEXT = f.read()
+    with open(ROUND_3) as f:
+        R3_WANT = f.read()
+    r2t = brief('round-2.md', R2_TEXT)
+    moved = dict(STUB_SHA='fffffff6666', STUB_LOCAL='fffffff6666')
+    FILLED = ('--comment', 'https://github.com/o/r/pull/5#issuecomment-222',
+              '--reads', 'The fixes make every `strategy off` write a version of its own, in `_stop`.',
+              '--left', '`gh` with no timeout on the pull\'s path.',
+              '--left', 'a refused delete leaving an entry for a login that released nothing.')
+    code, out = nxt(r2t, 'round-3.md', *FILLED, 'fffffff6666', **moved)
+    got = read(os.path.join(SCRATCH, 'round-3.md')) if code == 0 else ''
+    check('--next with --comment, --reads and --left writes the round 3 fixture exactly', code == 0 and got == R3_WANT)
+    check('--next with --reads asks for no blank to fill', "Fill the blank" not in out and 'Add the owner' in out)
+    check('--next names no line still holding the old head when every mention moved', 'still names' not in out)
+
+    code, out = nxt(r2t, 'round-3-blank.md', '--comment', 'https://github.com/o/r/pull/5#pullrequestreview-9',
+                    'fffffff6666', **moved)
+    blank3 = read(os.path.join(SCRATCH, 'round-3-blank.md')) if code == 0 else ''
+    check('--next with --comment and no --reads keeps the blank and names the review in it', code == 0
+          and "Round 2's review comment on o/r PR #5 is https://github.com/o/r/pull/5#pullrequestreview-9. Name "
+              "those here" in blank3 and blank3.count('<This round reads') == 1)
+    check('--next with no --left leaves the follow-up list as it was',
+          '  - Round 1: a pull replaced before its read-back.\n\nWhat other work owns' in blank3)
+
+    code, out = nxt(r2t, 'round-3-history.md', '--reads', 'Round 2 read the charter at `eeeeeee`.', 'fffffff6666',
+                    **moved)
+    hist = read(os.path.join(SCRATCH, 'round-3-history.md')) if code == 0 else ''
+    check('--next leaves an "at" mention of the old head inside --reads, which tells what the last round read',
+          'Round 2 read the charter at `eeeeeee`.' in hist and 'docs/team-charter.md` at `fffffff`' in hist)
+
+    packed = R2_TEXT.replace('o/r#10 and o/r#11.\n- Left for a follow-up issue, so not a new finding unless this '
+                            'change made it worse:\n  - Round 1: a pull replaced before its read-back.\n\n',
+                            'o/r#10 and o/r#11.\n')
+    code, out = nxt(brief('packed.md', packed), 'packed-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left adds the follow-up bullet before a paragraph that follows the list with no blank line',
+          code == 0 and 'o/r#11.\n- Left for a follow-up issue, so not a new finding unless this change made it '
+          'worse:\n  - Round 2: x.\nWhat other work owns' in read(os.path.join(SCRATCH, 'packed-out.md')))
+
+    code, out = nxt(brief('fixture-at.md', FIX_R1.replace('- The owner\'s login is `owner`.',
+                                                       '- The charter is read at `aaaaaaa`.')),
+                    'fixture-at-out.md', '--fix', 'eeeeeee5555', 'ccccccc9999', **merged)
+    check('--next --fix moves an "at" mention to the new head, not to the fixing commit', code == 0
+          and 'The charter is read at `ccccccc`.' in read(os.path.join(SCRATCH, 'fixture-at-out.md')))
+
+    code, out = nxt(fixture, 'fixture-left.md', '--left', 'a finding for later.', '--fix', 'eeeeeee5555',
+                    'ccccccc9999', **merged)
+    fl = read(os.path.join(SCRATCH, 'fixture-left.md')) if code == 0 else ''
+    check('--next --left adds the follow-up bullet after the first list of a section that had none', code == 0
+          and fl.endswith('after reading o/r#10 and o/r#11.\n- Left for a follow-up issue, so not a new finding '
+                          'unless this change made it worse:\n  - Round 1: a finding for later.\n'))
+
+    # Round 1 of the review of PR #142: the "at" move reaches only the facts, outside a code fence, and names each
+    # line it moved. A frozen passage's commit, an earlier round's follow-up entry and a history sentence stay.
+    WIDE = R2_TEXT.replace(
+        '- The owner\'s login is `owner`.',
+        '- The owner\'s login is `owner`.\n- Round 2 found the second stop missing at `eeeeeee`.\n\n'
+        '```\n$ git show eeeeeee  # the head round 2 read, at `eeeeeee`\n```').replace(
+        '  - Round 1: a pull replaced before its read-back.',
+        '  - Round 1: the read-back at `eeeeeee` drops a pull.').replace(
+        '- Questions waiting',
+        '- Passages the owner froze: `order_path.py`\'s halt paragraph, frozen at `eeeeeee` in `/co`.\n'
+        '- Questions waiting')
+    code, out = nxt(brief('wide.md', WIDE), 'wide-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    wide = read(os.path.join(SCRATCH, 'wide-out.md')) if code == 0 else ''
+    check('--next leaves a frozen passage\'s commit under out of scope as it was', code == 0
+          and 'frozen at `eeeeeee` in `/co`' in wide)
+    check('--next leaves an earlier round\'s follow-up entry as it was',
+          '  - Round 1: the read-back at `eeeeeee` drops a pull.\n  - Round 2: x.' in wide)
+    check('--next leaves a line inside a code fence as it was', 'round 2 read, at `eeeeeee`\n```' in wide)
+    check('--next moves the charter line and names it on standard error',
+          'docs/team-charter.md` at `fffffff`' in wide and 'moved to the new head' in out
+          and 'team-charter' in out[out.index('moved to the new head'):])
+    check('--next names a history sentence in the facts that it moved, so the session can put it back',
+          'missing at `fffffff`' in wide and out.count('moved to the new head') == 2)
+
+    code, out = nxt(r2t, 'reads-archive.md', '--reads', 'The fixes correct `git -C /co archive eeeeeee`.',
+                    'fffffff6666', **moved)
+    check('--next keeps an archive mention of the old head inside --reads, with no traceback', code == 0
+          and 'Traceback' not in out and 'The fixes correct `git -C /co archive eeeeeee`.' in read(
+              os.path.join(SCRATCH, 'reads-archive.md')))
+    code, out = nxt(r2t, 'reads-archive-other.md', '--reads', 'See `git archive 1234567`.', 'fffffff6666', **moved)
+    check('--next does not blame the last brief for an archive commit inside --reads', code == 0)
+
+    short = R2_TEXT.replace('- Left for a follow-up issue, so not a new finding unless this change made it worse:',
+                            '- Left for a follow-up issue:')
+    code, out = nxt(brief('short.md', short), 'short-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    so = read(os.path.join(SCRATCH, 'short-out.md')) if code == 0 else ''
+    check('--next --left uses a follow-up bullet worded another way rather than adding a second', code == 0
+          and so.count('- Left for a follow-up issue') == 1
+          and '- Left for a follow-up issue:\n  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in so)
+
+    gap = R2_TEXT.replace('  - Round 1: a pull replaced before its read-back.\n',
+                          '  - Round 1: a pull replaced before its read-back.\n\n  - Round 1: second.\n')
+    code, out = nxt(brief('gap.md', gap), 'gap-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left adds after the last entry of a follow-up list with a blank line inside it', code == 0
+          and '  - Round 1: second.\n  - Round 2: x.\n' in read(os.path.join(SCRATCH, 'gap-out.md')))
+
+    code, out = nxt(r2t, 'strip.md', '--left', '  x.  ', 'fffffff6666', **moved)
+    check('--next --left strips the spaces around a finding', code == 0
+          and '  - Round 2: x.\n' in read(os.path.join(SCRATCH, 'strip.md')))
+
+    code, out = nxt(r2t, 'case.md', '--comment', 'https://github.com/O/R/pull/05#issuecomment-7', 'fffffff6666', **moved)
+    check('--next matches a comment link to its pull request whatever the case and leading zeros', code == 0
+          and "Round 2's review comment on o/r PR #5 is https://github.com/O/R/pull/05#issuecomment-7." in read(
+              os.path.join(SCRATCH, 'case.md')))
+
+    after = R2_TEXT + '\n## Notes\n\n- A later section.\n'
+    code, out = nxt(brief('after.md', after), 'after-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left stays inside out of scope when a section follows it', code == 0
+          and read(os.path.join(SCRATCH, 'after-out.md')).endswith('## Notes\n\n- A later section.\n')
+          and '  - Round 2: x.\n\nWhat other work owns' in read(os.path.join(SCRATCH, 'after-out.md')))
+
+    prose = R2_TEXT[:R2_TEXT.index('## Out of scope')] + '## Out of scope\n\nNothing listed.\n'
+    code, out = nxt(brief('prose.md', prose), 'prose-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left refuses an out-of-scope section with no list, and writes nothing', code != 0
+          and 'holds no list' in out and not os.path.exists(os.path.join(SCRATCH, 'prose-out.md')))
+
+    code, out = nxt(brief('prose-then.md', prose + '\n## Notes\n\n- A later list.\n'), 'prose-then-out.md', '--left',
+                    'x.', 'fffffff6666', **moved)
+    check('--next --left does not reach a list in the section after out of scope', code != 0
+          and 'holds no list' in out and not os.path.exists(os.path.join(SCRATCH, 'prose-then-out.md')))
+
+    wrapped = R2_TEXT.replace('- Left for a follow-up issue, so not a new finding unless this change made it worse:\n'
+                              '  - Round 1: a pull replaced before its read-back.\n',
+                              '').replace('after reading o/r#10 and o/r#11.\n',
+                                          'after reading o/r#10\n  and o/r#11.\n')
+    code, out = nxt(brief('wrapped.md', wrapped), 'wrapped-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left adds a new follow-up bullet after a wrapped last item, not inside it', code == 0
+          and '  and o/r#11.\n- Left for a follow-up issue' in read(os.path.join(SCRATCH, 'wrapped-out.md')))
+
+    # Round 2 of the review of PR #142.
+    wide_lines = wide.split('\n')
+    charter_at = next(n for n, line in enumerate(wide_lines, 1) if 'docs/team-charter.md` at `fffffff`' in line)
+    check('--next names a moved line by its line number in the written brief', f'line {charter_at} moved' in out)
+
+    archived_entry = R2_TEXT.replace('  - Round 1: a pull replaced before its read-back.',
+                                     '  - Round 1: `git -C /co archive eeeeeee` leaves out the tests.')
+    code, out = nxt(brief('arch-entry.md', archived_entry), 'arch-entry-r3.md', '--left',
+                    'the `git -C /co archive eeeeeee` copy holds no tests.', 'fffffff6666', **moved)
+    ae = read(os.path.join(SCRATCH, 'arch-entry-r3.md')) if code == 0 else ''
+    check('--next leaves an archive command in a follow-up entry as it was', code == 0
+          and '  - Round 1: `git -C /co archive eeeeeee` leaves out the tests.' in ae
+          and '  - Round 2: the `git -C /co archive eeeeeee` copy holds no tests.' in ae
+          and 'archive fffffff | tar' in ae)
+    code, out = nxt(os.path.join(SCRATCH, 'arch-entry-r3.md'), 'arch-entry-r4.md', '1234567aaaa',
+                    STUB_SHA='1234567aaaa', STUB_LOCAL='1234567aaaa')
+    check('--next runs again on a brief whose follow-up entries name archive commits', code == 0
+          and 'archive 1234567 | tar' in read(os.path.join(SCRATCH, 'arch-entry-r4.md')))
+
+    named = R2_TEXT.replace('2. **Everything else proposes.**', '2. **Everything else proposes, as read at `eeeeeee`.**')
+    code, out = nxt(brief('named.md', named), 'named-out.md', '--left', 'x.', '--left', 'the head `eeeeeee`.',
+                    'fffffff6666', **moved)
+    no = read(os.path.join(SCRATCH, 'named-out.md')).split('\n') if code == 0 else []
+    at_line = next((n for n, line in enumerate(no, 1) if 'as read at `eeeeeee`' in line), 0)
+    check('--next numbers a line it still names as the written brief does, below the follow-up entries',
+          code == 0 and f'line {at_line} still names' in out)
+    check('--next names no new follow-up entry as still holding the old head', 'Round 2: the head' not in out)
+
+    fresh = FIX_R1.replace('after reading o/r#10 and o/r#11.', 'after reading o/r#10 and o/r#11 at `aaaaaaa`.')
+    code, out = nxt(brief('fresh.md', fresh), 'fresh-out.md', '--left', 'the head `aaaaaaa`.', '--fix', 'eeeeeee5555',
+                    'ccccccc9999', **merged)
+    fo = read(os.path.join(SCRATCH, 'fresh-out.md')).split('\n') if code == 0 else []
+    waiting = next((n for n, line in enumerate(fo, 1) if 'o/r#11 at `aaaaaaa`' in line), 0)
+    check('--next names no entry of a follow-up bullet it added, and numbers the line above it', code == 0
+          and 'Round 1: the head' not in out and f'line {waiting} still names' in out)
+
+    filed = R2_TEXT.replace('- Left for a follow-up issue, so not',
+                            '- Left for a follow-up issue already filed: o/r#77.\n- Left for a follow-up issue, so not')
+    code, out = nxt(brief('filed.md', filed), 'filed-out.md', '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left skips a bullet about a follow-up already filed', code == 0
+          and 'already filed: o/r#77.\n- Left for a follow-up issue, so not' in read(os.path.join(SCRATCH, 'filed-out.md'))
+          and '  - Round 2: x.' in read(os.path.join(SCRATCH, 'filed-out.md')).split('so not a new finding')[1])
+
+    fences = R2_TEXT.replace('   Changes `order_path.py` and its tests.',
+                             '   Changes `order_path.py` and its tests.\n\n   ````\n   ```\n   ````').replace(
+        '- Plain scripts CI runs', '```\n~~~\n```python\n## Out of scope\n```\n\n- Plain scripts CI runs')
+    code, out = nxt(brief('fences.md', fences), 'fences-out.md', 'fffffff6666', **moved)
+    check('--next closes a fence only on the same character at the same length or more, and ignores a heading in it',
+          code == 0 and 'docs/team-charter.md` at `fffffff`' in read(os.path.join(SCRATCH, 'fences-out.md')))
+
+    code, out = nxt(brief('no-scope-early.md', R2_TEXT[:R2_TEXT.index('## Out of scope')]), 'no-scope-early-out.md',
+                    '--left', 'x.', 'fffffff6666', **moved)
+    check('--next --left stops on a brief with no out-of-scope section before it reports a move', code != 0
+          and 'moved to the new head' not in out and 'no \'## Out of scope\' section' in out)
+
+    def probe(name, text, *args):
+        code, out = nxt(brief(name + '.md', text), name + '-out.md', *args, 'fffffff6666', **moved)
+        return code, out, (read(os.path.join(SCRATCH, name + '-out.md')) if code == 0 else '')
+    MOVED = 'docs/team-charter.md` at `fffffff`'
+    c, o, t = probe('ends-left', R2_TEXT[:R2_TEXT.index('\nWhat other work owns')], '--left', 'x.')
+    check('--next --left adds to follow-up entries that end the brief', c == 0
+          and t.endswith('  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.\n'))
+    c, o, t = probe('indented-fence', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is "
+                    "`owner`, shown by:\n\n  ```\n  $ gh api user  # at `eeeeeee`\n  ```"))
+    check('--next leaves an indented fence under a fact as it was', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('closed-fence', R2_TEXT.replace("- The repository's charter", "```\nx\n```\n\n- The repository's charter"))
+    check('--next moves a fact after a closed fence', c == 0 and MOVED in t)
+    c, o, t = probe('subheading', R2_TEXT.replace("- The repository's charter", "### Charter\n\n- The repository's charter"))
+    check('--next moves a fact under a ### subheading of the facts', c == 0 and MOVED in t)
+    c, o, t = probe('tilde-fence', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`."
+                    "\n\n~~~\n$ gh api user  # at `eeeeeee`\n~~~"))
+    check('--next leaves a tilde fence in the facts as it was', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('fenced-heading', R2_TEXT.replace("- The repository's charter",
+                                                      "```\n## not a heading\n```\n\n- The repository's charter"))
+    check('--next moves a fact after a fence that holds a ## line', c == 0 and MOVED in t)
+    c, o, t = probe('mid-line', R2_TEXT.replace('- Questions waiting', '- o/r#12 quotes `- Left for a follow-up issue:` '
+                    'from round 1.\n- Questions waiting'), '--left', 'x.')
+    check('--next --left skips a bullet that holds the phrase mid-line', c == 0
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('heading-space', R2_TEXT.replace('## Facts not to re-derive', '## Facts not to re-derive '))
+    check('--next moves the facts under a heading with a trailing space', c == 0 and MOVED in t)
+    # Round 3 of the review of PR #142.
+    c, o, t = probe('tilde-in-backtick', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is "
+                    "`owner`.\n\n```\n~~~\n$ gh api user  # at `eeeeeee`\n```"))
+    check('--next keeps a backtick fence open across a ~~~ line', c == 0 and '# at `eeeeeee`' in t and MOVED in t)
+    c, o, t = probe('fenced-scope', fences, '--left', 'x.')
+    check('--next --left ignores a ## Out of scope line inside a fence', c == 0
+          and t.count('- Left for a follow-up issue') == 1
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('fenced-comment', R2_TEXT.replace('- Questions waiting', '- A command quoted:\n\n```\n# a comment\n'
+                    '```\n\n- Questions waiting'), '--left', 'x.')
+    check('--next --left reads past a # line inside a fence in out of scope', c == 0
+          and t.count('- Left for a follow-up issue') == 1
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    c, o, t = probe('only-fenced-scope', R2_TEXT[:R2_TEXT.index('## Out of scope')] + '```\n## Out of scope\n\n- a\n```\n',
+                    '--left', 'x.')
+    check('--next --left stops when the only ## Out of scope sits inside a fence', c != 0
+          and 'no \'## Out of scope\' section' in o)
+    c, o, t = probe('fenced-bullet', R2_TEXT.replace('- Questions waiting', '```\n- Left for a follow-up issue: quoted.\n'
+                    '```\n\n- Questions waiting'), '--left', 'x.')
+    check('--next --left skips a follow-up bullet quoted inside a fence', c == 0
+          and '- Left for a follow-up issue: quoted.\n```' in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    no_bullet = R2_TEXT.replace('- Left for a follow-up issue, so not a new finding unless this change made it worse:\n'
+                                '  - Round 1: a pull replaced before its read-back.\n', '')
+    c, o, t = probe('fenced-list', no_bullet.replace('## Out of scope\n\n', '## Out of scope\n\n```\n- quoted\n```\n\n'),
+                    '--left', 'x.')
+    check('--next --left adds its bullet after the first list outside a fence', c == 0
+          and '- quoted\n```\n' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    # Round 4 of the review of PR #142.
+    inline = R2_TEXT.replace('- Plain scripts CI runs', '```ithildin status``` only reads.\n\n- Plain scripts CI runs')
+    c, o, t = probe('inline-code', inline, '--left', 'x.')
+    check('--next reads a line that opens with ``` inline code as a paragraph, not a fence', c == 0 and MOVED in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    twice = no_bullet.replace('- Prose style beyond', 'Nothing yet.\n\n## Sources\n\n- s\n\n## Out of scope\n\n'
+                              '- Prose style beyond', 1)
+    c, o, t = probe('scope-twice', twice, '--left', 'x.')
+    check('--next --left adds its bullet inside ## Out of scope, not in a section between two of them', c == 0
+          and '- s\n\n## Out of scope' in t and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    bullet_between = R2_TEXT.replace('- Prose style beyond', 'Nothing yet.\n\n## Sources\n\n- Left for a follow-up issue, '
+                                     'so not one here:\n  - Round 1: a source.\n\n## Out of scope\n\n- Prose style beyond', 1)
+    c, o, t = probe('bullet-between', bullet_between, '--left', 'x.')
+    check('--next --left adds under the follow-up bullet in ## Out of scope, not one in a section between', c == 0
+          and '  - Round 1: a source.\n\n## Out of scope' in t
+          and '  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.' in t)
+    second = no_bullet.replace('- Prose style beyond the clarity of the change.\n',
+                               '- Prose style beyond the clarity of the change.\n\n  Second paragraph.\n')
+    c, o, t = probe('second-paragraph', second, '--left', 'x.')
+    check('--next --left keeps an item\'s second paragraph with it', c == 0
+          and '- Prose style beyond the clarity of the change.\n\n  Second paragraph.\n' in t
+          and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    c, o, t = probe('tilde-info', R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`."
+                    "\n\n~~~ `sh`\n$ gh api user  # at `eeeeeee`\n~~~"))
+    check('--next opens a tilde fence whose info string holds a backtick', c == 0 and '# at `eeeeeee`' in t
+          and MOVED in t)
+    numbered = no_bullet.replace('- Prose style beyond the clarity of the change.\n- Anything', '1. Prose style.\n2. Anything')
+    numbered = numbered.replace('\n- o/r#10 owns', '\n3. o/r#10 owns').replace('\n- Questions waiting', '\n4. Questions waiting')
+    numbered = numbered[:numbered.index('\nWhat other work owns')]
+    c, o, t = probe('numbered', numbered, '--left', 'x.')
+    check('--next --left says it needs a list of - bullets when out of scope holds only a numbered list', c != 0
+          and 'holds no list of `- ` bullets' in o)
+
+    loose = no_bullet.replace('- Prose style beyond the clarity of the change.\n',
+                              '- Prose style beyond the clarity of the change.\n\n')
+    c, o, t = probe('loose-list', loose, '--left', 'x.')
+    check('--next --left adds its bullet after a loose list, not inside it', c == 0
+          and 'o/r#11.\n- Left for a follow-up issue, so not' in t)
+    c, o, t = probe('no-newline', R2_TEXT[:R2_TEXT.index('\nWhat other work owns')].rstrip('\n'), '--left', 'x.')
+    check('--next --left adds after the last entry of a brief with no final newline', c == 0
+          and t.endswith('  - Round 1: a pull replaced before its read-back.\n  - Round 2: x.'))
+    c, o, t = probe('heading-after', R2_TEXT.replace('read-back.\n\nWhat other work owns', 'read-back.\n## Next\n\nWhat other work owns'),
+                    '--left', 'x.')
+    check('--next --left adds after the last entry when a heading follows it with no blank line', c == 0
+          and 'read-back.\n  - Round 2: x.\n## Next' in t)
+
+    c, o, t = probe('appendix', R2_TEXT + '\n# Appendix\n\n- Copy with `git -C /co archive 1234567`.\n')
+    check('--next ends out of scope at a # heading, so an archive line after it still stops the run', c != 0
+          and 'archive line names 1234567' in o)
+
+    def refused(name, *args, says):
+        code, out = nxt(r2t, name, *args, 'fffffff6666', **moved)
+        check(f'--next refuses {says}, and writes nothing', code != 0 and 'Writing nothing' in out
+              and 'Traceback' not in out and not os.path.exists(os.path.join(SCRATCH, name)))
+        return out
+
+    out = refused('c-other.md', '--comment', 'https://github.com/o/r/pull/6#issuecomment-1',
+                  says='a comment on a pull request the brief does not list')
+    check('the refusal names the missing pull request', 'lists no such pull request' in out)
+    refused('c-issue.md', '--comment', 'https://github.com/o/r/issues/5#issuecomment-1',
+            says='a comment link that is not on a pull request')
+    refused('c-bare.md', '--comment', 'https://github.com/o/r/pull/5', says='a link to no comment')
+    out = refused('c-twice.md', '--comment', 'https://github.com/o/r/pull/5#issuecomment-1', '--comment',
+                  'https://github.com/O/R/pull/05#issuecomment-2', says='two comments for one pull request')
+    check('the refusal names the second link for the same pull request', 'named twice' in out)
+    refused('c-empty-id.md', '--comment', 'https://github.com/o/r/pull/5#issuecomment-',
+            says='a comment link with no id')
+    refused('c-trailing.md', '--comment', 'https://github.com/o/r/pull/5#issuecomment-1x',
+            says='a comment link with text after its id')
+    refused('l-return.md', '--left', 'one\rtwo', says='a --left with a carriage return')
+    refused('r-twice.md', '--reads', 'one.', '--reads', 'two.', says='--reads given twice')
+    refused('r-lines.md', '--reads', 'one.\n\n- two.', says='a --reads with a line break')
+    refused('r-empty.md', '--reads', '  ', says='an empty --reads')
+    refused('l-lines.md', '--left', 'one\n- two', says='a --left with a line break')
+    code, out = nxt(brief('no-scope.md', R2_TEXT[:R2_TEXT.index('## Out of scope')]), 'no-scope-out.md', '--left',
+                    'x.', 'fffffff6666', **moved)
+    check('--next --left refuses a brief with no out-of-scope section, and writes nothing', code != 0
+          and 'no \'## Out of scope\' section' in out and not os.path.exists(os.path.join(SCRATCH, 'no-scope-out.md')))
+    code, out = nxt(r2t, 'c-dangling.md', 'fffffff6666', '--comment', **moved)
+    check('--next refuses a --comment with no link after it', code != 0 and 'usage' in out)
 
 print('all passed' if not failures else f'{failures} failed')
 sys.exit(1 if failures else 0)

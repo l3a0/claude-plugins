@@ -134,6 +134,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   4. The facts line in `skills/ask-team/templates/review-brief.md` that starts "<Where the subject makes a claim about CI runs".
 
   No test holds the four together, so the check is by hand.
+- **What `brief_anchors.py --next` changes in a brief** is stated in three places. So a change to which lines it moves, what its options write, or which bullet `--left` reads is checked against all three. Round 1 of the review of [PR #142](https://github.com/l3a0/claude-plugins/pull/142) found the three describing the follow-up bullet differently from the code.
+  1. The numbered list in the docstring of `skills/ask-team/scripts/brief_anchors.py`.
+  2. The numbered list of changes in step 1 of `skills/ask-team/review-round.md`, with the paragraph after it.
+  3. The anchors paragraph, the paragraph on what the round reads and the follow-up line under `## Out of scope` in `skills/ask-team/templates/review-brief.md`.
+
+  `tests/test_brief_anchors.py` holds what the script does, and no test holds the three descriptions together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.

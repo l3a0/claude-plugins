@@ -4,9 +4,9 @@
 
 <One sentence on what the pull requests share, such as "Three pull requests adopt rules from <source>, cited as <citation form>." Drop it for a single pull request.>
 
-<Paste the output of `scripts/brief_anchors.py`, then replace each `<What it changes.>` with one or two sentences naming the files and sections the pull request touches. Keep each item's first line as the script printed it, and the description in the indented paragraph under it, because `brief_anchors.py --next` reprints that line in the next round's brief.>
+<Paste the output of `scripts/brief_anchors.py`, then replace each `<What it changes.>` with one or two sentences naming the files and sections the pull request touches. Keep each item's first line as the script printed it, and the description in the indented paragraph under it, because `brief_anchors.py --next` reprints that line in the next round's brief. Write no anchor line of another form, such as `- Head and anchor:`, because `--next` stops on a brief without the script's items.>
 
-<From round 2 on, `brief_anchors.py --next` writes this paragraph as a blank. Fill it with what this round reads: `git diff <last round's anchor> <fixing commit>` without what a merge of the base brought, and any passage or function that diff touches or that states the same fact. Where the line below names a path, the risk engineer also reads it from its entry to the action. Where a fix rewrites the subject, or a force push replaced the last head, the round reads the whole change. Keep the paragraph's first words, `This round reads`, so the next round's run finds it. Delete this line in round 1.>
+<From round 2 on, `brief_anchors.py --next` writes this paragraph, whole where `--reads` gives what the fixes changed, and as a blank otherwise. Fill it with what this round reads: `git diff <last round's anchor> <fixing commit>` without what a merge of the base brought, and any passage or function that diff touches or that states the same fact. Where the line below names a path, the risk engineer also reads it from its entry to the action. Where a fix rewrites the subject, or a force push replaced the last head, the round reads the whole change. Keep the paragraph's first words, `This round reads`, so the next round's run finds it. Delete this line in round 1.>
 
 Review the head commit named here, not the branch tip, which may move while the round runs.
 
@@ -59,6 +59,7 @@ This lowers no veto, no hard limit and no guarantee under `## Out of scope`.
 - <Questions waiting for the owner's ruling, each with its link. Write "none waiting, after reading <issues and pull requests>" when nothing waits.>
 - <Passages the owner froze under `review-round.md`'s step 1, each with its file, the heading it sits under, its opening words, the commit it is frozen at in each checkout, which the owner's question names, one for each pull request that carries the passage, and a link to the ruling. Lenses report nothing about a frozen passage, apart from any veto, and a finding the ruling does not name, which includes every later one, that reaches what a role protects, such as a credential, recorded data, an irreversible action, a gate, a halt or a hard limit, or that shows a sentence of the passage false of what is already built. A lens unsure which it has reports it. A passage whose text differs from its text at the frozen commit, or that has moved from its file or heading, is no longer frozen, and a lens that sees it differ or move reports it. Delete this line when nothing is frozen.>
 - <Anything else, such as a follow-up already filed, with its link.>
+- <Findings left for a follow-up issue not yet filed, which `brief_anchors.py --next --left` adds from round 2 on, under the bullet `- Left for a follow-up issue, so not a new finding unless this change made it worse:`. Delete this line in round 1.>
 
 What other work owns comes in two kinds.
 
