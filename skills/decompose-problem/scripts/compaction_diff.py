@@ -24,20 +24,10 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    references and links, kept whole with its sign, separators, letters and
    any unit written against it, so `close-20`, `-0.5%`, `~3`, `1,038`,
    `18.3M` and `4af721b` are each one item. Punctuation around a word is
-   trimmed, and so is a trailing "'s". The markers of a numbered list, such as
-   `3.`, are not counted, so merging or renumbering the items of a plain list
-   is not a loss. A numbered line with text after it counts as a marker only in the plain
-   case: the line before it is blank, a heading or indented code, or its
-   number is 1, or the line before it belongs to a list item and this line
-   sits left of that item's text. Every other number at the start of a line
-   still counts, such as one a hard wrap put under an item's text, one after a
-   line that runs on from an item without the item's indent, and one inside raw
-   HTML. Raw HTML starts at a line that opens, at any indent, with an HTML
-   block tag such as `<details>`, a raw tag such as `<pre>` or `<script>`, or
-   a comment, or that holds any tag alone. It runs to the comment's or the raw
-   tag's closing mark, or else to the next blank line. A fence inside it, with
-   any blank line or closing mark the fence holds, does not end it. So a doubtful case shows as a false alarm rather than
-   hiding a loss.
+   trimmed, and so is a trailing "'s". The number that marks an item of a
+   numbered list, such as `3.`, counts like any other, so merging,
+   renumbering or bulleting a numbered list shows its numbers as lost, a false
+   alarm the comment accounts for as list markers.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
@@ -53,7 +43,8 @@ unread, and a fact held only in one of them can be lost without a report.
 4. A reference in another form, such as "issue 12" or `GH-12`.
 5. How often an item appears. A count is not compared, so cutting one of two
    tellings is never reported, and neither is cutting the only telling of a
-   fact whose every item also stands elsewhere in the body.
+   fact whose every item also stands elsewhere in the body, such as a `3`
+   that the marker of a list's third item also holds.
 6. Code written as HTML, such as `<code>`, a link with a relative target, and
    a URL whose scheme is not `http` or `https`, such as `mailto:`.
 
@@ -93,24 +84,6 @@ GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|p
 URL = re.compile(r"https?://[^\s)>\]]+")
 HASH_REF = re.compile(r"#(\d+)\b")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]*)$", re.M)
-LIST_MARKER = re.compile(r"^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)")
-BULLET = re.compile(r"^([ \t]*)[-*+](?:[ \t]+|$)")
-ATX_LINE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
-# The tags that open a raw HTML block in CommonMark, which GitHub renders, even inside a paragraph.
-# Any other tag opens one only when it stands alone on its line, as TAG_LINE reads it, at any indent
-# and after any line. GitHub needs a blank line or another block before it, so a tag line inside a
-# paragraph is a false alarm here. `<account>` wrapped out of a code span, with text after it, is text.
-RAW_TAGS = ("pre", "script", "style", "textarea")
-BLOCK_TAGS = (
-    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
-    "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|"
-    "hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|"
-    "search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
-HTML_OPEN = re.compile(
-    rf"^[ \t]*<(!--|(?:{'|'.join(RAW_TAGS)})(?=[\s>]|$)|/?(?:{BLOCK_TAGS})(?=[\s/>]|$))", re.I)
-# One opening or closing tag alone on its line, whose quoted values may hold `>`. A looser match
-# only makes more lines text.
-TAG_LINE = re.compile(r"""^[ \t]*</?[A-Za-z][A-Za-z0-9-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>[ \t]*$""")
 # Control characters, format characters such as zero-width and bidirectional marks, unassigned and
 # private-use characters, surrogates, and separators. A tab and a plain space print as they are.
 HIDDEN = {"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs"}
@@ -124,11 +97,6 @@ WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
 
-# What split_fences leaves in place of a fence's line, so that drop_list_markers can tell it from a
-# blank line. GitHub reads a fence inside raw HTML as text, so it must not end the HTML there.
-FENCED = "\x00"
-
-
 def split_fences(text):
     """Return the text outside fenced code blocks, and the lines inside them."""
     outside, inside = [], []
@@ -139,7 +107,7 @@ def split_fences(text):
             # A backtick in a backtick fence's info string makes the line an inline span, as in CommonMark.
             if opened and not (opened.group(2)[0] == "`" and "`" in opened.group(3)):
                 indent, fence = opened.group(1), opened.group(2)
-                outside.append(FENCED)
+                outside.append("")
             else:
                 outside.append(line)
             continue
@@ -151,7 +119,7 @@ def split_fences(text):
                 line = line[len(indent):]
             if line.strip():
                 inside.append(line.rstrip())
-        outside.append(FENCED)
+        outside.append("")
     return "\n".join(outside), inside
 
 
@@ -211,83 +179,6 @@ def take_refs(prose, found, home):
     return "".join(pieces)
 
 
-def drop_list_markers(prose):
-    """Return the prose with each numbered-list marker blanked in the plain case, as the docstring says.
-
-    `items` holds the column where the text of each open list item starts, innermost last, and
-    `before` says what the line before was: blank, heading, code, item or text. A line of raw
-    HTML, and every line after it to the next blank line or its closing tag, is text.
-    """
-    out, items, before, html = [], [], "blank", None
-    for line in prose.split("\n"):
-        if line == FENCED:
-            out.append("")
-            if html is None:
-                before = "blank"
-            continue
-        bare = line.strip()
-        if html is not None:
-            done = not bare if html == "blank" else html(line)
-            if done:
-                html = None
-            before = "blank" if not bare else "text"
-            out.append(line)
-            continue
-        if not bare:
-            before = "blank"
-            out.append(line)
-            continue
-        if ATX_LINE.match(line):
-            items, before = [], "heading"
-            out.append(line)
-            continue
-        # Raw HTML closes only the list items whose text sits right of it.
-        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-        opened = HTML_OPEN.match(line)
-        if opened:
-            name = opened.group(1).lower().lstrip("/")
-            if name == "!--":
-                # CommonMark ends a comment block only at "-->", and GitHub keeps one closed by "--!>" open.
-                end = lambda text: "-->" in text
-            elif name in RAW_TAGS:
-                end = re.compile(rf"</{name}\s*>", re.I).search
-            else:
-                end = "blank"
-            if end == "blank" or not end(line[opened.end():]):
-                html = end
-            items, before = [c for c in items if c <= indent], "text"
-            out.append(line)
-            continue
-        if TAG_LINE.match(line):
-            html, before = "blank", "text"
-            items = [c for c in items if c <= indent]
-            out.append(line)
-            continue
-        width = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-        base = items[-1] if items else 0
-        marker = LIST_MARKER.match(line)
-        bullet = BULLET.match(line)
-        if marker and line[marker.end():].strip() and width - base < 4 and (
-                before in ("blank", "heading", "code") or marker.group(2) == "1"
-                or (before == "item" and width < base)):
-            items = [col for col in items if col <= width] + [len(marker.group(0).expandtabs(4))]
-            line = " " * marker.end() + line[marker.end():]
-            before = "item"
-        elif bullet and line[bullet.end():].strip() and width - base < 4:
-            items = [col for col in items if col <= width] + [len(bullet.group(0).expandtabs(4))]
-            before = "item"
-        elif items and ((before == "item" and width >= items[-1]) or (before == "blank" and width >= items[0])):
-            # The item's text goes on indented under it, or a new paragraph of an item starts after a blank line.
-            items = [col for col in items if col <= width]
-            before = "item"
-        elif not items and width >= 4 and before in ("blank", "heading", "code"):
-            before = "code"
-        else:
-            items, before = [], "text"
-        out.append(line)
-    return "\n".join(out)
-
-
 def number_words(prose):
     """Yield each word of the prose that holds a digit, trimmed of the punctuation around it."""
     for word in prose.split():
@@ -301,9 +192,7 @@ def number_words(prose):
 
 def collect(text, home=None):
     """Return a dict of the five kinds, each a set of strings."""
-    # GitHub shows a NUL as U+FFFD, so a NUL line is text, never a stand-in for a fence's line.
-    prose, fenced = split_fences(text.replace("\x00", "\ufffd"))
-    prose = drop_list_markers(prose)
+    prose, fenced = split_fences(text)
     found = {kind: set() for kind in KINDS}
 
     found["code"].update(fenced)

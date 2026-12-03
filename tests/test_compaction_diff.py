@@ -202,7 +202,7 @@ check('a double-backtick span holding a backtick round-trips', code == 0)
 code, out, _ = run('Run ``a `b` c`` now.\n', 'Run c now.\n')
 check('a double-backtick span is one item', section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   a `b` c'])
 
-# Numbers are whole words, with sign, suffix and letters, and the markers of a numbered list are no numbers.
+# Numbers are whole words, with sign, suffix and letters, and the markers of a numbered list count like any other.
 for before, after, lost in (('It is 12.5% late.', 'It is 12.5 late.', '12.5%'),
                             ('Fires at close-20.', 'Fires at close+20.', 'close-20'),
                             ('Moved by -0.5%.', 'Moved by 0.5%.', '-0.5%'),
@@ -223,16 +223,17 @@ code, out, _ = run('See [step 3](https://example.com/x) and ![fig 2](https://exa
 check('link text holding a number keeps the number whole', code == 0)
 code, out, _ = run('Wait\n3. days is the limit.\n', 'Wait days is the limit.\n')
 check('a number a hard wrap put at the start of a line is still a number', code == 1 and '  lost:   3.' not in out and '  lost:   3' in out)
-code, out, _ = run('Steps:\n\n1. a\n   more of a\n2. b\n3. c\n', 'Steps:\n\n1. a, more of a, b and c\n')
-check('items after a wrapped list item are still list markers', code == 0)
 code, out, _ = run('1. a\n2. b\n\nAfter it, wait\n3. days.\n', '1. a\n2. b\n\nAfter it, wait days.\n')
-check('a paragraph after a list ends it, so a wrapped number there still counts', code == 1 and '  lost:   3' in out)
+check('a number a hard wrap put at the start of a line after a list still counts', code == 1 and '  lost:   3' in out)
 STEPS = '1. Fetch.\n2. Rewrite.\n3. Check.\n4. Push.\n5. Post.\n\nThe broker retries 3 times.\n'
 code, out, _ = run(STEPS, '1. Fetch and rewrite.\n2. Check, push and post.\n\nThe broker retries 3 times.\n')
-check('merging numbered list items is no loss', code == 0)
+check('merging numbered list items shows the markers it dropped as lost',
+      code == 1 and section(out, 'numbers') == ['numbers: 2 lost, 0 gained', '  lost:   4', '  lost:   5'])
+code, out, _ = run('Steps:\n\n1. a\n   more of a\n2. b\n3. c\n', 'Steps:\n\n- a, more of a\n- b\n- c\n')
+check('bulleting a numbered list shows every marker as lost',
+      code == 1 and section(out, 'numbers') == ['numbers: 3 lost, 0 gained', '  lost:   1', '  lost:   2', '  lost:   3'])
 code, out, _ = run(STEPS, STEPS.replace('\nThe broker retries 3 times.\n', ''))
-check('a list marker does not hide a number lost from the prose',
-      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3'])
+check('a number lost from the prose that a list marker still holds is not reported, the limit of comparing sets', code == 0)
 
 # 10. A gained item is printed and does not fail.
 code, out, _ = run(BODY, BODY + '\nSee also #500.\n')
@@ -318,7 +319,7 @@ for name, text in (('a heading line of 65,000 spaces', '# a' + ' ' * 65000 + 'b\
     run(text, 'x\n')
     check(f'{name} takes under 3 seconds', time.monotonic() - started < 3)
 
-# 17. Round 2: where a line that starts like a marker is a marker, and where it is a number.
+# 17. Every number at the start of a line counts, wherever it sits.
 for name, number, before, after in (
         ('a wrapped line inside a numbered item', '30', '1. The cap is\n   30. The floor is 5.\n', '1. The cap is 40. The floor is 5.\n'),
         ('a wrapped line inside a bullet', '30', '- The cap is\n  30. The floor is 5.\n', '- The cap is 40. The floor is 5.\n'),
@@ -326,82 +327,24 @@ for name, number, before, after in (
         ('a line that starts with a code span', '7', '1. Set\n`max_retries` 7. Then rerun.\n', '1. Set\n`max_retries` Then rerun.\n'),
         ('a line of an indented code block', '12', 'Config:\n\n    12. retries max\n', 'Config:\n\n    retries max\n'),
         ('a code block indented under a list item', '12', '1. a\n\n       12. x\n', '1. a\n\n       x\n'),
-        ('a paragraph under a heading that closed a list', '42', '- a\n## H\n  text\n 42. x\n', '- a\n## H\n  text\n x\n')):
+        ('a paragraph under a heading that closed a list', '42', '- a\n## H\n  text\n 42. x\n', '- a\n## H\n  text\n x\n'),
+        ('a line that ran on from a bullet', '42', '- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n'),
+        ('a line that ran on from an item without its indent', '2', '1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n'),
+        ('raw HTML that opens a details block', '2', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
+        ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
+        ('raw HTML that holds a fence', '12', '<details>\n<summary>Log</summary>\n```\nlog\n```\n12. sessions failed\n</details>\n', '<details>\n<summary>Log</summary>\n```\nlog\n```\nsessions failed\n</details>\n'),
+        ('a list right after a fence', '3', '```\nx\n```\n2. Second\n3. Third\n', '```\nx\n```\n2. Second and third\n'),
+        ('a nested list', '2', '1. a\n\n   1. sub\n   2. sub2\n2. b\n', '1. a, sub, sub2, b\n'),
+        ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n')):
     code, out, _ = run(before, after)
     check(f'a number lost from {name} is reported', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
-
-code, _, _ = run('Steps:\n1. a\n2. b\n', 'Steps:\n1. a and b\n')
-check('a 1. after a paragraph starts a list, so merging its items is no loss', code == 0)
-# A doubtful case keeps its number counted, so it shows as a false alarm rather than hiding a loss.
-code, out, _ = run('- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n')
-check('a number after a line that ran on from a bullet still counts', code == 1 and '  lost:   42' in section(out, 'numbers'))
-code, out, _ = run('1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n')
-check('a number after a line that ran on from an item without its indent still counts', code == 1 and '  lost:   2' in section(out, 'numbers'))
-for name, number, before, after in (
-        ('raw HTML that opens a details block', '2', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
-        ('a bullet inside raw HTML', '2', '<details>\n- a\n2. b\n</details>\n', '<details>\n- a\nb\n</details>\n'),
-        ('a comment that --!> does not close', '2', '<!-- note\n--!>\n\n2. after\n', '<!-- note\n--!>\n\nafter\n'),
-        ('a lone image tag after a blank line', '1', '<img src="c.png" alt="c">\n1. Cost was 18 dollars.\n', '<img src="c.png" alt="c">\nCost was 18 dollars.\n'),
-        ('a lone span tag inside a list', '2', '1. a\n\n<span>\n2. b\n', '1. a\n\n<span>\nb\n'),
-        ('a tag whose quoted value holds >', '1', '<a title="x>y">\n1. Cost\n', '<a title="x>y">\nCost\n'),
-        ('a lone tag after a setext heading', '1', 'Title\n---\n<span>\n1. Cost\n', 'Title\n---\n<span>\nCost\n'),
-        ('a lone tag after a rule', '1', '***\n<span>\n1. Cost\n', '***\n<span>\nCost\n'),
-        ('a lone tag after a table', '1', '| a |\n| --- |\n| b |\n<span>\n1. Cost\n', '| a |\n| --- |\n| b |\n<span>\nCost\n'),
-        ('a lone tag indented under an item', '1', '-   a\n\n    <span>\n    1. Cost\n', '-   a\n\n    <span>\n    Cost\n'),
-        ('a source tag with text after it', '1', 'Intro\n<source src="a"> x\n1. keep 40 days\n', 'Intro\n<source src="a"> x\nkeep 40 days\n'),
-        ('a tag whose single-quoted value holds >', '1', "<a title='x>y'>\n1. Cost\n", "<a title='x>y'>\nCost\n"),
-        ('raw HTML that holds a fence', '12', '<details>\n<summary>Log</summary>\n```\nlog\n```\n12. sessions failed\n</details>\n', '<details>\n<summary>Log</summary>\n```\nlog\n```\nsessions failed\n</details>\n'),
-        ('a block tag with text, indented under an item', '1', '1. item\n\n    <div class="a">note\n    1. step\n    </div>\n', '1. item\n\n    <div class="a">note\n    step\n    </div>\n'),
-        ('a lone closing tag', '1', '</span>\n1. Cost\n', '</span>\nCost\n'),
-        ('a lone self-closing tag', '1', '<br/>\n1. Cost\n', '<br/>\nCost\n'),
-        ('an upper-case block tag that breaks a paragraph', '1', 'Intro\n<DIV class=x>\n1. a\n', 'Intro\n<DIV class=x>\na\n'),
-        ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
-        ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n'),
-        ('a line after an empty bullet', '3', 'Price note\n*\n3. dollars a share\n', 'Price note\n*\n4. dollars a share\n')):
-    code, out, _ = run(before, after)
-    check(f'a number in {name} still counts', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
-code, out, _ = run('Intro\n<span>\n1. a\n2. b\n', 'Intro\n<span>\n1. a and b\n')
-check('a lone tag inside a paragraph still opens a region here, so a merged list after it is a false alarm',
-      code == 1 and '  lost:   2' in section(out, 'numbers'))
-code, out, _ = run('```\na\u200bb\n```\n', '```\na\\u200bb\n```\n')
+code, out, _ = run('```\na​b\n```\n', '```\na\\u200bb\n```\n')
 check('a backslash prints doubled, so a lost character and its escaped text differ',
       code == 1 and '  lost:   a\\u200bb' in out and '  gained: a\\\\u200bb' in out)
-code, _, _ = run('```\nx\n```\n2. Second\n3. Third\n', '```\nx\n```\n2. Second and third\n')
-check('a list may start right after a fence', code == 0)
-code, _, _ = run('Intro\n```\nx\n```\n2. a\n3. b\n', 'Intro\n```\nx\n```\n2. a and b\n')
-check('a list may start right after a fence that follows a paragraph', code == 0)
-code, out, _ = run('1. a\n\n    <div>x\n\n    more\n   2. sessions\n', '1. a\n\n    <div>x\n\n    more\n   sessions\n')
-check('raw HTML indented under an item keeps the item open', code == 1 and '  lost:   2' in section(out, 'numbers'))
-code, out, _ = run('1. a\n\n    <span>\n\n    more\n   2. sessions\n', '1. a\n\n    <span>\n\n    more\n   sessions\n')
-check('a lone tag indented under an item keeps the item open', code == 1 and '  lost:   2' in section(out, 'numbers'))
-code, out, _ = run('a\n\x00\n2. b\n', 'a\n\x00\nb\n')
-check('a NUL line in the body is text, not a fence', code == 1 and '  lost:   2' in section(out, 'numbers'))
-code, _, _ = run('<div>\nx\n\n3. Third\n4. Fourth\n', '<div>\nx\n\n3. Third and fourth\n')
-check('a block tag region ends at a blank line, so a list may start after it', code == 0)
-code, _, _ = run('<pre>\nx\n</pre>\n\n3. Third\n4. Fourth\n', '<pre>\nx\n</pre>\n\n3. Third and fourth\n')
-check('a raw tag region ends at its closing tag on a later line', code == 0)
 code, out, _ = run('See <https://x.com/report_v2_>.\n', 'See <https://x.com/report_v2>.\n')
 check('an autolink keeps its trailing underscore', code == 1 and '  lost:   https://x.com/report_v2_' in section(out, 'links'))
 code, out, _ = run('```\na\tb\n```\n', '```\n```\n')
 check('a tab in a lost item prints as itself', code == 1 and '  lost:   a\tb' in out)
-code, _, _ = run('5. Five\n\n   More on five.\n6. Six\n7. Seven\n', '5. Five\n\n   More on five.\n6. Six and seven\n')
-check('an indented paragraph after a blank line keeps its item open', code == 0)
-code, _, _ = run('1. Run `explain --account <a>\n   <deployment>/<run>` on it.\n2. Two\n3. Three\n', '1. Run `explain --account <a> <deployment>/<run>` on it.\n2. Two and three\n')
-check('a tag that is not a block tag is text, so the list goes on', code == 0)
-code, _, _ = run('<!-- note -->\n\n3. Third\n4. Fourth\n', '<!-- note -->\n\n3. Third and fourth\n')
-check('a list may start after a blank line that ends raw HTML', code == 0)
-code, _, _ = run('1. a\n## H\n    text\n30. x\n', '1. a\n## H\n    text\nx\n')
-check('a list may start right after an indented code block', code == 0)
-code, _, _ = run('Intro.\n\n3. Third\n4. Fourth\n', 'Intro.\n\n3. Third and fourth\n')
-check('a list after a blank line may start at any number, so merging its items is no loss', code == 0)
-code, _, _ = run('Intro.\n## Steps\n3. Third\n4. Fourth\n', 'Intro.\n## Steps\n3. Third and fourth\n')
-check('a list right under a heading may start at any number, so merging its items is no loss', code == 0)
-code, _, _ = run('- a\n3. b\n', '- a b\n')
-check('a numbered line right under a bullet is a marker', code == 0)
-code, _, _ = run('1. a\n\n   1. sub\n   2. sub2\n2. b\n', '1. a, sub, sub2\n')
-check('the markers of a nested list and the list around it are no loss', code == 0)
-code, _, _ = run('1. long item\n   wrapped\n2. next item\n   wrapped\n3. third\n', '1. long item wrapped, next item wrapped, third\n')
-check('items whose wrapped lines keep the indent merge with no loss', code == 0)
 
 # 18. Round 2: line endings read from standard input on the before side.
 code, out, _ = run(None, 'Wait days.\n', stdin='Wait\r\n3. days.\r\n', stdin_first=True)
