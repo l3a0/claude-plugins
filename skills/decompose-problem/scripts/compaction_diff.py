@@ -32,10 +32,12 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    sits left of that item's text. Every other number at the start of a line
    still counts, such as one a hard wrap put under an item's text, one after a
    line that runs on from an item without the item's indent, and one inside raw
-   HTML. Raw HTML starts at a line that opens with an HTML block tag such as
-   `<details>`, with `<pre>` or a comment, or with any tag that stands alone on
-   its line. So a doubtful case shows as a false alarm
-   rather than hiding a loss.
+   HTML. Raw HTML starts at a line that opens, at any indent, with an HTML
+   block tag such as `<details>`, a raw tag such as `<pre>` or `<script>`, or
+   a comment, or that holds any tag alone. It runs to the comment's or the raw
+   tag's closing mark, or else to the next blank line. A fence inside it, with
+   any blank line or closing mark the fence holds, does not end it. So a doubtful case shows as a false alarm rather than
+   hiding a loss.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
@@ -105,7 +107,7 @@ BLOCK_TAGS = (
     "hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|"
     "search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
 HTML_OPEN = re.compile(
-    rf"^ {{0,3}}<(!--|(?:{'|'.join(RAW_TAGS)})(?=[\s>]|$)|/?(?:{BLOCK_TAGS})(?=[\s/>]|$))", re.I)
+    rf"^[ \t]*<(!--|(?:{'|'.join(RAW_TAGS)})(?=[\s>]|$)|/?(?:{BLOCK_TAGS})(?=[\s/>]|$))", re.I)
 # One opening or closing tag alone on its line, whose quoted values may hold `>`. A looser match
 # only makes more lines text.
 TAG_LINE = re.compile(r"""^[ \t]*</?[A-Za-z][A-Za-z0-9-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>[ \t]*$""")
@@ -122,6 +124,11 @@ WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
 
+# What split_fences leaves in place of a fence's line, so that drop_list_markers can tell it from a
+# blank line. GitHub reads a fence inside raw HTML as text, so it must not end the HTML there.
+FENCED = "\x00"
+
+
 def split_fences(text):
     """Return the text outside fenced code blocks, and the lines inside them."""
     outside, inside = [], []
@@ -132,7 +139,7 @@ def split_fences(text):
             # A backtick in a backtick fence's info string makes the line an inline span, as in CommonMark.
             if opened and not (opened.group(2)[0] == "`" and "`" in opened.group(3)):
                 indent, fence = opened.group(1), opened.group(2)
-                outside.append("")
+                outside.append(FENCED)
             else:
                 outside.append(line)
             continue
@@ -144,7 +151,7 @@ def split_fences(text):
                 line = line[len(indent):]
             if line.strip():
                 inside.append(line.rstrip())
-        outside.append("")
+        outside.append(FENCED)
     return "\n".join(outside), inside
 
 
@@ -213,6 +220,11 @@ def drop_list_markers(prose):
     """
     out, items, before, html = [], [], "blank", None
     for line in prose.split("\n"):
+        if line == FENCED:
+            out.append("")
+            if html is None:
+                before = "blank"
+            continue
         bare = line.strip()
         if html is not None:
             done = not bare if html == "blank" else html(line)
@@ -229,6 +241,8 @@ def drop_list_markers(prose):
             items, before = [], "heading"
             out.append(line)
             continue
+        # Raw HTML closes only the list items whose text sits right of it.
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
         opened = HTML_OPEN.match(line)
         if opened:
             name = opened.group(1).lower().lstrip("/")
@@ -241,11 +255,12 @@ def drop_list_markers(prose):
                 end = "blank"
             if end == "blank" or not end(line[opened.end():]):
                 html = end
-            items, before = [], "text"
+            items, before = [c for c in items if c <= indent], "text"
             out.append(line)
             continue
         if TAG_LINE.match(line):
-            html, items, before = "blank", [], "text"
+            html, before = "blank", "text"
+            items = [c for c in items if c <= indent]
             out.append(line)
             continue
         width = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
@@ -286,7 +301,8 @@ def number_words(prose):
 
 def collect(text, home=None):
     """Return a dict of the five kinds, each a set of strings."""
-    prose, fenced = split_fences(text)
+    # GitHub shows a NUL as U+FFFD, so a NUL line is text, never a stand-in for a fence's line.
+    prose, fenced = split_fences(text.replace("\x00", "\ufffd"))
     prose = drop_list_markers(prose)
     found = {kind: set() for kind in KINDS}
 

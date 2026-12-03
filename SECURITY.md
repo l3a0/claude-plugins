@@ -127,5 +127,6 @@ exact access). Reports of particular interest:
   scope is any way it reports nothing lost when the after side lost a code
   span, a reference, a link, a heading or a word holding a digit, in a form its
   docstring does not list as unread, any way it exits 1 without listing what
-  was lost, any control, zero-width or bidirectional character it sends to the
-  terminal unescaped, and any input that makes it run for minutes.
+  was lost, any character it sends to the terminal unescaped that its
+  docstring's list of escaped characters names, and any input that makes it
+  run for minutes.

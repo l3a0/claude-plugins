@@ -348,7 +348,12 @@ for name, number, before, after in (
         ('a lone tag after a rule', '1', '***\n<span>\n1. Cost\n', '***\n<span>\nCost\n'),
         ('a lone tag after a table', '1', '| a |\n| --- |\n| b |\n<span>\n1. Cost\n', '| a |\n| --- |\n| b |\n<span>\nCost\n'),
         ('a lone tag indented under an item', '1', '-   a\n\n    <span>\n    1. Cost\n', '-   a\n\n    <span>\n    Cost\n'),
-        ('a source tag that breaks a paragraph', '1', 'Intro\n<source src="a">\n1. keep 40 days\n', 'Intro\n<source src="a">\nkeep 40 days\n'),
+        ('a source tag with text after it', '1', 'Intro\n<source src="a"> x\n1. keep 40 days\n', 'Intro\n<source src="a"> x\nkeep 40 days\n'),
+        ('a tag whose single-quoted value holds >', '1', "<a title='x>y'>\n1. Cost\n", "<a title='x>y'>\nCost\n"),
+        ('raw HTML that holds a fence', '12', '<details>\n<summary>Log</summary>\n```\nlog\n```\n12. sessions failed\n</details>\n', '<details>\n<summary>Log</summary>\n```\nlog\n```\nsessions failed\n</details>\n'),
+        ('a block tag with text, indented under an item', '1', '1. item\n\n    <div class="a">note\n    1. step\n    </div>\n', '1. item\n\n    <div class="a">note\n    step\n    </div>\n'),
+        ('a lone closing tag', '1', '</span>\n1. Cost\n', '</span>\nCost\n'),
+        ('a lone self-closing tag', '1', '<br/>\n1. Cost\n', '<br/>\nCost\n'),
         ('an upper-case block tag that breaks a paragraph', '1', 'Intro\n<DIV class=x>\n1. a\n', 'Intro\n<DIV class=x>\na\n'),
         ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
         ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n'),
@@ -361,6 +366,16 @@ check('a lone tag inside a paragraph still opens a region here, so a merged list
 code, out, _ = run('```\na\u200bb\n```\n', '```\na\\u200bb\n```\n')
 check('a backslash prints doubled, so a lost character and its escaped text differ',
       code == 1 and '  lost:   a\\u200bb' in out and '  gained: a\\\\u200bb' in out)
+code, _, _ = run('```\nx\n```\n2. Second\n3. Third\n', '```\nx\n```\n2. Second and third\n')
+check('a list may start right after a fence', code == 0)
+code, _, _ = run('Intro\n```\nx\n```\n2. a\n3. b\n', 'Intro\n```\nx\n```\n2. a and b\n')
+check('a list may start right after a fence that follows a paragraph', code == 0)
+code, out, _ = run('1. a\n\n    <div>x\n\n    more\n   2. sessions\n', '1. a\n\n    <div>x\n\n    more\n   sessions\n')
+check('raw HTML indented under an item keeps the item open', code == 1 and '  lost:   2' in section(out, 'numbers'))
+code, out, _ = run('1. a\n\n    <span>\n\n    more\n   2. sessions\n', '1. a\n\n    <span>\n\n    more\n   sessions\n')
+check('a lone tag indented under an item keeps the item open', code == 1 and '  lost:   2' in section(out, 'numbers'))
+code, out, _ = run('a\n\x00\n2. b\n', 'a\n\x00\nb\n')
+check('a NUL line in the body is text, not a fence', code == 1 and '  lost:   2' in section(out, 'numbers'))
 code, _, _ = run('<div>\nx\n\n3. Third\n4. Fourth\n', '<div>\nx\n\n3. Third and fourth\n')
 check('a block tag region ends at a blank line, so a list may start after it', code == 0)
 code, _, _ = run('<pre>\nx\n</pre>\n\n3. Third\n4. Fourth\n', '<pre>\nx\n</pre>\n\n3. Third and fourth\n')

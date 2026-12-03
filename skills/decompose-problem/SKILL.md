@@ -87,19 +87,19 @@ sweeps them in. Seven rules hold.
    it, into `cmp -s - before.md`.
 3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`
    after the last write to `before.md` or `after.md`. Push nothing unless that run exited 0,
-   or exited 1 and `comment.md`, written after that run, says for every item it listed where it
-   went, why it is gone, or why the listing is a false alarm.
-4. Read the two bodies side by side for a fact the script does not read, as the paragraph below
-   says. Restore each fact the read finds lost, or account for it in `comment.md` as well.
+   or exited 1 and `comment.md`, written after that run, says for every item it listed as lost
+   where it went, why it is gone, or why the listing is a false alarm.
+4. After the last write to `before.md` or `after.md`, read the two bodies side by side for a
+   fact the script does not read, as the paragraph below says. Restore each fact the read finds
+   lost, or account for it in `comment.md` as well.
 5. Push only `after.md`, with `gh issue edit N --repo OWNER/NAME --body-file after.md`, and only
    while the live body still matches `before.md`.
 6. Decide whether a push or a comment landed by reading the issue back, never by `gh`'s exit
    status. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file comment.md`
    only once the new body is live, and only a `comment.md` written after the last run of the
    script.
-7. Stop and tell the owner after two failed tries at any step. A run of the script that exits 1
-   with its list is a result, not a failed try, unless it lists the same items as the run before
-   it.
+7. Stop and tell the owner after two failed tries at any step, or before a sixth run of the
+   script in one pass. A run that exits 1 with its list is a result, not a failed try.
 
 [#147](https://github.com/l3a0/claude-plugins/issues/147) tracks writing down how a pass
 recovers from each failure these rules name.
@@ -116,7 +116,9 @@ The script compares the two bodies as sets of five kinds of item.
    loss. A number at the start of a line counts wherever the script cannot tell it is a marker,
    so a doubtful case shows as a false alarm rather than hiding a loss.
 
-It prints what the new body lost and gained of each kind, then the word counts of both. Text
+It prints what the new body lost and gained of each kind, then the word counts of both. A
+printed item shows some characters as escapes and each backslash doubled, so `comment.md` quotes
+an item from the body rather than from the output. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
 five kinds, and its docstring lists the forms of them it does not read, such as a heading
 underlined with `---`, a heading inside a quote, a link with a relative target, or how often
