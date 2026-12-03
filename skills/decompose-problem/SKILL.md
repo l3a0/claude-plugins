@@ -76,8 +76,10 @@ The usual candidates, in order of yield:
 of compacting is losing a fact while the paragraph still reads well. `scripts/compaction_diff.py`
 in this skill checks five kinds of item. Run it before every push of a body, including a split's
 edit of the parent. Keep each issue's files in a folder of their own outside the checkout, such
-as `<scratch>/N/` for issue N, that nothing else writes. A commit then cannot sweep them in, and a
-loop working on another issue at the same time cannot overwrite them. Seven rules hold.
+as `<scratch>/OWNER/NAME/N/` for issue N of OWNER/NAME, that nothing else writes. Each
+`before.md`, `after.md` and `comment.md` the rules name is that folder's file, so give its full
+path in every command. A commit then cannot sweep them in, and a loop working on another issue at
+the same time, in this repository or another, cannot overwrite them. Seven rules hold.
 
 1. Save the live body with `gh issue view N --repo OWNER/NAME --json body -q .body > before.md`,
    and stop the pass if `gh` fails.
@@ -113,9 +115,12 @@ The script compares the two bodies as sets of five kinds of item.
 3. Other links, including a link to a comment on an issue.
 4. Headings, with their level.
 5. Words of the prose that hold a digit, each kept whole, such as `close-20`, `1,038` or
-   `4af721b`. The marker of a numbered list's item, such as `3.`, counts like any other number,
-   so merging, renumbering or bulleting a list shows the markers it dropped as lost. That is a
-   false alarm, and `comment.md` names those numbers as list markers.
+   `4af721b`. A number that opens a line and ends in `.` or `)`, such as a list's `3.`, is its
+   own item and prints with a dot, so a `3` lost from a sentence is reported even while a list
+   still holds `3.`.
+   Merging, renumbering or bulleting a list shows the markers it dropped as lost. `comment.md`
+   names each one it checked as a list marker, and an item with a dot that a hard wrap put at
+   the start of a line needs the same account as any other number.
 
 It prints what the new body lost and gained of each kind, then the word counts of both. A
 printed item shows some characters as escapes and each backslash doubled, so `comment.md` quotes
@@ -123,7 +128,7 @@ an item from the body rather than from the output. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
 five kinds, and its docstring lists the forms of them it does not read, such as a heading
 underlined with `---`, a heading inside a quote, a link with a relative target, or how often
-an item appears, so a lost `3` passes while a list's `3.` still holds it. So a fact in one
+an item appears. So a fact in one
 of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
 row of a table a number sits in, still needs the two bodies read side by side. The word counts
 show how much prose changed.

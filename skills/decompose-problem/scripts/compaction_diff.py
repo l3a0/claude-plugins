@@ -24,10 +24,13 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    references and links, kept whole with its sign, separators, letters and
    any unit written against it, so `close-20`, `-0.5%`, `~3`, `1,038`,
    `18.3M` and `4af721b` are each one item. Punctuation around a word is
-   trimmed, and so is a trailing "'s". The number that marks an item of a
-   numbered list, such as `3.`, counts like any other, so merging,
-   renumbering or bulleting a numbered list shows its numbers as lost, a false
-   alarm the comment accounts for as list markers.
+   trimmed, and so is a trailing "'s". A number that opens a line, or a
+   line of a quote, and ends in a dot or a parenthesis, such as a list's `3.`
+   or `> 3)`, is its own item, printed as `3.`, so a `3` in a sentence and a
+   list's `3.` never stand for each other. One inside a code span is code. Merging, renumbering or bulleting a numbered list therefore
+   shows the markers it dropped as lost. Such an item is a false alarm only
+   where it was a list marker, and one a hard wrap put at the start of a line
+   is a number of the prose.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
@@ -35,7 +38,10 @@ unread, and a fact held only in one of them can be lost without a report.
 1. A setext heading, a title underlined with `===` or `---`, and a heading
    inside a quote or indented under a list item.
 2. An indented code block. Its lines count as prose, so its numbers count, and
-   a fence line inside one opens a fence.
+   a fence line inside one opens a fence. A fence opened on the same line as a
+   list marker, such as `1. ```bash`, is read as prose too, and a fence closes
+   on a line up to three columns deeper than its opening line, where GitHub
+   measures from the list item or quote around it.
 3. A fact held in words alone, such as "three", "halts" against "does not
    halt", a time zone, a unit written as its own word, a mark of feet or
    inches, as in `6'` against `6"`, or which row of a table a number sits in.
@@ -43,10 +49,14 @@ unread, and a fact held only in one of them can be lost without a report.
 4. A reference in another form, such as "issue 12" or `GH-12`.
 5. How often an item appears. A count is not compared, so cutting one of two
    tellings is never reported, and neither is cutting the only telling of a
-   fact whose every item also stands elsewhere in the body, such as a `3`
-   that the marker of a list's third item also holds.
-6. Code written as HTML, such as `<code>`, a link with a relative target, and
-   a URL whose scheme is not `http` or `https`, such as `mailto:`.
+   fact whose every item also stands elsewhere in the body.
+6. Code written as HTML, such as `<code>`, a link with a relative target, a
+   URL whose scheme is not `http` or `https`, such as `mailto:`, a link
+   written without a scheme, such as `www.example.org`, and the part of a URL
+   after a `)`, `]` or `>`, such as `_fraction` in
+   `wiki/Kelly_(criterion)_fraction`.
+7. A backtick escaped with a backslash, which shifts how the code spans after
+   it pair up.
 
 So the script narrows what the prose read must catch, and does not replace it.
 
@@ -64,8 +74,10 @@ A backslash prints doubled, so the text of an escape never looks like the
 character it stands for. It exits 1 when the after side lost any item, and
 lists each one, and 0 when it lost none. Exit 1 stops a loop until each lost
 item is restored or accounted for, as the skill's rules say. A gained item is printed for review and does
-not fail the check. A file it cannot read, a side that is empty, or an error
-inside the script stops it with exit 2, so exit 1 always comes with its list.
+not fail the check. A file it cannot read, a side that is empty, a side
+longer than 262,144 characters once each Windows line ending counts as one,
+or an error inside the script stops it with exit 2, so exit 1 always comes
+with its list.
 An empty side exits 2 because a failed fetch saved as an empty file would
 otherwise compare as a body with nothing to lose. It uses the standard library
 only, and reads no network and writes no file.
@@ -78,6 +90,16 @@ import unicodedata
 
 KINDS = ("code", "refs", "links", "headings", "numbers")
 
+# Four times the 65,536 characters GitHub allows in an issue body. A longer side exits 2, because some
+# crafted inputs take time that grows with the square of their length.
+MAX_CHARS = 262144
+# A number at the start of a line, or of a quoted line, followed by a dot or a parenthesis, such as a
+# list's `3.` or `> 3)`.
+LINE_NUMBER = re.compile(r"^([ \t]*(?:>[ \t]*)*)(\d{1,9})([.)])(?=[ \t]|$)", re.M)
+# What stands in the prose for a line-start number until code spans are read. It is not blank, so no
+# line turns blank, and it holds no digit. The body's own NUL characters are read as U+FFFD first, as
+# GitHub shows them, so none can pass for one.
+PLACE = re.compile("\x00([a-z]+)\x00")
 FENCE_OPEN = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)([^\s)>\]]*)")
@@ -112,7 +134,8 @@ def split_fences(text):
                 outside.append(line)
             continue
         bare = line.strip()
-        if bare and set(bare) == {fence[0]} and len(bare) >= len(fence):
+        deeper = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip()) - len(indent.expandtabs(4))
+        if bare and set(bare) == {fence[0]} and len(bare) >= len(fence) and deeper <= 3:
             fence = None
         else:
             if line.startswith(indent):
@@ -192,10 +215,29 @@ def number_words(prose):
 
 def collect(text, home=None):
     """Return a dict of the five kinds, each a set of strings."""
-    prose, fenced = split_fences(text)
+    prose, fenced = split_fences(text.replace("\x00", "\ufffd"))
     found = {kind: set() for kind in KINDS}
 
     found["code"].update(fenced)
+    # A number that opens a line is its own item, kept with its dot, so a list's `3.` and a `3` in a
+    # sentence never stand for each other. A placeholder holds its place until code spans are read,
+    # and one inside a span gives the span back its text and counts as code, not as a number.
+    starts, in_code = [], set()
+
+    def place(match):
+        starts.append((match.group(2) + match.group(3), match.group(2) + "."))
+        index, letters = len(starts) - 1, ""
+        while True:
+            index, digit = divmod(index, 26)
+            letters += chr(97 + digit)
+            if not index:
+                break
+        return match.group(1) + "\x00" + letters + "\x00"
+
+    def index_of(letters):
+        return sum((ord(ch) - 97) * 26 ** power for power, ch in enumerate(letters))
+
+    prose = LINE_NUMBER.sub(place, prose)
 
     for level, raw in HEADING.findall(prose):
         title = heading_title(raw)
@@ -203,8 +245,12 @@ def collect(text, home=None):
             found["headings"].add(f"{level} {title}")
     prose = HEADING.sub(lambda m: heading_title(m.group(2)), prose)
 
+    def restore(match):
+        in_code.add(index_of(match.group(1)))
+        return starts[index_of(match.group(1))][0]
+
     def take_span(match):
-        body = " ".join(match.group(2).split())
+        body = " ".join(PLACE.sub(restore, match.group(2)).split())
         if body:
             found["code"].add(body)
         return " "
@@ -236,7 +282,8 @@ def collect(text, home=None):
     prose_now = prose
     prose = URL.sub(take_url, prose)
     prose = take_refs(prose, found, home)
-    found["numbers"].update(number_words(prose))
+    found["numbers"].update(item for index, (_, item) in enumerate(starts) if index not in in_code)
+    found["numbers"].update(number_words(PLACE.sub(" ", prose)))
     return found
 
 
@@ -254,6 +301,9 @@ def read(path):
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
         print(f"compaction_diff.py: {path} is empty, so there is nothing to compare", file=sys.stderr)
+        sys.exit(2)
+    if len(text) > MAX_CHARS:
+        print(f"compaction_diff.py: {path} holds more than {MAX_CHARS:,} characters, four times GitHub's limit on an issue body", file=sys.stderr)
         sys.exit(2)
     return text
 

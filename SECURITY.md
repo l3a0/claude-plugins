@@ -128,5 +128,5 @@ exact access). Reports of particular interest:
   span, a reference, a link, a heading or a word holding a digit, in a form its
   docstring does not list as unread, any way it exits 1 without listing what
   was lost, any character it sends to the terminal unescaped that its
-  docstring's list of escaped characters names, and any input that makes it
-  run for minutes.
+  docstring's list of escaped characters names, and any input of up to
+  262,144 characters a side that makes it run for minutes.

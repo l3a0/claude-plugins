@@ -222,18 +222,23 @@ code, out, _ = run('See [step 3](https://example.com/x) and ![fig 2](https://exa
                    'See step 3 (https://example.com/x) and fig 2 (https://example.com/y.png).\n')
 check('link text holding a number keeps the number whole', code == 0)
 code, out, _ = run('Wait\n3. days is the limit.\n', 'Wait days is the limit.\n')
-check('a number a hard wrap put at the start of a line is still a number', code == 1 and '  lost:   3.' not in out and '  lost:   3' in out)
+check('a number a hard wrap put at the start of a line is its own item, kept with its dot',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3.'])
 code, out, _ = run('1. a\n2. b\n\nAfter it, wait\n3. days.\n', '1. a\n2. b\n\nAfter it, wait days.\n')
-check('a number a hard wrap put at the start of a line after a list still counts', code == 1 and '  lost:   3' in out)
+check('a number a hard wrap put at the start of a line after a list still counts', code == 1 and '  lost:   3.' in out)
 STEPS = '1. Fetch.\n2. Rewrite.\n3. Check.\n4. Push.\n5. Post.\n\nThe broker retries 3 times.\n'
 code, out, _ = run(STEPS, '1. Fetch and rewrite.\n2. Check, push and post.\n\nThe broker retries 3 times.\n')
 check('merging numbered list items shows the markers it dropped as lost',
-      code == 1 and section(out, 'numbers') == ['numbers: 2 lost, 0 gained', '  lost:   4', '  lost:   5'])
+      code == 1 and section(out, 'numbers') == ['numbers: 3 lost, 0 gained', '  lost:   3.', '  lost:   4.', '  lost:   5.'])
 code, out, _ = run('Steps:\n\n1. a\n   more of a\n2. b\n3. c\n', 'Steps:\n\n- a, more of a\n- b\n- c\n')
 check('bulleting a numbered list shows every marker as lost',
-      code == 1 and section(out, 'numbers') == ['numbers: 3 lost, 0 gained', '  lost:   1', '  lost:   2', '  lost:   3'])
+      code == 1 and section(out, 'numbers') == ['numbers: 3 lost, 0 gained', '  lost:   1.', '  lost:   2.', '  lost:   3.'])
 code, out, _ = run(STEPS, STEPS.replace('\nThe broker retries 3 times.\n', ''))
-check('a number lost from the prose that a list marker still holds is not reported, the limit of comparing sets', code == 0)
+check('a number lost from the prose is reported while a list marker of the same value stays',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3'])
+code, out, _ = run('3. Fetch.\n4. Store.\n5. Post.\n', '1. Fetch.\n2. Store.\n3. Post.\n')
+check('renumbering a list shows the markers it dropped as lost and the new ones as gained',
+      code == 1 and section(out, 'numbers') == ['numbers: 2 lost, 2 gained', '  lost:   4.', '  lost:   5.', '  gained: 1.', '  gained: 2.'])
 
 # 10. A gained item is printed and does not fail.
 code, out, _ = run(BODY, BODY + '\nSee also #500.\n')
@@ -273,6 +278,10 @@ code, out, err = run(BODY, None, stdin='')
 check('an empty standard input exits 2', code == 2 and 'is empty' in err)
 done = subprocess.run([sys.executable, SCRIPT, '-', '-'], capture_output=True, text=True, input='')
 check('two standard inputs exit 2', done.returncode == 2)
+code, out, err = run(BODY, 'x' * 262144 + '\n')
+check('a side longer than 262,144 characters exits 2', code == 2 and 'more than 262,144 characters' in err and out == '')
+code, out, err = run(BODY, 'x' * 262144)
+check('a side of exactly 262,144 characters is read', code == 1 and err == '')
 
 import importlib.util
 import io
@@ -321,24 +330,53 @@ for name, text in (('a heading line of 65,000 spaces', '# a' + ' ' * 65000 + 'b\
 
 # 17. Every number at the start of a line counts, wherever it sits.
 for name, number, before, after in (
-        ('a wrapped line inside a numbered item', '30', '1. The cap is\n   30. The floor is 5.\n', '1. The cap is 40. The floor is 5.\n'),
-        ('a wrapped line inside a bullet', '30', '- The cap is\n  30. The floor is 5.\n', '- The cap is 40. The floor is 5.\n'),
-        ('a line after a heading that closed a list', '42', '1. a\n## Results\nThe rate fell to\n42. percent.\n', '1. a\n## Results\nThe rate fell to percent.\n'),
+        ('a wrapped line inside a numbered item', '30.', '1. The cap is\n   30. The floor is 5.\n', '1. The cap is 40. The floor is 5.\n'),
+        ('a wrapped line inside a bullet', '30.', '- The cap is\n  30. The floor is 5.\n', '- The cap is 40. The floor is 5.\n'),
+        ('a line after a heading that closed a list', '42.', '1. a\n## Results\nThe rate fell to\n42. percent.\n', '1. a\n## Results\nThe rate fell to percent.\n'),
         ('a line that starts with a code span', '7', '1. Set\n`max_retries` 7. Then rerun.\n', '1. Set\n`max_retries` Then rerun.\n'),
-        ('a line of an indented code block', '12', 'Config:\n\n    12. retries max\n', 'Config:\n\n    retries max\n'),
-        ('a code block indented under a list item', '12', '1. a\n\n       12. x\n', '1. a\n\n       x\n'),
-        ('a paragraph under a heading that closed a list', '42', '- a\n## H\n  text\n 42. x\n', '- a\n## H\n  text\n x\n'),
-        ('a line that ran on from a bullet', '42', '- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n'),
-        ('a line that ran on from an item without its indent', '2', '1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n'),
-        ('raw HTML that opens a details block', '2', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
-        ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
-        ('raw HTML that holds a fence', '12', '<details>\n<summary>Log</summary>\n```\nlog\n```\n12. sessions failed\n</details>\n', '<details>\n<summary>Log</summary>\n```\nlog\n```\nsessions failed\n</details>\n'),
-        ('a list right after a fence', '3', '```\nx\n```\n2. Second\n3. Third\n', '```\nx\n```\n2. Second and third\n'),
-        ('a nested list', '2', '1. a\n\n   1. sub\n   2. sub2\n2. b\n', '1. a, sub, sub2, b\n'),
-        ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n')):
+        ('a line of an indented code block', '12.', 'Config:\n\n    12. retries max\n', 'Config:\n\n    retries max\n'),
+        ('a code block indented under a list item', '12.', '1. a\n\n       12. x\n', '1. a\n\n       x\n'),
+        ('a paragraph under a heading that closed a list', '42.', '- a\n## H\n  text\n 42. x\n', '- a\n## H\n  text\n x\n'),
+        ('a line that ran on from a bullet', '42.', '- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n'),
+        ('a line that ran on from an item without its indent', '2.', '1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n'),
+        ('raw HTML that opens a details block', '2.', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
+        ('a pre block across a blank line', '3.', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
+        ('raw HTML that holds a fence', '12.', '<details>\n<summary>Log</summary>\n```\nlog\n```\n12. sessions failed\n</details>\n', '<details>\n<summary>Log</summary>\n```\nlog\n```\nsessions failed\n</details>\n'),
+        ('a list right after a fence', '3.', '```\nx\n```\n2. Second\n3. Third\n', '```\nx\n```\n2. Second and third\n'),
+        ('a nested list', '2.', '1. a\n\n   1. sub\n   2. sub2\n2. b\n', '1. a, sub, sub2, b\n'),
+        ('an empty 1. that ends a paragraph', '1.', 'The factor was\n1.\n', 'The factor was\n')):
     code, out, _ = run(before, after)
     check(f'a number lost from {name} is reported', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
-code, out, _ = run('```\na​b\n```\n', '```\na\\u200bb\n```\n')
+code, out, _ = run('Run `a\n3.\nb` then `rm -rf /tmp/x` now.\n', 'Run `a\n3.\nb` then `rm -rf /tmp/y` now.\n')
+check('a line holding only a number does not split a paragraph, so the code spans after it still pair',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 1 gained', '  lost:   rm -rf /tmp/x', '  gained: rm -rf /tmp/y'])
+code, out, _ = run('1. a\n2. b\n3. c\n\nRun `retry --n\n3. --x` now.\n', '1. a\n2. b\n3. c\n\nRun `retry --n --x` now.\n')
+check('a number that opens a line inside a code span stays in the span, and is not a line-start number',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 1 gained', '  lost:   retry --n 3. --x', '  gained: retry --n --x']
+      and section(out, 'numbers') == ['numbers: 0 lost, 0 gained'])
+code, out, _ = run('> 1. Fetch.\n> 2. Check.\n> 3. Push.\n\nThe broker retries 3 times.\n', '> 1. Fetch.\n> 2. Check.\n> 3. Push.\n\nThe broker retries.\n')
+check('a number of a list inside a quote is a line-start number, so a 3 lost from a sentence is reported',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3'])
+code, out, _ = run('Run `\x00z\x00 now`.\n', 'Run `\x00z\x00 now`.\n')
+check("a NUL in the body cannot pass for the script's own placeholder", code == 0)
+code, out, _ = run('Run `x\n3. y` now.\n', 'Run `x 3. y` now.\n')
+check('rewrapping a code span so a number no longer opens a line is no loss', code == 0)
+LONG = ''.join(f'{n}. step\n' for n in range(1, 61))
+code, out, _ = run(LONG + '\nRun `x\n59. y` and `z\n60. w`.\n', LONG + '\nRun `x 59. y` and `z 60. w`.\n')
+check('placeholders past the 26th each give their own span back its text', code == 0)
+code, out, _ = run('```python3\nx\n```\n', '```python\nx\n```\n')
+check("a fence's info string is not compared", code == 0 and section(out, 'numbers') == ['numbers: 0 lost, 0 gained'])
+code, out, _ = run('```\nkeep\n    ```\ngh issue lock\n```\n\nend\n', '```\nkeep\n    ```\n```\n\nend\n')
+check('a fence line indented four spaces deeper than the fence does not close it',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   gh issue lock'])
+code, _, _ = run('1. Run `a\n   b` now.\n', '1. Run `a b` now.\n')
+check('a code span wrapped onto an indented line is kept', code == 0)
+code, out, _ = run('## 3. Results\n', '## Results\n')
+check('a number that opens a heading is a number of its text, not a line-start number',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3'])
+code, _, _ = run('1) Fetch.\n2) Store.\n', '1. Fetch.\n2. Store.\n')
+check('a marker written with a parenthesis is the same item as one written with a dot', code == 0)
+code, out, _ = run('```\na\u200bb\n```\n', '```\na\\u200bb\n```\n')
 check('a backslash prints doubled, so a lost character and its escaped text differ',
       code == 1 and '  lost:   a\\u200bb' in out and '  gained: a\\\\u200bb' in out)
 code, out, _ = run('See <https://x.com/report_v2_>.\n', 'See <https://x.com/report_v2>.\n')
@@ -348,7 +386,7 @@ check('a tab in a lost item prints as itself', code == 1 and '  lost:   a\tb' in
 
 # 18. Round 2: line endings read from standard input on the before side.
 code, out, _ = run(None, 'Wait days.\n', stdin='Wait\r\n3. days.\r\n', stdin_first=True)
-check('a Windows line ending on standard input makes no blank line that hides a number', code == 1 and '  lost:   3' in section(out, 'numbers'))
+check('a Windows line ending on standard input makes no blank line that hides a number', code == 1 and '  lost:   3.' in section(out, 'numbers'))
 code, out, _ = run(None, 'a\n', stdin='a\r## Tests\r', stdin_first=True)
 check('a body with bare carriage returns has its headings read', code == 1 and '  lost:   ## Tests' in section(out, 'headings'))
 
