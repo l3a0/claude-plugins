@@ -121,3 +121,8 @@ exact access). Reports of particular interest:
   In scope is any way a script writes outside the files it is given, runs a
   program other than git, or reports a rewrite as unchanged when it changed
   the program or a string.
+- `compaction_diff.py`, in `decompose-problem`, reads the two issue bodies it
+  is given, from files or standard input, and prints what one lost against the
+  other. It writes no file, runs no program and makes no network call. In
+  scope is any way it reports nothing lost when the after side lost a code
+  span, a reference, a link, a heading or a number.
