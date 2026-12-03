@@ -17,8 +17,8 @@ Run this against one tracked issue. Each pass is a full cycle.
 1. **Audit** the plan against the current code. Findings come from the code, never from
    re-reading the plan.
 2. **Apply** what the audit found, to the issue body, so the next reader gets the correction
-   rather than the next message. Before pushing an edit that rewrites the body, rather than
-   only adding to it, check it as `## Compacting` says.
+   rather than the next message. Before pushing any edit to the body, check it as
+   `## Compacting` says.
 3. **Record** the pass as a comment: what was found, what it changes, what it was derived
    against. An audit that changed nothing meaningful is reported and written nowhere, because
    an issue padded with empty notes is harder to read.
@@ -74,37 +74,29 @@ The usual candidates, in order of yield:
 
 **Verify every compaction mechanically.** Prose judgment is not enough, because the whole risk
 of compacting is losing a fact while the paragraph still reads well. `scripts/compaction_diff.py`
-in this skill checks five kinds of item. Run it on every pass that rewrites a body rather than
-only adding to it, including a split's edit of the parent, and keep its files in a scratch
-folder outside the checkout, so no commit sweeps them in. Any edit to `after.md`, at any step,
-sends the pass back to step 3.
+in this skill checks five kinds of item. Run it before every push of a body, including a split's
+edit of the parent, and keep its files in a scratch folder outside the checkout, so no commit
+sweeps them in. Seven rules hold.
 
-1. Save the live body with `gh issue view N --repo OWNER/NAME --json body -q .body > before.md`.
-   Stop the pass if `gh` fails. A body that is empty has nothing to lose, so the check does not
-   apply to it. Delete any `comment.md` an earlier pass left in the folder.
-2. Write the new body to a file of its own, such as `after.md`, with a file-writing tool or a
-   heredoc whose delimiter is quoted, as in `<<'EOF'`, so the shell expands nothing in it.
-3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`.
-   Exit 2 means a side was unreadable or empty, or the script failed, so re-fetch the live body
-   and start again from step 1. Any exit code other than 0, 1 or 2 means the same.
-4. Restore each item the run lists as lost, or decide why it is gone.
-5. Read the two bodies side by side for a fact the script does not read, as the paragraph
-   below says.
-6. Write `comment.md` the same way, in the same scratch folder, saying where each item the last
-   run listed as lost went, or why it is gone. Skip it when that run exited 0.
-7. Read the live body again and compare it with `before.md`, as in
-   `gh issue view N --repo OWNER/NAME --json body -q .body | cmp -s - before.md`. If they differ,
-   someone edited the body meanwhile, so start again from step 1.
-8. Push `after.md`, the file the last run read, with
-   `gh issue edit N --repo OWNER/NAME --body-file after.md`. Push only when that run exited 0,
-   or exited 1 and `comment.md` accounts for every item it listed. If the push reports a
-   failure, read the live body. If it now holds the new body, the push landed, so go on to
-   step 9. Otherwise post nothing and start again from step 1.
-9. Post the comment with `gh issue comment N --repo OWNER/NAME --body-file comment.md`, unless
-   the last run exited 0, when there is no comment to post. The
-   lost items came from the body, which anyone with write access can edit, so the comment goes
-   by file and never inside a quoted argument, where the shell would read it. If posting
-   fails, post it again, because the new body is already live.
+1. Save the live body with `gh issue view N --repo OWNER/NAME --json body -q .body > before.md`,
+   and stop the pass if `gh` fails.
+2. Write the new body to `after.md`, and any comment to `comment.md`, with a file-writing tool,
+   never a heredoc or a shell argument. The body is text anyone with write access can edit, and
+   a line of it can end a heredoc or run as a command.
+3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`
+   after the last edit to `after.md`. Push nothing unless that run exited 0, or exited 1 and
+   `comment.md` says, for exactly the items it listed, where each went or why it is gone.
+4. Read the two bodies side by side for a fact the script does not read, as the paragraph below
+   says.
+5. Push only `after.md`, with `gh issue edit N --repo OWNER/NAME --body-file after.md`, and only
+   while the live body still matches `before.md`.
+6. Decide whether a push or a comment landed by reading the issue back, never by `gh`'s exit
+   status. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file comment.md`
+   only once the new body is live.
+7. Stop and tell the owner after two failed tries at any step.
+
+[#147](https://github.com/l3a0/claude-plugins/issues/147) tracks writing down how a pass
+recovers from each failure these rules name.
 
 The script compares the two bodies as sets of five kinds of item.
 
@@ -114,8 +106,9 @@ The script compares the two bodies as sets of five kinds of item.
 3. Other links, including a link to a comment on an issue.
 4. Headings, with their level.
 5. Words of the prose that hold a digit, each kept whole, such as `close-20`, `1,038` or
-   `4af721b`. The markers of a numbered list do not count, so merging list items is no loss,
-   while a number that a hard wrap put at the start of a line still counts.
+   `4af721b`. The markers of a numbered list do not count, so merging list items is usually no
+   loss. A number at the start of a line counts wherever the script cannot tell it is a marker,
+   so a doubtful case shows as a false alarm rather than hiding a loss.
 
 It prints what the new body lost and gained of each kind, then the word counts of both. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these

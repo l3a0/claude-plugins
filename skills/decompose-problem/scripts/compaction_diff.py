@@ -25,15 +25,14 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    any unit written against it, so `close-20`, `-0.5%`, `~3`, `1,038`,
    `18.3M` and `4af721b` are each one item. Punctuation around a word is
    trimmed, and so is a trailing "'s". The markers of a numbered list, such as
-   `3.`, are not counted, so merging or renumbering list items is not a loss.
-   A line that starts like a marker counts as one only where CommonMark, which
-   GitHub renders, starts a list item there: after a blank line, a heading or
-   an indented code block, as `1.`, or while a list is open, indented less than
-   the text of the item before it, which makes it the list's next item or the
-   start of a new list. A line that runs on from an item without the item's
-   indent keeps the list open, as it does in CommonMark. So a number that a
-   hard wrap put at the start of a line, in a paragraph or under the text of a
-   list item, still counts.
+   `3.`, are not counted, so merging or renumbering the items of a plain list
+   is not a loss. A numbered line with text after it counts as a marker only in the plain
+   case: the line before it is blank, a heading or indented code, or its
+   number is 1, or the line before it belongs to a list item and this line
+   sits left of that item's text. Every other number at the start of a line
+   still counts, such as one a hard wrap put under an item's text, one after a
+   line that runs on from an item without the item's indent, and one inside raw
+   HTML. So a doubtful case shows as a false alarm rather than hiding a loss.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
@@ -54,9 +53,11 @@ unread, and a fact held only in one of them can be lost without a report.
 So the script narrows what the prose read must catch, and does not replace it.
 
 It prints, for each kind, what the after side lost and what it gained, with
-every control or format character shown as an escape, which covers
-zero-width and bidirectional marks, and any character the terminal cannot show
-as an escape, then the word counts of both sides. It
+every control, format or separator character other than a tab and a plain
+space shown as an escape, and every character Unicode marks as ignorable, such
+as zero-width and bidirectional marks and variation selectors, and any
+character the terminal cannot show as an escape, then the word counts of both
+sides. It
 exits 1 when the after side lost any item, and lists each one, and 0 when it
 lost none. Exit 1 stops a loop until each lost item is restored or accounted
 for, as the skill's steps say. A gained item is printed for review and does
@@ -83,11 +84,25 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]*)$", re.M)
 LIST_MARKER = re.compile(r"^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)")
 BULLET = re.compile(r"^([ \t]*)[-*+](?:[ \t]+|$)")
 ATX_LINE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+# The tags that open a raw HTML block in CommonMark, which GitHub renders, even inside a paragraph.
+# Any other tag at the start of a line, such as `<account>` wrapped out of a code span, is text.
+RAW_TAGS = ("pre", "script", "style", "textarea")
+BLOCK_TAGS = (
+    "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
+    "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|"
+    "hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|"
+    "search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
+HTML_OPEN = re.compile(
+    rf"^ {{0,3}}<(!--|(?:{'|'.join(RAW_TAGS)})(?=[\s>]|$)|/?(?:{BLOCK_TAGS})(?=[\s/>]|$))", re.I)
 # Control characters, format characters such as zero-width and bidirectional marks, and line and
 # paragraph separators. A tab prints as it is.
-HIDDEN = {"Cc", "Cf", "Zl", "Zp"}
+HIDDEN = {"Cc", "Cf", "Zl", "Zp", "Zs"}
+# Characters Unicode marks as default-ignorable that are not format characters, such as
+# variation selectors and fillers, which print as nothing.
+IGNORABLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
+             (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 
-URL_TAIL = ".,;:!?*_\"'"
+URL_TAIL = ".,;:!?*_\"'~|"
 WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
@@ -175,45 +190,65 @@ def take_refs(prose, found, home):
 
 
 def drop_list_markers(prose):
-    """Return the prose with each numbered-list marker blanked, where CommonMark could start a list item.
+    """Return the prose with each numbered-list marker blanked in the plain case, as the docstring says.
 
-    `items` holds the column where the text of each open list item starts, innermost last. A
-    marker line is an item when it follows a blank line, a heading or an indented code block,
-    when its number is 1, or when it sits left of the innermost item's text while a list is
-    open. A line indented four columns past where an item could start is code, never a marker.
+    `items` holds the column where the text of each open list item starts, innermost last, and
+    `before` says what the line before was: blank, heading, code, item or text. A line of raw
+    HTML, and every line after it to the next blank line or its closing tag, is text.
     """
-    out, items, boundary, in_code = [], [], True, False
+    out, items, before, html = [], [], "blank", None
     for line in prose.split("\n"):
-        if not line.strip():
-            boundary = True
+        bare = line.strip()
+        if html is not None:
+            done = not bare if html == "blank" else bool(html.search(line))
+            if done:
+                html = None
+            before = "blank" if not bare else "text"
+            out.append(line)
+            continue
+        if not bare:
+            before = "blank"
             out.append(line)
             continue
         if ATX_LINE.match(line):
-            items, boundary, in_code = [], True, False
+            items, before = [], "heading"
+            out.append(line)
+            continue
+        opened = HTML_OPEN.match(line)
+        if opened:
+            name = opened.group(1).lower().lstrip("/")
+            if name == "!--":
+                end = re.compile(r"-->")
+            elif name in RAW_TAGS:
+                end = re.compile(rf"</{name}\s*>", re.I)
+            else:
+                end = "blank"
+            if end == "blank" or not end.search(line, opened.end()):
+                html = end
+            items, before = [], "text"
             out.append(line)
             continue
         width = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-        if not items and width >= 4 and (boundary or in_code):
-            # An indented code block is no paragraph, so a list may start right after it.
-            in_code = True
-            out.append(line)
-            continue
-        in_code = False
         base = items[-1] if items else 0
         marker = LIST_MARKER.match(line)
         bullet = BULLET.match(line)
-        if marker and width - base < 4 and (boundary or marker.group(2) == "1" or (items and width < base)):
-            items = [col for col in items if col <= width]
-            items.append(len(marker.group(0).expandtabs(4)) if line[marker.end():].strip() else width + len(marker.group(2)) + 2)
+        if marker and line[marker.end():].strip() and width - base < 4 and (
+                before in ("blank", "heading", "code") or marker.group(2) == "1"
+                or (before == "item" and width < base)):
+            items = [col for col in items if col <= width] + [len(marker.group(0).expandtabs(4))]
             line = " " * marker.end() + line[marker.end():]
-        elif bullet and width - base < 4:
+            before = "item"
+        elif bullet and line[bullet.end():].strip() and width - base < 4:
+            items = [col for col in items if col <= width] + [len(bullet.group(0).expandtabs(4))]
+            before = "item"
+        elif items and ((before == "item" and width >= items[-1]) or (before == "blank" and width >= items[0])):
+            # The item's text goes on indented under it, or a new paragraph of an item starts after a blank line.
             items = [col for col in items if col <= width]
-            items.append(len(bullet.group(0).expandtabs(4)) if line[bullet.end():].strip() else width + 2)
-        elif boundary and items and width < items[-1]:
-            # After a blank line, a line left of the item's text ends the item. Without one it
-            # runs on from the item, and the list stays open, as in CommonMark.
-            items = [col for col in items if col <= width]
-        boundary = False
+            before = "item"
+        elif not items and width >= 4 and before in ("blank", "heading", "code"):
+            before = "code"
+        else:
+            items, before = [], "text"
         out.append(line)
     return "\n".join(out)
 
@@ -252,19 +287,28 @@ def collect(text, home=None):
     # A blank line ends a paragraph, and no code span runs past one.
     prose = "\n\n".join(SPAN.sub(take_span, block) for block in re.split(r"\n[ \t]*\n", prose))
 
+    def trimmed(match, text):
+        # An inline link's target, as in `[doc](url)` or `<url>`, is kept whole, as GitHub keeps it.
+        start = match.start()
+        if prose_now[max(0, start - 2):start] == "](" or prose_now[start - 1:start] == "<":
+            return text
+        return text.rstrip(URL_TAIL)
+
     def take_ref_url(match):
         found["refs"].add(ref_key(match.group(1), match.group(2), home))
-        tail = match.group(3).rstrip(URL_TAIL)
+        tail = trimmed(match, match.group(3))
         if tail.strip("/"):
-            found["links"].add(match.group(0).rstrip(URL_TAIL))
+            found["links"].add(trimmed(match, match.group(0)))
         return " "
 
+    prose_now = prose
     prose = GITHUB_REF_URL.sub(take_ref_url, prose)
 
     def take_url(match):
-        found["links"].add(match.group(0).rstrip(URL_TAIL))
+        found["links"].add(trimmed(match, match.group(0)))
         return " "
 
+    prose_now = prose
     prose = URL.sub(take_url, prose)
     prose = take_refs(prose, found, home)
     found["numbers"].update(number_words(prose))
@@ -294,8 +338,15 @@ def escape(ch):
     return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
 
 
+def hidden(ch):
+    if ch in "\t ":
+        return False
+    code = ord(ch)
+    return unicodedata.category(ch) in HIDDEN or any(low <= code <= high for low, high in IGNORABLE)
+
+
 def shown(item):
-    return "".join(escape(ch) if ch != "\t" and unicodedata.category(ch) in HIDDEN else ch for ch in item)
+    return "".join(escape(ch) if hidden(ch) else ch for ch in item)
 
 
 def main(argv=None):
@@ -310,7 +361,8 @@ def main(argv=None):
     before_text, after_text = read(args.before), read(args.after)
     try:
         # A character the terminal's encoding lacks prints as an escape rather than stopping the list.
-        sys.stdout.reconfigure(errors="backslashreplace")
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(errors="backslashreplace")
         before, after = collect(before_text, args.repo), collect(after_text, args.repo)
         lines, lost_total = [], 0
         for kind in KINDS:

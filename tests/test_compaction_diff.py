@@ -285,9 +285,20 @@ with tempfile.TemporaryDirectory() as root:
         f.write(BODY)
     def broken(text, home=None):
         raise RuntimeError('boom')
+    real = module.collect
+    with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
+        try:
+            healthy = module.main([path, path])
+        except SystemExit as stop:
+            healthy = stop.code
+    check('called in-process on two equal bodies, the script exits 0', healthy == 0 and 'ok:' in printed.getvalue())
     module.collect = broken
     with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
-        status = module.main([path, path])
+        try:
+            status = module.main([path, path])
+        except SystemExit as stop:
+            status = stop.code
+    module.collect = real
 check('an error inside the script exits 2 and prints no verdict', status == 2 and printed.getvalue() == '')
 
 # 14. The word counts of both sides are printed.
@@ -321,11 +332,25 @@ for name, number, before, after in (
 
 code, _, _ = run('Steps:\n1. a\n2. b\n', 'Steps:\n1. a and b\n')
 check('a 1. after a paragraph starts a list, so merging its items is no loss', code == 0)
-# GitHub renders each of these numbered lines as a list item, so each number is a marker.
-code, _, _ = run('- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n')
-check('a numbered line after a line that ran on from a bullet starts a list', code == 0)
-code, _, _ = run('1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n')
-check('a line that runs on from an item without its indent keeps the list open', code == 0)
+# A doubtful case keeps its number counted, so it shows as a false alarm rather than hiding a loss.
+code, out, _ = run('- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n')
+check('a number after a line that ran on from a bullet still counts', code == 1 and '  lost:   42' in section(out, 'numbers'))
+code, out, _ = run('1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n')
+check('a number after a line that ran on from an item without its indent still counts', code == 1 and '  lost:   2' in section(out, 'numbers'))
+for name, number, before, after in (
+        ('raw HTML that opens a details block', '2', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
+        ('a bullet inside raw HTML', '2', '<details>\n- a\n2. b\n</details>\n', '<details>\n- a\nb\n</details>\n'),
+        ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
+        ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n'),
+        ('a line after an empty bullet', '3', 'Price note\n*\n3. dollars a share\n', 'Price note\n*\n4. dollars a share\n')):
+    code, out, _ = run(before, after)
+    check(f'a number in {name} still counts', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
+code, _, _ = run('5. Five\n\n   More on five.\n6. Six\n7. Seven\n', '5. Five\n\n   More on five.\n6. Six and seven\n')
+check('an indented paragraph after a blank line keeps its item open', code == 0)
+code, _, _ = run('1. Run `explain --account <a>\n   <deployment>/<run>` on it.\n2. Two\n3. Three\n', '1. Run `explain --account <a> <deployment>/<run>` on it.\n2. Two and three\n')
+check('a tag that is not a block tag is text, so the list goes on', code == 0)
+code, _, _ = run('<!-- note -->\n\n3. Third\n4. Fourth\n', '<!-- note -->\n\n3. Third and fourth\n')
+check('a list may start after a blank line that ends raw HTML', code == 0)
 code, _, _ = run('1. a\n## H\n    text\n30. x\n', '1. a\n## H\n    text\nx\n')
 check('a list may start right after an indented code block', code == 0)
 code, _, _ = run('Intro.\n\n3. Third\n4. Fourth\n', 'Intro.\n\n3. Third and fourth\n')
@@ -356,16 +381,21 @@ code, out, _ = run('Latency stays <5ms at p99.\n', 'Latency stays 5ms at p99.\n'
 check('a leading < stays part of a number', code == 1 and '  lost:   <5ms' in section(out, 'numbers'))
 code, _, _ = run('See **https://github.com/l3a0/x/issues/5**.\n', 'See https://github.com/l3a0/x/issues/5.\n')
 check('closing bold after an issue link is not part of the link', code == 0)
+code, _, _ = run('See ~~https://x.com/a~~ and |https://x.com/b|\n', 'See https://x.com/a and | https://x.com/b |\n')
+check('strikethrough and a table bar after a link are not part of it', code == 0)
+code, out, _ = run('[doc](https://example.com/report_v2_)\n', '[doc](https://example.com/report_v2)\n')
+check("an inline link's target keeps its last character", code == 1 and '  lost:   https://example.com/report_v2_' in section(out, 'links'))
 
 # 20. Round 2: what reaches the terminal.
 code, out, _ = run('Run `a\x9bb` now.\n', 'Run it now.\n')
 check('a C1 control character prints as an escape', '\x9b' not in out and '\\x9b' in out)
 code, out, _ = run('close-20\n', 'close-2\u200b0\n')
 check('a zero-width space prints as an escape', '\u200b' not in out and '  gained: close-2\\u200b0' in out)
-for ch in ('\u061c', '\u180e', '\u00ad', '\u2066', '\u2028'):
+for ch in ('\u061c', '\u180e', '\u00ad', '\u2066', '\u2028', '\u2029', '\u00a0', '\ufe0f', '\u3164', '\U000e0041'):
     # A fenced line keeps U+2028, which a code span would collapse as whitespace.
     code, out, _ = run(f'```\na{ch}b\n```\n', 'Run it now.\n')
     shown = f'\\u{ord(ch):04x}' if ord(ch) > 0xff else f'\\x{ord(ch):02x}'
+    shown = f'\\u{ord(ch):05x}' if ord(ch) > 0xffff else shown
     check(f'U+{ord(ch):04X} in a lost item prints as an escape', ch not in out and f'  lost:   a{shown}b' in out)
 code, out, err = run('x `naïve`\n', 'x\n', env={'PYTHONIOENCODING': 'ascii'})
 check('a terminal that cannot show a lost item still gets the whole list and exit 1',
