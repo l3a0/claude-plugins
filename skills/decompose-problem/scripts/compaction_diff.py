@@ -24,13 +24,23 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    references and links, kept whole with its sign, separators, letters and
    any unit written against it, so `close-20`, `-0.5%`, `~3`, `1,038`,
    `18.3M` and `4af721b` are each one item. Punctuation around a word is
-   trimmed, and so is a trailing "'s". A number that opens a line, or a
-   line of a quote, and ends in a dot or a parenthesis, such as a list's `3.`
-   or `> 3)`, is its own item, printed as `3.`, so a `3` in a sentence and a
-   list's `3.` never stand for each other. One inside a code span is code. Merging, renumbering or bulleting a numbered list therefore
-   shows the markers it dropped as lost. Such an item is a false alarm only
-   where it was a list marker, and one a hard wrap put at the start of a line
-   is a number of the prose.
+   trimmed, and so is a trailing "'s". A number of up to nine digits that
+   opens a line, or a line of a quote, and ends in a dot or a parenthesis,
+   such as a list's `3.` or `> 3)`, is its own item, printed as `3.`, so a
+   `3` cut from a sentence is reported while a list still holds `3.`. One
+   inside a code span is code. Merging, renumbering or bulleting a numbered
+   list therefore shows the markers it dropped as lost. Such an item is a
+   false alarm only where it was a list marker. In three cases a number at
+   the start of a line and another number of the same value count as one
+   item, so cutting one passes while the other stays, and the side-by-side
+   read checks them:
+   1. A sentence's number that a hard wrap put at the start of a line, such
+      as the `2.` in `holds more than` / `2. It halts`, counts the same as a
+      list marker `2.`.
+   2. A numbered marker after a bullet on the same line, such as `- 3.`,
+      counts the same as a `3` in a sentence.
+   3. A number of ten digits or more at the start of a line counts the same
+      as that number in a sentence.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.

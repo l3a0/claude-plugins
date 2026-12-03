@@ -115,12 +115,19 @@ The script compares the two bodies as sets of five kinds of item.
 3. Other links, including a link to a comment on an issue.
 4. Headings, with their level.
 5. Words of the prose that hold a digit, each kept whole, such as `close-20`, `1,038` or
-   `4af721b`. A number that opens a line and ends in `.` or `)`, such as a list's `3.`, is its
-   own item and prints with a dot, so a `3` lost from a sentence is reported even while a list
-   still holds `3.`.
-   Merging, renumbering or bulleting a list shows the markers it dropped as lost. `comment.md`
-   names each one it checked as a list marker, and an item with a dot that a hard wrap put at
-   the start of a line needs the same account as any other number.
+   `4af721b`. A number of up to nine digits that opens a line and ends in `.` or `)`, such as a
+   list's `3.`, is its own item and prints with a dot, so a `3` lost from a sentence is reported
+   while a list still holds `3.`. Merging, renumbering or bulleting a list shows the markers it
+   dropped as lost. `comment.md` names each one it checked as a list marker, and an item with a
+   dot that a hard wrap put at the start of a line needs the same account as any other number.
+   In three cases a number at the start of a line and another number of the same value count as
+   one item, so cutting one passes while the other stays, and the side-by-side read checks them.
+   1. A sentence's number that a hard wrap put at the start of a line counts the same as a list
+      marker of that number.
+   2. A numbered marker after a bullet on the same line, such as `- 3.`, counts the same as that
+      number in a sentence.
+   3. A number of ten digits or more at the start of a line counts the same as that number in a
+      sentence.
 
 It prints what the new body lost and gained of each kind, then the word counts of both. A
 printed item shows some characters as escapes and each backslash doubled, so `comment.md` quotes
