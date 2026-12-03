@@ -340,11 +340,35 @@ check('a number after a line that ran on from an item without its indent still c
 for name, number, before, after in (
         ('raw HTML that opens a details block', '2', 'Steps:\n1. Fetch\n<details>\n2. Store 40 rows\n</details>\n', 'Steps:\n1. Fetch\n<details>\n3. Store 40 rows\n</details>\n'),
         ('a bullet inside raw HTML', '2', '<details>\n- a\n2. b\n</details>\n', '<details>\n- a\nb\n</details>\n'),
+        ('a comment that --!> does not close', '2', '<!-- note\n--!>\n\n2. after\n', '<!-- note\n--!>\n\nafter\n'),
+        ('a lone image tag after a blank line', '1', '<img src="c.png" alt="c">\n1. Cost was 18 dollars.\n', '<img src="c.png" alt="c">\nCost was 18 dollars.\n'),
+        ('a lone span tag inside a list', '2', '1. a\n\n<span>\n2. b\n', '1. a\n\n<span>\nb\n'),
+        ('a tag whose quoted value holds >', '1', '<a title="x>y">\n1. Cost\n', '<a title="x>y">\nCost\n'),
+        ('a lone tag after a setext heading', '1', 'Title\n---\n<span>\n1. Cost\n', 'Title\n---\n<span>\nCost\n'),
+        ('a lone tag after a rule', '1', '***\n<span>\n1. Cost\n', '***\n<span>\nCost\n'),
+        ('a lone tag after a table', '1', '| a |\n| --- |\n| b |\n<span>\n1. Cost\n', '| a |\n| --- |\n| b |\n<span>\nCost\n'),
+        ('a lone tag indented under an item', '1', '-   a\n\n    <span>\n    1. Cost\n', '-   a\n\n    <span>\n    Cost\n'),
+        ('a source tag that breaks a paragraph', '1', 'Intro\n<source src="a">\n1. keep 40 days\n', 'Intro\n<source src="a">\nkeep 40 days\n'),
+        ('an upper-case block tag that breaks a paragraph', '1', 'Intro\n<DIV class=x>\n1. a\n', 'Intro\n<DIV class=x>\na\n'),
         ('a pre block across a blank line', '3', '<pre>\nrun one\n\n3. retries left\n</pre>\n', '<pre>\nrun one\n\nretries left\n</pre>\n'),
         ('an empty 1. that ends a paragraph', '1', 'The factor was\n1.\n', 'The factor was\n'),
         ('a line after an empty bullet', '3', 'Price note\n*\n3. dollars a share\n', 'Price note\n*\n4. dollars a share\n')):
     code, out, _ = run(before, after)
     check(f'a number in {name} still counts', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
+code, out, _ = run('Intro\n<span>\n1. a\n2. b\n', 'Intro\n<span>\n1. a and b\n')
+check('a lone tag inside a paragraph still opens a region here, so a merged list after it is a false alarm',
+      code == 1 and '  lost:   2' in section(out, 'numbers'))
+code, out, _ = run('```\na\u200bb\n```\n', '```\na\\u200bb\n```\n')
+check('a backslash prints doubled, so a lost character and its escaped text differ',
+      code == 1 and '  lost:   a\\u200bb' in out and '  gained: a\\\\u200bb' in out)
+code, _, _ = run('<div>\nx\n\n3. Third\n4. Fourth\n', '<div>\nx\n\n3. Third and fourth\n')
+check('a block tag region ends at a blank line, so a list may start after it', code == 0)
+code, _, _ = run('<pre>\nx\n</pre>\n\n3. Third\n4. Fourth\n', '<pre>\nx\n</pre>\n\n3. Third and fourth\n')
+check('a raw tag region ends at its closing tag on a later line', code == 0)
+code, out, _ = run('See <https://x.com/report_v2_>.\n', 'See <https://x.com/report_v2>.\n')
+check('an autolink keeps its trailing underscore', code == 1 and '  lost:   https://x.com/report_v2_' in section(out, 'links'))
+code, out, _ = run('```\na\tb\n```\n', '```\n```\n')
+check('a tab in a lost item prints as itself', code == 1 and '  lost:   a\tb' in out)
 code, _, _ = run('5. Five\n\n   More on five.\n6. Six\n7. Seven\n', '5. Five\n\n   More on five.\n6. Six and seven\n')
 check('an indented paragraph after a blank line keeps its item open', code == 0)
 code, _, _ = run('1. Run `explain --account <a>\n   <deployment>/<run>` on it.\n2. Two\n3. Three\n', '1. Run `explain --account <a> <deployment>/<run>` on it.\n2. Two and three\n')
@@ -391,11 +415,11 @@ code, out, _ = run('Run `a\x9bb` now.\n', 'Run it now.\n')
 check('a C1 control character prints as an escape', '\x9b' not in out and '\\x9b' in out)
 code, out, _ = run('close-20\n', 'close-2\u200b0\n')
 check('a zero-width space prints as an escape', '\u200b' not in out and '  gained: close-2\\u200b0' in out)
-for ch in ('\u061c', '\u180e', '\u00ad', '\u2066', '\u2028', '\u2029', '\u00a0', '\ufe0f', '\u3164', '\U000e0041'):
+for ch in ('\u061c', '\u180e', '\u00ad', '\u2066', '\u2028', '\u2029', '\u00a0', '\ufe0f', '\u3164', '\u2065', '\ue000', '\U000e0041'):
     # A fenced line keeps U+2028, which a code span would collapse as whitespace.
     code, out, _ = run(f'```\na{ch}b\n```\n', 'Run it now.\n')
     shown = f'\\u{ord(ch):04x}' if ord(ch) > 0xff else f'\\x{ord(ch):02x}'
-    shown = f'\\u{ord(ch):05x}' if ord(ch) > 0xffff else shown
+    shown = f'\\U{ord(ch):08x}' if ord(ch) > 0xffff else shown
     check(f'U+{ord(ch):04X} in a lost item prints as an escape', ch not in out and f'  lost:   a{shown}b' in out)
 code, out, err = run('x `naïve`\n', 'x\n', env={'PYTHONIOENCODING': 'ascii'})
 check('a terminal that cannot show a lost item still gets the whole list and exit 1',

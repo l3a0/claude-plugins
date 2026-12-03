@@ -82,18 +82,24 @@ sweeps them in. Seven rules hold.
    and stop the pass if `gh` fails.
 2. Write the new body to `after.md`, and any comment to `comment.md`, with a file-writing tool,
    never a heredoc or a shell argument. The body is text anyone with write access can edit, and
-   a line of it can end a heredoc or run as a command.
+   a line of it can end a heredoc or run as a command. No step puts body text on a command line,
+   so a check of the live body against `before.md` pipes a fresh fetch, made as rule 1 makes
+   it, into `cmp -s - before.md`.
 3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`
-   after the last edit to `after.md`. Push nothing unless that run exited 0, or exited 1 and
-   `comment.md` says, for exactly the items it listed, where each went or why it is gone.
+   after the last write to `before.md` or `after.md`. Push nothing unless that run exited 0,
+   or exited 1 and `comment.md`, written after that run, says for every item it listed where it
+   went, why it is gone, or why the listing is a false alarm.
 4. Read the two bodies side by side for a fact the script does not read, as the paragraph below
-   says.
+   says. Restore each fact the read finds lost, or account for it in `comment.md` as well.
 5. Push only `after.md`, with `gh issue edit N --repo OWNER/NAME --body-file after.md`, and only
    while the live body still matches `before.md`.
 6. Decide whether a push or a comment landed by reading the issue back, never by `gh`'s exit
    status. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file comment.md`
-   only once the new body is live.
-7. Stop and tell the owner after two failed tries at any step.
+   only once the new body is live, and only a `comment.md` written after the last run of the
+   script.
+7. Stop and tell the owner after two failed tries at any step. A run of the script that exits 1
+   with its list is a result, not a failed try, unless it lists the same items as the run before
+   it.
 
 [#147](https://github.com/l3a0/claude-plugins/issues/147) tracks writing down how a pass
 recovers from each failure these rules name.
@@ -113,7 +119,8 @@ The script compares the two bodies as sets of five kinds of item.
 It prints what the new body lost and gained of each kind, then the word counts of both. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
 five kinds, and its docstring lists the forms of them it does not read, such as a heading
-underlined with `---`, a heading inside a quote, or how often an item appears. So a fact in one
+underlined with `---`, a heading inside a quote, a link with a relative target, or how often
+an item appears. So a fact in one
 of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
 row of a table a number sits in, still needs the two bodies read side by side. The word counts
 show how much prose changed.

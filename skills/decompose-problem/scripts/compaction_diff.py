@@ -32,7 +32,10 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    sits left of that item's text. Every other number at the start of a line
    still counts, such as one a hard wrap put under an item's text, one after a
    line that runs on from an item without the item's indent, and one inside raw
-   HTML. So a doubtful case shows as a false alarm rather than hiding a loss.
+   HTML. Raw HTML starts at a line that opens with an HTML block tag such as
+   `<details>`, with `<pre>` or a comment, or with any tag that stands alone on
+   its line. So a doubtful case shows as a false alarm
+   rather than hiding a loss.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
@@ -49,18 +52,25 @@ unread, and a fact held only in one of them can be lost without a report.
 5. How often an item appears. A count is not compared, so cutting one of two
    tellings is never reported, and neither is cutting the only telling of a
    fact whose every item also stands elsewhere in the body.
+6. Code written as HTML, such as `<code>`, a link with a relative target, and
+   a URL whose scheme is not `http` or `https`, such as `mailto:`.
 
 So the script narrows what the prose read must catch, and does not replace it.
 
-It prints, for each kind, what the after side lost and what it gained, with
-every control, format or separator character other than a tab and a plain
-space shown as an escape, and every character Unicode marks as ignorable, such
-as zero-width and bidirectional marks and variation selectors, and any
-character the terminal cannot show as an escape, then the word counts of both
-sides. It
-exits 1 when the after side lost any item, and lists each one, and 0 when it
-lost none. Exit 1 stops a loop until each lost item is restored or accounted
-for, as the skill's steps say. A gained item is printed for review and does
+It prints, for each kind, what the after side lost and what it gained, then
+the word counts of both sides. Three sorts of character print as an escape,
+written `\\xNN`, `\\uNNNN` or `\\UNNNNNNNN`.
+
+1. Every control, format, separator, private-use or unassigned character,
+   other than a tab and a plain space.
+2. Every character Unicode marks as default-ignorable, such as variation
+   selectors and fillers.
+3. Any character the terminal cannot show.
+
+A backslash prints doubled, so the text of an escape never looks like the
+character it stands for. It exits 1 when the after side lost any item, and
+lists each one, and 0 when it lost none. Exit 1 stops a loop until each lost
+item is restored or accounted for, as the skill's rules say. A gained item is printed for review and does
 not fail the check. A file it cannot read, a side that is empty, or an error
 inside the script stops it with exit 2, so exit 1 always comes with its list.
 An empty side exits 2 because a failed fetch saved as an empty file would
@@ -85,18 +95,23 @@ LIST_MARKER = re.compile(r"^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)")
 BULLET = re.compile(r"^([ \t]*)[-*+](?:[ \t]+|$)")
 ATX_LINE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
 # The tags that open a raw HTML block in CommonMark, which GitHub renders, even inside a paragraph.
-# Any other tag at the start of a line, such as `<account>` wrapped out of a code span, is text.
+# Any other tag opens one only when it stands alone on its line, as TAG_LINE reads it, at any indent
+# and after any line. GitHub needs a blank line or another block before it, so a tag line inside a
+# paragraph is a false alarm here. `<account>` wrapped out of a code span, with text after it, is text.
 RAW_TAGS = ("pre", "script", "style", "textarea")
 BLOCK_TAGS = (
     "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|"
     "dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|"
     "hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|"
-    "search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
+    "search|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul")
 HTML_OPEN = re.compile(
     rf"^ {{0,3}}<(!--|(?:{'|'.join(RAW_TAGS)})(?=[\s>]|$)|/?(?:{BLOCK_TAGS})(?=[\s/>]|$))", re.I)
-# Control characters, format characters such as zero-width and bidirectional marks, and line and
-# paragraph separators. A tab prints as it is.
-HIDDEN = {"Cc", "Cf", "Zl", "Zp", "Zs"}
+# One opening or closing tag alone on its line, whose quoted values may hold `>`. A looser match
+# only makes more lines text.
+TAG_LINE = re.compile(r"""^[ \t]*</?[A-Za-z][A-Za-z0-9-]*(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>[ \t]*$""")
+# Control characters, format characters such as zero-width and bidirectional marks, unassigned and
+# private-use characters, surrogates, and separators. A tab and a plain space print as they are.
+HIDDEN = {"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp", "Zs"}
 # Characters Unicode marks as default-ignorable that are not format characters, such as
 # variation selectors and fillers, which print as nothing.
 IGNORABLE = ((0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x3164, 0x3164),
@@ -200,7 +215,7 @@ def drop_list_markers(prose):
     for line in prose.split("\n"):
         bare = line.strip()
         if html is not None:
-            done = not bare if html == "blank" else bool(html.search(line))
+            done = not bare if html == "blank" else html(line)
             if done:
                 html = None
             before = "blank" if not bare else "text"
@@ -218,14 +233,19 @@ def drop_list_markers(prose):
         if opened:
             name = opened.group(1).lower().lstrip("/")
             if name == "!--":
-                end = re.compile(r"-->")
+                # CommonMark ends a comment block only at "-->", and GitHub keeps one closed by "--!>" open.
+                end = lambda text: "-->" in text
             elif name in RAW_TAGS:
-                end = re.compile(rf"</{name}\s*>", re.I)
+                end = re.compile(rf"</{name}\s*>", re.I).search
             else:
                 end = "blank"
-            if end == "blank" or not end.search(line, opened.end()):
+            if end == "blank" or not end(line[opened.end():]):
                 html = end
             items, before = [], "text"
+            out.append(line)
+            continue
+        if TAG_LINE.match(line):
+            html, items, before = "blank", [], "text"
             out.append(line)
             continue
         width = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
@@ -335,7 +355,9 @@ def read(path):
 
 def escape(ch):
     code = ord(ch)
-    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+    if code < 0x100:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}"
 
 
 def hidden(ch):
@@ -346,7 +368,8 @@ def hidden(ch):
 
 
 def shown(item):
-    return "".join(escape(ch) if hidden(ch) else ch for ch in item)
+    # A backslash prints doubled, so the text of an escape never looks like the escape itself.
+    return "".join(escape(ch) if hidden(ch) else "\\\\" if ch == "\\" else ch for ch in item)
 
 
 def main(argv=None):
