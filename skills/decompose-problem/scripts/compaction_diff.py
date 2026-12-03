@@ -38,10 +38,9 @@ unread, and a fact held only in one of them can be lost without a report.
 1. A setext heading, a title underlined with `===` or `---`, and a heading
    inside a quote or indented under a list item.
 2. An indented code block. Its lines count as prose, so its numbers count, and
-   a fence line inside one opens a fence. A fence opened on the same line as a
-   list marker, such as `1. ```bash`, is read as prose too, and a fence closes
-   on a line up to three columns deeper than its opening line, where GitHub
-   measures from the list item or quote around it.
+   a fence line inside one opens a fence. The script finds fences by patterns,
+   so a fence it misreads turns the code and prose after it around, and every
+   fenced block still needs reading side by side.
 3. A fact held in words alone, such as "three", "halts" against "does not
    halt", a time zone, a unit written as its own word, a mark of feet or
    inches, as in `6'` against `6"`, or which row of a table a number sits in.
@@ -71,7 +70,8 @@ written `\\xNN`, `\\uNNNN` or `\\UNNNNNNNN`.
 3. Any character the terminal cannot show.
 
 A backslash prints doubled, so the text of an escape never looks like the
-character it stands for. It exits 1 when the after side lost any item, and
+character it stands for. A NUL is read as U+FFFD, as GitHub shows it, so it
+prints as that character. It exits 1 when the after side lost any item, and
 lists each one, and 0 when it lost none. Exit 1 stops a loop until each lost
 item is restored or accounted for, as the skill's rules say. A gained item is printed for review and does
 not fail the check. A file it cannot read, a side that is empty, a side
@@ -100,7 +100,8 @@ LINE_NUMBER = re.compile(r"^([ \t]*(?:>[ \t]*)*)(\d{1,9})([.)])(?=[ \t]|$)", re.
 # line turns blank, and it holds no digit. The body's own NUL characters are read as U+FFFD first, as
 # GitHub shows them, so none can pass for one.
 PLACE = re.compile("\x00([a-z]+)\x00")
-FENCE_OPEN = re.compile(r"^([ \t]*)(`{3,}|~{3,})(.*)$")
+# A fence may open on the line of a list marker, as in `1. ```bash`, and its lines then sit under the item's text.
+FENCE_OPEN = re.compile(r"^([ \t]*(?:(?:\d{1,9}[.)]|[-*+])[ \t]+)?)(`{3,}|~{3,})(.*)$")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)([^\s)>\]]*)")
 URL = re.compile(r"https?://[^\s)>\]]+")
@@ -119,27 +120,47 @@ WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
 
+def columns(lead):
+    """Return how many columns the text fills, with tab stops every four columns."""
+    width = 0
+    for ch in lead:
+        width = width + 4 - width % 4 if ch == "\t" else width + 1
+    return width
+
+
+def dedent(line, width):
+    """Remove up to `width` columns of the spaces and tabs that open the line.
+
+    A tab that runs past `width` leaves the columns it has left as spaces.
+    """
+    done = 0
+    for index, ch in enumerate(line):
+        if ch not in " \t" or done >= width:
+            return " " * (done - width) + line[index:] if done > width else line[index:]
+        done = done + 4 - done % 4 if ch == "\t" else done + 1
+    return ""
+
+
 def split_fences(text):
     """Return the text outside fenced code blocks, and the lines inside them."""
     outside, inside = [], []
-    fence = indent = None
+    fence = width = None
     for line in text.split("\n"):
         if fence is None:
             opened = FENCE_OPEN.match(line)
             # A backtick in a backtick fence's info string makes the line an inline span, as in CommonMark.
             if opened and not (opened.group(2)[0] == "`" and "`" in opened.group(3)):
-                indent, fence = opened.group(1), opened.group(2)
+                width, fence = columns(opened.group(1)), opened.group(2)
                 outside.append("")
             else:
                 outside.append(line)
             continue
         bare = line.strip()
-        deeper = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip()) - len(indent.expandtabs(4))
+        deeper = columns(line[:len(line) - len(line.lstrip(" \t"))]) - width
         if bare and set(bare) == {fence[0]} and len(bare) >= len(fence) and deeper <= 3:
             fence = None
         else:
-            if line.startswith(indent):
-                line = line[len(indent):]
+            line = dedent(line, width)
             if line.strip():
                 inside.append(line.rstrip())
         outside.append("")

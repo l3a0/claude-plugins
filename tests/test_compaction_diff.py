@@ -202,7 +202,7 @@ check('a double-backtick span holding a backtick round-trips', code == 0)
 code, out, _ = run('Run ``a `b` c`` now.\n', 'Run c now.\n')
 check('a double-backtick span is one item', section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   a `b` c'])
 
-# Numbers are whole words, with sign, suffix and letters, and the markers of a numbered list count like any other.
+# Numbers are whole words, with sign, suffix and letters, and a number that opens a line is its own item, kept with its dot.
 for before, after, lost in (('It is 12.5% late.', 'It is 12.5 late.', '12.5%'),
                             ('Fires at close-20.', 'Fires at close+20.', 'close-20'),
                             ('Moved by -0.5%.', 'Moved by 0.5%.', '-0.5%'),
@@ -282,6 +282,8 @@ code, out, err = run(BODY, 'x' * 262144 + '\n')
 check('a side longer than 262,144 characters exits 2', code == 2 and 'more than 262,144 characters' in err and out == '')
 code, out, err = run(BODY, 'x' * 262144)
 check('a side of exactly 262,144 characters is read', code == 1 and err == '')
+code, out, err = run(BODY, None, stdin=('x' * 99 + '\r\n') * 2600)
+check('the size limit counts a Windows line ending as one character', code == 1 and err == '')
 
 import importlib.util
 import io
@@ -364,6 +366,25 @@ check('rewrapping a code span so a number no longer opens a line is no loss', co
 LONG = ''.join(f'{n}. step\n' for n in range(1, 61))
 code, out, _ = run(LONG + '\nRun `x\n59. y` and `z\n60. w`.\n', LONG + '\nRun `x 59. y` and `z 60. w`.\n')
 check('placeholders past the 26th each give their own span back its text', code == 0)
+for name, before in (('a bullet', '- ```bash\n  gh issue view 5\n  ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('a numbered item', '1. ```bash\n   gh issue view 5\n   ```\n\n```\nrm -rf /data/raw\n```\n')):
+    code, out, _ = run(before, before.replace('rm -rf /data/raw\n', ''))
+    check(f'a fence opened on the line of {name} closes under it, so the fence after it is still code',
+          code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm -rf /data/raw'])
+code, out, _ = run('- ```\n  a\n\tb\n  ```\n', '- ```\n  a\n  ```\n')
+check("a tab that opens a line under a fence's item counts as four columns", code == 1 and '  lost:   \tb' not in out and '  lost:     b' in out)
+code, out, _ = run('```\nkeep 1\n   ```\nThe cap is 42 rows.\n', '```\nkeep 1\n```\nThe cap is 42 rows.\n')
+check('a fence line three columns deeper than the fence still closes it', code == 0)
+code, out, _ = run('- ```\n  a\n\t```\nThe cap is 42 rows.\n', '- ```\n  a\n  ```\nThe cap is 42 rows.\n')
+check('a tab before a fence line counts to the next stop of four columns', code == 0)
+code, out, _ = run('```\nx\n\t```\nrm a\n```\n', '```\nx\n\t```\n```\n')
+check('a fence line led by a tab is four columns deeper, so it does not close the fence',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm a'])
+code, out, _ = run('Cap is\n2.5% of x\n', 'Cap is 2.6% of x\n')
+check('a decimal that opens a line stays one word',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 1 gained', '  lost:   2.5%', '  gained: 2.6%'])
+code, out, _ = run('Run `x\n3) y` now.\n', 'Run `x 3. y` now.\n')
+check('a marker inside a code span gives the span back its own mark', code == 1 and '  lost:   x 3) y' in out)
 code, out, _ = run('```python3\nx\n```\n', '```python\nx\n```\n')
 check("a fence's info string is not compared", code == 0 and section(out, 'numbers') == ['numbers: 0 lost, 0 gained'])
 code, out, _ = run('```\nkeep\n    ```\ngh issue lock\n```\n\nend\n', '```\nkeep\n    ```\n```\n\nend\n')
