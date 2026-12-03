@@ -195,7 +195,7 @@ Report what was removed, and what was kept with the reason for each. Include sta
 
 ## 3. Check the build board
 
-A GitHub Action rebuilds the board from GitHub on every change, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. The step runs in this order.
+A GitHub Action rebuilds the board from GitHub on most changes, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. The step runs in this order.
 
 1. It starts a run of the Action.
 2. It checks that the Action's last finished run succeeded.
