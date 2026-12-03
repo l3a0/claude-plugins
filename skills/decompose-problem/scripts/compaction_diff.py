@@ -24,6 +24,17 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    number keeps its separators, so `1,038`, `2026-12-03` and `15:40` are each
    one item.
 
+It reads Markdown by patterns rather than with a parser, so some forms pass
+unread, and a fact held only in one of them can be lost without a report.
+
+1. A setext heading, a title underlined with `===` or `---`.
+2. An indented code block. Its lines count as prose, so its numbers count.
+3. A number written as a word, such as "three".
+4. A reference in another form, such as "issue 12" or `GH-12`.
+5. How often an item appears. A count is not compared, so cutting one of two
+   tellings is never reported, and neither is cutting the only telling of a
+   fact whose every item also stands elsewhere in the body.
+
 It prints, for each kind, what the after side lost and what it gained, then the
 word counts of both sides. It exits 1 when the after side lost any item, so a
 loop can gate on it, and 0 when it lost none. A gained item is printed for
