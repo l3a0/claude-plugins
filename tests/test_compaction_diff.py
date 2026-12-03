@@ -40,7 +40,9 @@ def run(before, after, *args, stdin=None):
 def section(out, kind):
     """Return the lines the script printed under one kind, its summary line included."""
     lines = out.splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith(kind + ':'))
+    start = next((i for i, line in enumerate(lines) if line.startswith(kind + ':')), None)
+    if start is None:
+        return []
     end = start + 1
     while end < len(lines) and lines[end].startswith('  '):
         end += 1
@@ -86,7 +88,7 @@ REWORDED = BODY.replace('The `ShadowRun` job decides', 'The `ShadowRun` job now 
     'The design is at', 'The design lives at')
 code, out, _ = run(BODY, REWORDED)
 check('a clean rewrite exits 0', code == 0)
-check('a clean rewrite reports nothing lost', 'ok: the after side lost nothing' in out and ' lost:' not in out)
+check('a clean rewrite reports nothing lost', 'ok: the after side lost none of the five kinds' in out and ' lost:' not in out)
 
 # 5. Text that moved, and a second telling that was cut, are not lost.
 MOVED = """## Tests
@@ -120,7 +122,7 @@ check('a lost link is named under links',
 check('a lost link reports no number from inside it', section(out, 'numbers') == ['numbers: 0 lost, 0 gained'])
 
 # 7. A link to an issue and the owner/name#N form are one item. With --repo, so is the bare #N.
-LINKED = BODY.replace('l3a0/ithildin-runtime#390', '[the plan](https://github.com/l3a0/ithildin-runtime/issues/390#issuecomment-7)')
+LINKED = BODY.replace('l3a0/ithildin-runtime#390', '[the plan](https://github.com/l3a0/ithildin-runtime/issues/390)')
 code, out, _ = run(BODY, LINKED)
 check('a reference rewritten as a link to the issue is kept', code == 0 and section(out, 'refs') == ['refs: 0 lost, 0 gained'])
 check('a link to an issue is not counted under links', section(out, 'links') == ['links: 0 lost, 0 gained'])
@@ -137,7 +139,18 @@ code, out, _ = run(BODY, BARE, '--repo', 'l3a0/marketlake')
 check('with --repo naming another repository, the bare #N stays apart', code == 1)
 
 code, out, _ = run('Step#3 of item.html#4 holds.\n', 'Step 3 of item.html 4 holds.\n')
-check('a # that follows a word or a path is no reference', code == 0 and section(out, 'refs') == ['refs: 0 lost, 0 gained'])
+check('a # that follows a word or a path is no reference', section(out, 'refs') == ['refs: 0 lost, 0 gained'])
+
+# A link to a comment on an issue is a link as well as a reference, so dropping it while #N stays is a loss.
+COMMENT = 'Builds on #12. Ruled [here](https://github.com/o/r/issues/12#issuecomment-111).\n'
+code, out, _ = run(COMMENT, 'Builds on #12.\n', '--repo', 'o/r')
+check('a dropped link to an issue comment is lost under links, while the reference stays',
+      code == 1 and section(out, 'links') == ['links: 1 lost, 0 gained', '  lost:   https://github.com/o/r/issues/12#issuecomment-111']
+      and section(out, 'refs') == ['refs: 0 lost, 0 gained'])
+code, out, _ = run(COMMENT, COMMENT.replace('-111', '-999'), '--repo', 'o/r')
+check('a link swapped to another comment shows as lost and gained', code == 1 and '  gained: https://github.com/o/r/issues/12#issuecomment-999' in out)
+code, out, _ = run('See https://github.com/o/r/pull/7/.\n', 'See o/r#7.\n')
+check('a link to an issue with only a trailing slash is the reference alone', code == 0)
 
 # 8. A fenced block's lines are code, and a comment inside one is not a heading or a number.
 code, out, _ = run(BODY, BODY.replace('gh issue view 440  # a comment, not a heading\n', ''))
@@ -151,6 +164,30 @@ check('a tilde fence closes only on its own kind and length',
       section(out, 'code') == ['code: 3 lost, 0 gained', '  lost:   ## not a heading', '  lost:   ```', '  lost:   still inside']
       and section(out, 'headings') == ['headings: 0 lost, 0 gained'] and section(out, 'numbers') == ['numbers: 0 lost, 0 gained'])
 
+BACKTICK_LEN = '~~~~\n~~~\n## Kept\n~~~~\n\nAfter.\n'
+code, out, _ = run(BACKTICK_LEN, 'After.\n')
+check('a shorter fence of the same kind does not close a fence',
+      section(out, 'code') == ['code: 2 lost, 0 gained', '  lost:   ## Kept', '  lost:   ~~~'])
+check('a heading inside a fence closed only by its own length is no heading', section(out, 'headings') == ['headings: 0 lost, 0 gained'])
+code, out, _ = run('```\nx\n````\n\n## After\n', '## After\n')
+check('a longer run of the same kind closes a fence',
+      section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   x'] and section(out, 'headings') == ['headings: 0 lost, 0 gained'])
+code, out, _ = run('```\nmake\n```bash\n## Kept\n```\n', '```\nmake\n```\n')
+check('a fence line with an info string does not close a fence', section(out, 'headings') == ['headings: 0 lost, 0 gained'])
+code, out, _ = run('```\nx\n~~~\n## Kept\n```\n', '```\nx\n```\n')
+check('a fence of the other character does not close a fence', section(out, 'headings') == ['headings: 0 lost, 0 gained'])
+INLINE = '```make test``` runs first.\n\n## Tests\n\nSee #12 and 3 runs, then\nmore.\n'
+code, out, _ = run(INLINE, INLINE.replace('then\nmore', 'then more'))
+check('a line that opens with an inline triple-backtick span is no fence', code == 0)
+LISTED = '10. Apply:\n\n    ```bash\n    terraform plan\n    terraform apply -target=module.bootstrap\n    ```\n'
+code, out, _ = run(LISTED, LISTED.replace('    terraform apply -target=module.bootstrap\n', ''))
+check('a lost line of a fence indented under a list item is lost under code',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   terraform apply -target=module.bootstrap'])
+code, out, _ = run(LISTED, 'Apply:\n\n```bash\nterraform plan\nterraform apply -target=module.bootstrap\n```\n')
+check('a fence moved out of a list keeps its lines', section(out, 'code') == ['code: 0 lost, 0 gained'])
+code, out, _ = run('  ```\n  root:\n    key: 1\n  ```\n', '  ```\n  root:\n  key: 1\n  ```\n')
+check('a change of nesting inside a fence is a loss', code == 1 and '  lost:     key: 1' in out)
+
 # 9. Rewrapping a paragraph can move a line break into a code span, and that is not a loss.
 code, out, _ = run(BODY, BODY.replace('`pytest -k shadow`', '`pytest -k\nshadow`'))
 check('a code span rewrapped across a line break is kept', code == 0)
@@ -160,6 +197,38 @@ code, out, _ = run('Run ``a `b` c`` now.\n', 'Run ``a `b` c`` now.\n')
 check('a double-backtick span holding a backtick round-trips', code == 0)
 code, out, _ = run('Run ``a `b` c`` now.\n', 'Run c now.\n')
 check('a double-backtick span is one item', section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   a `b` c'])
+
+# Numbers are whole words, with sign, suffix and letters, and the markers of a numbered list are no numbers.
+for before, after, lost in (('It is 12.5% late.', 'It is 12.5 late.', '12.5%'),
+                            ('Fires at close-20.', 'Fires at close+20.', 'close-20'),
+                            ('Moved by -0.5%.', 'Moved by 0.5%.', '-0.5%'),
+                            ('It used 18.3M tokens.', 'It used 18.3k tokens.', '18.3M'),
+                            ('Read at 4af721b.', 'Read at 4bf721b.', '4af721b')):
+    code, out, _ = run(before + '\n', after + '\n')
+    check(f'{lost} changed is lost whole under numbers', code == 1 and f'  lost:   {lost}' in section(out, 'numbers'))
+code, out, _ = run('Rows: (1,038), and #440\'s 3.\n', 'Rows: 1,038 and #440 3\n')
+check('punctuation around a number and a trailing \'s are trimmed', code == 0)
+code, out, _ = run('Rule 9\'s check holds.\n', 'Rule 9 holds.\n')
+check('a number with a trailing \'s is the same number', code == 0)
+code, out, _ = run('About ~3 days.\n', 'About \\~3 days.\n')
+check('an escaped tilde is the same number', code == 0)
+code, out, _ = run('About ~3 days.\n', 'About 3 days.\n')
+check('a dropped approximately tilde is lost', code == 1 and '  lost:   ~3' in out)
+code, out, _ = run('See [step 3](https://example.com/x) and ![fig 2](https://example.com/y.png).\n',
+                   'See step 3 (https://example.com/x) and fig 2 (https://example.com/y.png).\n')
+check('link text holding a number keeps the number whole', code == 0)
+code, out, _ = run('Wait\n3. days is the limit.\n', 'Wait days is the limit.\n')
+check('a number a hard wrap put at the start of a line is still a number', code == 1 and '  lost:   3.' not in out and '  lost:   3' in out)
+code, out, _ = run('Steps:\n\n1. a\n   more of a\n2. b\n3. c\n', 'Steps:\n\n1. a, more of a, b and c\n')
+check('items after a wrapped list item are still list markers', code == 0)
+code, out, _ = run('1. a\n2. b\n\nAfter it, wait\n3. days.\n', '1. a\n2. b\n\nAfter it, wait days.\n')
+check('a paragraph after a list ends it, so a wrapped number there still counts', code == 1 and '  lost:   3' in out)
+STEPS = '1. Fetch.\n2. Rewrite.\n3. Check.\n4. Push.\n5. Post.\n\nThe broker retries 3 times.\n'
+code, out, _ = run(STEPS, '1. Fetch and rewrite.\n2. Check, push and post.\n\nThe broker retries 3 times.\n')
+check('merging numbered list items is no loss', code == 0)
+code, out, _ = run(STEPS, STEPS.replace('\nThe broker retries 3 times.\n', ''))
+check('a list marker does not hide a number lost from the prose',
+      code == 1 and section(out, 'numbers') == ['numbers: 1 lost, 0 gained', '  lost:   3'])
 
 # 10. A gained item is printed and does not fail.
 code, out, _ = run(BODY, BODY + '\nSee also #500.\n')
@@ -179,15 +248,60 @@ check('the after side read from standard input, with CRLF endings, matches', cod
 code, out, _ = run(BODY, None, stdin=BODY.replace('## Tests\n', ''))
 check('a heading lost on standard input fails', code == 1 and '  lost:   ## Tests' in out)
 
-# 13. A file it cannot read stops it with exit 2, and so do two standard inputs.
+code2, out2, _ = run('```\nx\n```\n\n' + BODY, None, stdin=('```\nx\n```\n\n' + BODY).replace('\n', '\r\n'))
+check('a fence read from standard input with CRLF endings closes, so the heading after it is kept', code2 == 0)
+
+# 13. A file it cannot read, or an empty side, stops it with exit 2, and so do two standard inputs.
 code, out, err = run(BODY, None)
 check('a missing after file exits 2', code == 2 and 'cannot read' in err)
+with tempfile.TemporaryDirectory() as root:
+    bad = os.path.join(root, 'bad.md')
+    with open(bad, 'wb') as f:
+        f.write(b'\xff\xfe## Tests\n')
+    done = subprocess.run([sys.executable, SCRIPT, bad, bad], capture_output=True, text=True)
+check('a file that is not UTF-8 exits 2', done.returncode == 2 and 'cannot read' in done.stderr)
+code, out, err = run('', BODY)
+check('an empty before side exits 2', code == 2 and 'is empty' in err)
+code, out, err = run(BODY, ' \n\n')
+check('a blank after side exits 2', code == 2 and 'is empty' in err)
+code, out, err = run(BODY, None, stdin='')
+check('an empty standard input exits 2', code == 2 and 'is empty' in err)
 done = subprocess.run([sys.executable, SCRIPT, '-', '-'], capture_output=True, text=True, input='')
 check('two standard inputs exit 2', done.returncode == 2)
+
+import importlib.util
+import io
+import contextlib
+spec = importlib.util.spec_from_file_location('compaction_diff', SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+with tempfile.TemporaryDirectory() as root:
+    path = os.path.join(root, 'body.md')
+    with open(path, 'w') as f:
+        f.write(BODY)
+    def broken(text, home=None):
+        raise RuntimeError('boom')
+    module.collect = broken
+    with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
+        status = module.main([path, path])
+check('an error inside the script exits 2 and prints no verdict', status == 2 and printed.getvalue() == '')
 
 # 14. The word counts of both sides are printed.
 code, out, _ = run('one two three\n', 'one two\n')
 check('word counts are printed', 'words: 3 -> 2' in out)
+
+# 15. Control characters in an item are printed as escapes, not sent to the terminal.
+code, out, _ = run('Run `x\x1b]52;c;ZmFrZQ==\x07y` now.\n', 'Run it now.\n')
+check('a control character in a lost item prints as an escape', '\x1b' not in out and '\\x1b' in out)
+
+# 16. Hostile input stays fast: a long heading line, and long runs of dots before a #.
+import time
+for name, text in (('a heading line of 65,000 spaces', '# a' + ' ' * 65000 + 'b\n'),
+                   ('65,000 dots and dashes before #1', '.-' * 32500 + '#1\n'),
+                   ('a long run of name characters before many #N', 'a' * 30000 + '/b#1' * 5000 + '\n')):
+    started = time.monotonic()
+    run(text, 'x\n')
+    check(f'{name} takes under 3 seconds', time.monotonic() - started < 3)
 
 print(f'{failures} failure(s)' if failures else 'all passed')
 sys.exit(1 if failures else 0)

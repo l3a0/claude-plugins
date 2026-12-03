@@ -17,7 +17,8 @@ Run this against one tracked issue. Each pass is a full cycle.
 1. **Audit** the plan against the current code. Findings come from the code, never from
    re-reading the plan.
 2. **Apply** what the audit found, to the issue body, so the next reader gets the correction
-   rather than the next message.
+   rather than the next message. Before pushing an edit that rewrites the body, rather than
+   only adding to it, check it as `## Compacting` says.
 3. **Record** the pass as a comment: what was found, what it changes, what it was derived
    against. An audit that changed nothing meaningful is reported and written nowhere, because
    an issue padded with empty notes is harder to read.
@@ -73,31 +74,50 @@ The usual candidates, in order of yield:
 
 **Verify every compaction mechanically.** Prose judgment is not enough, because the whole risk
 of compacting is losing a fact while the paragraph still reads well. `scripts/compaction_diff.py`
-in this skill does the check. Run it on every pass that rewrites the body rather than only
-adding to it, after the new body is written and before it is pushed.
+in this skill checks five kinds of item. Run it on every pass that rewrites the body rather
+than only adding to it, and keep its two files in a scratch folder outside the checkout, so no
+commit sweeps them in.
 
-1. Save the live body, as in `gh issue view N --json body -q .body > before.md`.
+1. Save the live body with `gh issue view N --repo OWNER/NAME --json body -q .body > before.md`.
+   Stop the pass if `gh` fails.
 2. Write the new body to a file of its own, such as `after.md`.
 3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`.
+   Exit 2 means a side was unreadable or empty, or the script failed, so re-fetch the live body
+   and start again from step 1.
+4. Restore each item the run lists as lost, or decide why it is gone. Any edit to `after.md`
+   means running step 3 again.
+5. Read the two bodies side by side for a fact the script does not read, as the paragraph
+   below says.
+6. Read the live body again and compare it with `before.md`, as in
+   `gh issue view N --repo OWNER/NAME --json body -q .body | cmp -s - before.md`. If they differ,
+   someone edited the body meanwhile, so start again from step 1.
+7. Post a comment on the issue that says where each item the last run listed as lost went, or
+   why it is gone. Skip it when that run exited 0.
+8. Push only `after.md`, the file the last run read, with
+   `gh issue edit N --repo OWNER/NAME --body-file after.md`.
 
 The script compares the two bodies as sets of five kinds of item.
 
 1. Code spans, and the lines of fenced code blocks.
 2. Issue and pull request references, where a link to an issue counts the same as
    `owner/name#N`, and `--repo` makes a reference into that repository count the same as `#N`.
-3. Other links.
+3. Other links, including a link to a comment on an issue.
 4. Headings, with their level.
-5. Numbers in the prose, each kept whole with its separators, such as `1,038` or `2026-12-03`.
+5. Words of the prose that hold a digit, each kept whole, such as `close-20`, `1,038` or
+   `4af721b`. The markers of a numbered list do not count, so merging list items is no loss.
 
-It prints what the new body lost and gained of each kind, and exits 1 when it lost anything.
-Text that moved, and a second telling that was cut, count as kept. Each item it reports as
-lost is either restored or accounted for in the pass's comment, which says where it went or
-why it is gone. Three loops in l3a0/ithildin-runtime wrote this check by hand, on
+It prints what the new body lost and gained of each kind, then the word counts of both. Text
+that moved, and a second telling that was cut, count as kept. The script reads only these
+five kinds, so a fact held in words, such as "halts" against "does not halt", a time zone, or
+which row of a table a number sits in, still needs the two bodies read side by side. The word
+counts show how much prose changed.
+
+Three loops in l3a0/ithildin-runtime wrote this check by hand, on
 [#261](https://github.com/l3a0/ithildin-runtime/issues/261),
 [#390](https://github.com/l3a0/ithildin-runtime/issues/390) and
 [#440](https://github.com/l3a0/ithildin-runtime/issues/440). On
-[#440](https://github.com/l3a0/ithildin-runtime/issues/440) it caught a `## Tests` section that
-pass 6 had dropped.
+[#440](https://github.com/l3a0/ithildin-runtime/issues/440), pass 6 ran it and found a `## Tests`
+section that pass 1 had dropped.
 
 Two mechanical rules for the edit itself:
 
