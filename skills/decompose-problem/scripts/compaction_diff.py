@@ -26,19 +26,26 @@ sets, so an item that moved, or a second telling that was cut, counts as kept.
    `18.3M` and `4af721b` are each one item. Punctuation around a word is
    trimmed, and so is a trailing "'s". The markers of a numbered list, such as
    `3.`, are not counted, so merging or renumbering list items is not a loss.
-   A line that starts like a marker counts as one only where a list can start:
-   after a blank line, inside a list, or as `1.`, so a number that a hard wrap
-   put at the start of a line in a paragraph still counts.
+   A line that starts like a marker counts as one only where CommonMark, which
+   GitHub renders, starts a list item there: after a blank line, a heading or
+   an indented code block, as `1.`, or while a list is open, indented less than
+   the text of the item before it, which makes it the list's next item or the
+   start of a new list. A line that runs on from an item without the item's
+   indent keeps the list open, as it does in CommonMark. So a number that a
+   hard wrap put at the start of a line, in a paragraph or under the text of a
+   list item, still counts.
 
 It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
 
-1. A setext heading, a title underlined with `===` or `---`.
+1. A setext heading, a title underlined with `===` or `---`, and a heading
+   inside a quote or indented under a list item.
 2. An indented code block. Its lines count as prose, so its numbers count, and
    a fence line inside one opens a fence.
 3. A fact held in words alone, such as "three", "halts" against "does not
-   halt", a time zone, a unit written as its own word, or which row of a table
-   a number sits in. A fence's info string, such as `bash`, is not compared.
+   halt", a time zone, a unit written as its own word, a mark of feet or
+   inches, as in `6'` against `6"`, or which row of a table a number sits in.
+   A fence's info string, such as `bash`, is not compared.
 4. A reference in another form, such as "issue 12" or `GH-12`.
 5. How often an item appears. A count is not compared, so cutting one of two
    tellings is never reported, and neither is cutting the only telling of a
@@ -47,7 +54,9 @@ unread, and a fact held only in one of them can be lost without a report.
 So the script narrows what the prose read must catch, and does not replace it.
 
 It prints, for each kind, what the after side lost and what it gained, with
-control characters shown as escapes, then the word counts of both sides. It
+every control or format character shown as an escape, which covers
+zero-width and bidirectional marks, and any character the terminal cannot show
+as an escape, then the word counts of both sides. It
 exits 1 when the after side lost any item, and lists each one, and 0 when it
 lost none. Exit 1 stops a loop until each lost item is restored or accounted
 for, as the skill's steps say. A gained item is printed for review and does
@@ -61,6 +70,7 @@ only, and reads no network and writes no file.
 import argparse
 import re
 import sys
+import unicodedata
 
 KINDS = ("code", "refs", "links", "headings", "numbers")
 
@@ -70,12 +80,15 @@ GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|p
 URL = re.compile(r"https?://[^\s)>\]]+")
 HASH_REF = re.compile(r"#(\d+)\b")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+([^\n]*)$", re.M)
-LIST_MARKER = re.compile(r"^[ \t]*(\d{1,9})[.)](?=[ \t]|$)")
-BULLET = re.compile(r"^[ \t]*[-*+](?=[ \t]|$)")
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+LIST_MARKER = re.compile(r"^([ \t]*)(\d{1,9})[.)](?:[ \t]+|$)")
+BULLET = re.compile(r"^([ \t]*)[-*+](?:[ \t]+|$)")
+ATX_LINE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+# Control characters, format characters such as zero-width and bidirectional marks, and line and
+# paragraph separators. A tab prints as it is.
+HIDDEN = {"Cc", "Cf", "Zl", "Zp"}
 
-URL_TAIL = ".,;:!?"
-WORD_LEAD = "([{<\"'*_|\\“‘"
+URL_TAIL = ".,;:!?*_\"'"
+WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
 
@@ -162,29 +175,52 @@ def take_refs(prose, found, home):
 
 
 def drop_list_markers(prose):
-    """Return the prose with each numbered-list marker blanked, where a list can start or goes on."""
-    out, in_list, after_blank = [], False, True
+    """Return the prose with each numbered-list marker blanked, where CommonMark could start a list item.
+
+    `items` holds the column where the text of each open list item starts, innermost last. A
+    marker line is an item when it follows a blank line, a heading or an indented code block,
+    when its number is 1, or when it sits left of the innermost item's text while a list is
+    open. A line indented four columns past where an item could start is code, never a marker.
+    """
+    out, items, boundary, in_code = [], [], True, False
     for line in prose.split("\n"):
         if not line.strip():
-            after_blank = True
+            boundary = True
             out.append(line)
             continue
+        if ATX_LINE.match(line):
+            items, boundary, in_code = [], True, False
+            out.append(line)
+            continue
+        width = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+        if not items and width >= 4 and (boundary or in_code):
+            # An indented code block is no paragraph, so a list may start right after it.
+            in_code = True
+            out.append(line)
+            continue
+        in_code = False
+        base = items[-1] if items else 0
         marker = LIST_MARKER.match(line)
-        if marker and (after_blank or in_list or marker.group(1) == "1"):
-            in_list = True
-            line = " " + line[marker.end():]
-        elif BULLET.match(line):
-            in_list = True
-        elif after_blank and not line[:1].isspace():
-            in_list = False
-        after_blank = False
+        bullet = BULLET.match(line)
+        if marker and width - base < 4 and (boundary or marker.group(2) == "1" or (items and width < base)):
+            items = [col for col in items if col <= width]
+            items.append(len(marker.group(0).expandtabs(4)) if line[marker.end():].strip() else width + len(marker.group(2)) + 2)
+            line = " " * marker.end() + line[marker.end():]
+        elif bullet and width - base < 4:
+            items = [col for col in items if col <= width]
+            items.append(len(bullet.group(0).expandtabs(4)) if line[bullet.end():].strip() else width + 2)
+        elif boundary and items and width < items[-1]:
+            # After a blank line, a line left of the item's text ends the item. Without one it
+            # runs on from the item, and the list stays open, as in CommonMark.
+            items = [col for col in items if col <= width]
+        boundary = False
         out.append(line)
     return "\n".join(out)
 
 
 def number_words(prose):
     """Yield each word of the prose that holds a digit, trimmed of the punctuation around it."""
-    for word in drop_list_markers(prose).split():
+    for word in prose.split():
         word = word.lstrip(WORD_LEAD).rstrip(WORD_TAIL)
         for suffix in ("'s", "’s"):
             if word.endswith(suffix):
@@ -196,6 +232,7 @@ def number_words(prose):
 def collect(text, home=None):
     """Return a dict of the five kinds, each a set of strings."""
     prose, fenced = split_fences(text)
+    prose = drop_list_markers(prose)
     found = {kind: set() for kind in KINDS}
 
     found["code"].update(fenced)
@@ -252,8 +289,13 @@ def read(path):
     return text
 
 
+def escape(ch):
+    code = ord(ch)
+    return f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}"
+
+
 def shown(item):
-    return CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", item)
+    return "".join(escape(ch) if ch != "\t" and unicodedata.category(ch) in HIDDEN else ch for ch in item)
 
 
 def main(argv=None):
@@ -267,27 +309,27 @@ def main(argv=None):
 
     before_text, after_text = read(args.before), read(args.after)
     try:
+        # A character the terminal's encoding lacks prints as an escape rather than stopping the list.
+        sys.stdout.reconfigure(errors="backslashreplace")
         before, after = collect(before_text, args.repo), collect(after_text, args.repo)
-    except Exception as error:  # Exit 1 must always come with its list of lost items.
-        print(f"compaction_diff.py: failed while reading the bodies: {error!r}", file=sys.stderr)
+        lines, lost_total = [], 0
+        for kind in KINDS:
+            lost = sorted(before[kind] - after[kind])
+            gained = sorted(after[kind] - before[kind])
+            lost_total += len(lost)
+            lines.append(f"{kind}: {len(lost)} lost, {len(gained)} gained")
+            lines.extend(f"  lost:   {shown(item)}" for item in lost)
+            lines.extend(f"  gained: {shown(item)}" for item in gained)
+        lines.append(f"words: {len(before_text.split())} -> {len(after_text.split())}")
+        if lost_total:
+            lines.append(f"FAIL: the after side lost {lost_total} item(s). Restore each one, or account for it.")
+        else:
+            lines.append("ok: the after side lost none of the five kinds")
+        print("\n".join(lines), flush=True)
+    except Exception as error:  # Exit 1 must always come with its whole list of lost items.
+        print(f"compaction_diff.py: failed while comparing the bodies: {error!r}", file=sys.stderr)
         return 2
-
-    lost_total = 0
-    for kind in KINDS:
-        lost = sorted(before[kind] - after[kind])
-        gained = sorted(after[kind] - before[kind])
-        lost_total += len(lost)
-        print(f"{kind}: {len(lost)} lost, {len(gained)} gained")
-        for item in lost:
-            print(f"  lost:   {shown(item)}")
-        for item in gained:
-            print(f"  gained: {shown(item)}")
-    print(f"words: {len(before_text.split())} -> {len(after_text.split())}")
-    if lost_total:
-        print(f"FAIL: the after side lost {lost_total} item(s). Restore each one, or account for it.")
-        return 1
-    print("ok: the after side lost none of the five kinds")
-    return 0
+    return 1 if lost_total else 0
 
 
 if __name__ == "__main__":

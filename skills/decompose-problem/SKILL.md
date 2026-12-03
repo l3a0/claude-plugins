@@ -74,27 +74,37 @@ The usual candidates, in order of yield:
 
 **Verify every compaction mechanically.** Prose judgment is not enough, because the whole risk
 of compacting is losing a fact while the paragraph still reads well. `scripts/compaction_diff.py`
-in this skill checks five kinds of item. Run it on every pass that rewrites the body rather
-than only adding to it, and keep its two files in a scratch folder outside the checkout, so no
-commit sweeps them in.
+in this skill checks five kinds of item. Run it on every pass that rewrites a body rather than
+only adding to it, including a split's edit of the parent, and keep its files in a scratch
+folder outside the checkout, so no commit sweeps them in. Any edit to `after.md`, at any step,
+sends the pass back to step 3.
 
 1. Save the live body with `gh issue view N --repo OWNER/NAME --json body -q .body > before.md`.
-   Stop the pass if `gh` fails.
-2. Write the new body to a file of its own, such as `after.md`.
+   Stop the pass if `gh` fails. A body that is empty has nothing to lose, so the check does not
+   apply to it. Delete any `comment.md` an earlier pass left in the folder.
+2. Write the new body to a file of its own, such as `after.md`, with a file-writing tool or a
+   heredoc whose delimiter is quoted, as in `<<'EOF'`, so the shell expands nothing in it.
 3. Run `python3 -I <this skill>/scripts/compaction_diff.py before.md after.md --repo OWNER/NAME`.
    Exit 2 means a side was unreadable or empty, or the script failed, so re-fetch the live body
-   and start again from step 1.
-4. Restore each item the run lists as lost, or decide why it is gone. Any edit to `after.md`
-   means running step 3 again.
+   and start again from step 1. Any exit code other than 0, 1 or 2 means the same.
+4. Restore each item the run lists as lost, or decide why it is gone.
 5. Read the two bodies side by side for a fact the script does not read, as the paragraph
    below says.
-6. Read the live body again and compare it with `before.md`, as in
+6. Write `comment.md` the same way, in the same scratch folder, saying where each item the last
+   run listed as lost went, or why it is gone. Skip it when that run exited 0.
+7. Read the live body again and compare it with `before.md`, as in
    `gh issue view N --repo OWNER/NAME --json body -q .body | cmp -s - before.md`. If they differ,
    someone edited the body meanwhile, so start again from step 1.
-7. Post a comment on the issue that says where each item the last run listed as lost went, or
-   why it is gone. Skip it when that run exited 0.
-8. Push only `after.md`, the file the last run read, with
-   `gh issue edit N --repo OWNER/NAME --body-file after.md`.
+8. Push `after.md`, the file the last run read, with
+   `gh issue edit N --repo OWNER/NAME --body-file after.md`. Push only when that run exited 0,
+   or exited 1 and `comment.md` accounts for every item it listed. If the push reports a
+   failure, read the live body. If it now holds the new body, the push landed, so go on to
+   step 9. Otherwise post nothing and start again from step 1.
+9. Post the comment with `gh issue comment N --repo OWNER/NAME --body-file comment.md`, unless
+   the last run exited 0, when there is no comment to post. The
+   lost items came from the body, which anyone with write access can edit, so the comment goes
+   by file and never inside a quoted argument, where the shell would read it. If posting
+   fails, post it again, because the new body is already live.
 
 The script compares the two bodies as sets of five kinds of item.
 
@@ -104,13 +114,16 @@ The script compares the two bodies as sets of five kinds of item.
 3. Other links, including a link to a comment on an issue.
 4. Headings, with their level.
 5. Words of the prose that hold a digit, each kept whole, such as `close-20`, `1,038` or
-   `4af721b`. The markers of a numbered list do not count, so merging list items is no loss.
+   `4af721b`. The markers of a numbered list do not count, so merging list items is no loss,
+   while a number that a hard wrap put at the start of a line still counts.
 
 It prints what the new body lost and gained of each kind, then the word counts of both. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
-five kinds, so a fact held in words, such as "halts" against "does not halt", a time zone, or
-which row of a table a number sits in, still needs the two bodies read side by side. The word
-counts show how much prose changed.
+five kinds, and its docstring lists the forms of them it does not read, such as a heading
+underlined with `---`, a heading inside a quote, or how often an item appears. So a fact in one
+of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
+row of a table a number sits in, still needs the two bodies read side by side. The word counts
+show how much prose changed.
 
 Three loops in l3a0/ithildin-runtime wrote this check by hand, on
 [#261](https://github.com/l3a0/ithildin-runtime/issues/261),

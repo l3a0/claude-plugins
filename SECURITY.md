@@ -125,5 +125,7 @@ exact access). Reports of particular interest:
   is given, from files or standard input, and prints what one lost against the
   other. It writes no file, runs no program and makes no network call. In
   scope is any way it reports nothing lost when the after side lost a code
-  span, a reference, a link, a heading or a word holding a digit, in a form its docstring
-  does not list as unread, and any input that makes it run for minutes.
+  span, a reference, a link, a heading or a word holding a digit, in a form its
+  docstring does not list as unread, any way it exits 1 without listing what
+  was lost, any control, zero-width or bidirectional character it sends to the
+  terminal unescaped, and any input that makes it run for minutes.

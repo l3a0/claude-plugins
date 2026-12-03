@@ -20,8 +20,11 @@ def check(name, cond):
     failures += not cond
 
 
-def run(before, after, *args, stdin=None):
-    """Write both bodies, run the script on them, and return (exit code, stdout, stderr)."""
+def run(before, after, *args, stdin=None, stdin_first=False, env=None):
+    """Write both bodies, run the script on them, and return (exit code, stdout, stderr).
+
+    With stdin, that text is the after side, or the before side when stdin_first is set.
+    """
     with tempfile.TemporaryDirectory() as root:
         paths = []
         for name, text in (('before.md', before), ('after.md', after)):
@@ -32,8 +35,9 @@ def run(before, after, *args, stdin=None):
             paths.append(path)
         argv = [sys.executable, SCRIPT, *paths, *args]
         if stdin is not None:
-            argv = [sys.executable, SCRIPT, paths[0], '-', *args]
-        done = subprocess.run(argv, capture_output=True, text=True, input=stdin)
+            argv = [sys.executable, SCRIPT, *(('-', paths[1]) if stdin_first else (paths[0], '-')), *args]
+        done = subprocess.run(argv, capture_output=True, text=True, input=stdin,
+                              env=None if env is None else {**os.environ, **env})
     return done.returncode, done.stdout, done.stderr
 
 
@@ -302,6 +306,70 @@ for name, text in (('a heading line of 65,000 spaces', '# a' + ' ' * 65000 + 'b\
     started = time.monotonic()
     run(text, 'x\n')
     check(f'{name} takes under 3 seconds', time.monotonic() - started < 3)
+
+# 17. Round 2: where a line that starts like a marker is a marker, and where it is a number.
+for name, number, before, after in (
+        ('a wrapped line inside a numbered item', '30', '1. The cap is\n   30. The floor is 5.\n', '1. The cap is 40. The floor is 5.\n'),
+        ('a wrapped line inside a bullet', '30', '- The cap is\n  30. The floor is 5.\n', '- The cap is 40. The floor is 5.\n'),
+        ('a line after a heading that closed a list', '42', '1. a\n## Results\nThe rate fell to\n42. percent.\n', '1. a\n## Results\nThe rate fell to percent.\n'),
+        ('a line that starts with a code span', '7', '1. Set\n`max_retries` 7. Then rerun.\n', '1. Set\n`max_retries` Then rerun.\n'),
+        ('a line of an indented code block', '12', 'Config:\n\n    12. retries max\n', 'Config:\n\n    retries max\n'),
+        ('a code block indented under a list item', '12', '1. a\n\n       12. x\n', '1. a\n\n       x\n'),
+        ('a paragraph under a heading that closed a list', '42', '- a\n## H\n  text\n 42. x\n', '- a\n## H\n  text\n x\n')):
+    code, out, _ = run(before, after)
+    check(f'a number lost from {name} is reported', code == 1 and '  lost:   ' + number in section(out, 'numbers'))
+
+code, _, _ = run('Steps:\n1. a\n2. b\n', 'Steps:\n1. a and b\n')
+check('a 1. after a paragraph starts a list, so merging its items is no loss', code == 0)
+# GitHub renders each of these numbered lines as a list item, so each number is a marker.
+code, _, _ = run('- item two\nThe rate fell to\n42. percent\n', '- item two\nThe rate fell to percent\n')
+check('a numbered line after a line that ran on from a bullet starts a list', code == 0)
+code, _, _ = run('1. a long item\nwrapped lazily\n2. next\n', '1. a long item wrapped lazily, next\n')
+check('a line that runs on from an item without its indent keeps the list open', code == 0)
+code, _, _ = run('1. a\n## H\n    text\n30. x\n', '1. a\n## H\n    text\nx\n')
+check('a list may start right after an indented code block', code == 0)
+code, _, _ = run('Intro.\n\n3. Third\n4. Fourth\n', 'Intro.\n\n3. Third and fourth\n')
+check('a list after a blank line may start at any number, so merging its items is no loss', code == 0)
+code, _, _ = run('Intro.\n## Steps\n3. Third\n4. Fourth\n', 'Intro.\n## Steps\n3. Third and fourth\n')
+check('a list right under a heading may start at any number, so merging its items is no loss', code == 0)
+code, _, _ = run('- a\n3. b\n', '- a b\n')
+check('a numbered line right under a bullet is a marker', code == 0)
+code, _, _ = run('1. a\n\n   1. sub\n   2. sub2\n2. b\n', '1. a, sub, sub2\n')
+check('the markers of a nested list and the list around it are no loss', code == 0)
+code, _, _ = run('1. long item\n   wrapped\n2. next item\n   wrapped\n3. third\n', '1. long item wrapped, next item wrapped, third\n')
+check('items whose wrapped lines keep the indent merge with no loss', code == 0)
+
+# 18. Round 2: line endings read from standard input on the before side.
+code, out, _ = run(None, 'Wait days.\n', stdin='Wait\r\n3. days.\r\n', stdin_first=True)
+check('a Windows line ending on standard input makes no blank line that hides a number', code == 1 and '  lost:   3' in section(out, 'numbers'))
+code, out, _ = run(None, 'a\n', stdin='a\r## Tests\r', stdin_first=True)
+check('a body with bare carriage returns has its headings read', code == 1 and '  lost:   ## Tests' in section(out, 'headings'))
+
+# 19. Round 2: headings, references and words at their edges.
+code, out, _ = run('## Use C#\n', '## Use C\n')
+check('hashes glued to the last word of a heading are part of its title', code == 1 and '  lost:   ## Use C#' in section(out, 'headings'))
+code, out, _ = run('See a/o/r#12 and x/a/b#1.\n', 'See it.\n')
+check('an owner/name after a slash is no reference', section(out, 'refs') == ['refs: 0 lost, 0 gained'])
+code, _, _ = run('Rule 9’s text.\n', 'Rule 9 text.\n')
+check('a curly apostrophe-s after a number is trimmed', code == 0)
+code, out, _ = run('Latency stays <5ms at p99.\n', 'Latency stays 5ms at p99.\n')
+check('a leading < stays part of a number', code == 1 and '  lost:   <5ms' in section(out, 'numbers'))
+code, _, _ = run('See **https://github.com/l3a0/x/issues/5**.\n', 'See https://github.com/l3a0/x/issues/5.\n')
+check('closing bold after an issue link is not part of the link', code == 0)
+
+# 20. Round 2: what reaches the terminal.
+code, out, _ = run('Run `a\x9bb` now.\n', 'Run it now.\n')
+check('a C1 control character prints as an escape', '\x9b' not in out and '\\x9b' in out)
+code, out, _ = run('close-20\n', 'close-2\u200b0\n')
+check('a zero-width space prints as an escape', '\u200b' not in out and '  gained: close-2\\u200b0' in out)
+for ch in ('\u061c', '\u180e', '\u00ad', '\u2066', '\u2028'):
+    # A fenced line keeps U+2028, which a code span would collapse as whitespace.
+    code, out, _ = run(f'```\na{ch}b\n```\n', 'Run it now.\n')
+    shown = f'\\u{ord(ch):04x}' if ord(ch) > 0xff else f'\\x{ord(ch):02x}'
+    check(f'U+{ord(ch):04X} in a lost item prints as an escape', ch not in out and f'  lost:   a{shown}b' in out)
+code, out, err = run('x `naïve`\n', 'x\n', env={'PYTHONIOENCODING': 'ascii'})
+check('a terminal that cannot show a lost item still gets the whole list and exit 1',
+      code == 1 and '  lost:   na\\xefve' in out and 'FAIL' in out and 'Traceback' not in err)
 
 print(f'{failures} failure(s)' if failures else 'all passed')
 sys.exit(1 if failures else 0)
