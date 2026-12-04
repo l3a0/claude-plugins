@@ -46,7 +46,8 @@ It reads Markdown by patterns rather than with a parser, so some forms pass
 unread, and a fact held only in one of them can be lost without a report.
 
 1. A setext heading, a title underlined with `===` or `---`, and a heading
-   inside a quote or indented under a list item.
+   inside a quote or a list item, including one on the marker's line, such as
+   `- ## Tests`.
 2. An indented code block. Its lines count as prose, so its numbers count, and
    a fence line inside one opens a fence. The script finds fences by patterns,
    so a fence it misreads turns the code and prose after it around, and every
@@ -110,8 +111,11 @@ LINE_NUMBER = re.compile(r"^([ \t]*(?:>[ \t]*)*)(\d{1,9})([.)])(?=[ \t]|$)", re.
 # line turns blank, and it holds no digit. The body's own NUL characters are read as U+FFFD first, as
 # GitHub shows them, so none can pass for one.
 PLACE = re.compile("\x00([a-z]+)\x00")
-# A fence may open on the line of a list marker, as in `1. ```bash`, and its lines then sit under the item's text.
-FENCE_OPEN = re.compile(r"^([ \t]*(?:(?:\d{1,9}[.)]|[-*+])[ \t]+)?)(`{3,}|~{3,})(.*)$")
+# A list marker, such as `-`, `*`, `+`, `3.` or `3)`.
+MARKER = re.compile(r"(\d{1,9})[.)]|[-*+]")
+# A line that opens a list item, also inside a quote.
+ITEM_LINE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:\d{1,9}[.)]|[-*+])(?:[ \t]|$)")
+FENCE_OPEN = re.compile(r"(`{3,}|~{3,})(.*)$")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)([^\s)>\]]*)")
 URL = re.compile(r"https?://[^\s)>\]]+")
@@ -130,12 +134,12 @@ WORD_LEAD = "([{\"'*_|\\“‘"
 WORD_TAIL = ".,;:!?([)]}>\"'*_~|”’"
 
 
-def columns(lead):
-    """Return how many columns the text fills, with tab stops every four columns."""
-    width = 0
+def columns(lead, start=0):
+    """Return how many columns the text fills from column `start`, with tab stops every four columns."""
+    width = start
     for ch in lead:
         width = width + 4 - width % 4 if ch == "\t" else width + 1
-    return width
+    return width - start
 
 
 def dedent(line, width):
@@ -151,22 +155,76 @@ def dedent(line, width):
     return ""
 
 
+def fence_opening(line, para):
+    """Return (width, fence, item) when the line opens a fenced code block, else None.
+
+    `width` is the column the block's lines are measured from. `item` is true when the fence opens
+    on the line of one or more list markers, as in `1. ```bash` or `- 1. ```bash`, where the
+    block's lines sit under the item's text, from the column after the marker and the one to four
+    columns of space that follow it, as GitHub reads a list item. `para` is true when the line
+    before is the text of a paragraph outside a list, which a numbered marker other than `1`
+    cannot interrupt.
+    """
+    rest = line.lstrip(" \t")
+    width = columns(line[:len(line) - len(rest)])
+    item = False
+    while True:
+        marker = MARKER.match(rest)
+        if not marker:
+            break
+        if para and not item and marker.group(1) is not None and int(marker.group(1)) != 1:
+            return None
+        after = rest[marker.end():]
+        gap = after[:len(after) - len(after.lstrip(" \t"))]
+        width += marker.end()
+        spaces = columns(gap, width)
+        if not 1 <= spaces <= 4:
+            return None
+        width += spaces
+        rest = after[len(gap):]
+        item = True
+    opened = FENCE_OPEN.match(rest)
+    # A backtick in a backtick fence's info string makes the line an inline span, as in CommonMark.
+    if not opened or (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+        return None
+    return width, opened.group(1), item
+
+
 def split_fences(text):
     """Return the text outside fenced code blocks, and the lines inside them."""
     outside, inside = [], []
     fence = width = None
-    for line in text.split("\n"):
+    item = para = in_list = False
+    lines = text.split("\n")
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        bare = line.strip()
         if fence is None:
-            opened = FENCE_OPEN.match(line)
-            # A backtick in a backtick fence's info string makes the line an inline span, as in CommonMark.
-            if opened and not (opened.group(2)[0] == "`" and "`" in opened.group(3)):
-                width, fence = columns(opened.group(1)), opened.group(2)
+            opened = fence_opening(line, para)
+            if opened:
+                width, fence, item = opened
                 outside.append("")
+                para = False
             else:
                 outside.append(line)
+                if ITEM_LINE.match(line):
+                    in_list, para = True, False
+                elif not bare or bare.startswith("#"):
+                    para = False
+                else:
+                    # A line after a blank one that does not sit under an item ends the list.
+                    if in_list and not para and not line[:1].isspace() and index and not lines[index - 1].strip():
+                        in_list = False
+                    para = not in_list
+            index += 1
             continue
-        bare = line.strip()
         deeper = columns(line[:len(line) - len(line.lstrip(" \t"))]) - width
+        if item and bare and deeper < 0:
+            # A line left of the item's text ends the item, and the fence with it, as GitHub reads
+            # it, so the line is read again as a line outside any fence.
+            fence = None
+            continue
         if bare and set(bare) == {fence[0]} and len(bare) >= len(fence) and deeper <= 3:
             fence = None
         else:
@@ -174,6 +232,7 @@ def split_fences(text):
             if line.strip():
                 inside.append(line.rstrip())
         outside.append("")
+        index += 1
     return "\n".join(outside), inside
 
 

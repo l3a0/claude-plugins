@@ -126,7 +126,7 @@ exact access). Reports of particular interest:
   other. It writes no file, runs no program and makes no network call. In
   scope is any way it reports nothing lost when the after side lost a code
   span, a reference, a link, a heading or a word holding a digit, in a form its
-  docstring does not list as unread, any way it exits 1 without listing what
+  docstring does not list as unread or a case it does not name as passing, any way it exits 1 without listing what
   was lost, any character it sends to the terminal unescaped that its
   docstring's list of escaped characters names, and any input of up to
   262,144 characters a side that makes it run for minutes.

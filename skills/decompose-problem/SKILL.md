@@ -137,8 +137,9 @@ five kinds, and its docstring lists the forms of them it does not read, such as 
 underlined with `---`, a heading inside a quote, a link with a relative target, or how often
 an item appears. So a fact in one
 of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
-row of a table a number sits in, still needs the two bodies read side by side. The word counts
-show how much prose changed.
+row of a table a number sits in, still needs the two bodies read side by side. So does every
+fenced code block, because the script finds fences by patterns, and a fence it misreads turns the
+code and prose after it around. The word counts show how much prose changed.
 
 Three loops in l3a0/ithildin-runtime wrote this check by hand, on
 [#261](https://github.com/l3a0/ithildin-runtime/issues/261),

@@ -367,10 +367,56 @@ LONG = ''.join(f'{n}. step\n' for n in range(1, 61))
 code, out, _ = run(LONG + '\nRun `x\n59. y` and `z\n60. w`.\n', LONG + '\nRun `x 59. y` and `z 60. w`.\n')
 check('placeholders past the 26th each give their own span back its text', code == 0)
 for name, before in (('a bullet', '- ```bash\n  gh issue view 5\n  ```\n\n```\nrm -rf /data/raw\n```\n'),
-                     ('a numbered item', '1. ```bash\n   gh issue view 5\n   ```\n\n```\nrm -rf /data/raw\n```\n')):
+                     ('a numbered item', '1. ```bash\n   gh issue view 5\n   ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('a numbered item with a parenthesis', '1) ```bash\n   gh issue view 5\n   ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('a star bullet', '* ```bash\n  gh issue view 5\n  ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('a plus bullet', '+ ```bash\n  gh issue view 5\n  ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('a nine-digit numbered item', '123456789. ```bash\n           gh issue view 5\n           ```\n\n```\nrm -rf /data/raw\n```\n'),
+                     ('two markers', '- 1. ```bash\n     gh issue view 5\n     ```\n\n```\nrm -rf /data/raw\n```\n')):
     code, out, _ = run(before, before.replace('rm -rf /data/raw\n', ''))
     check(f'a fence opened on the line of {name} closes under it, so the fence after it is still code',
           code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm -rf /data/raw'])
+# GitHub ends a list item at a line left of the item's text, and a fence inside the item ends with it,
+# so a fence line there opens a new fence.
+for name, before in (('an unindented line', '1. ```bash\ngh issue view 5\n```\nrm -rf /data/raw\n```\n'),
+                     ('a fence line left of the text', '1. ```bash\n   make test\n```\nrm -rf /data/raw\n```\n'),
+                     ('a fence line left of a bullet\'s text', '- ```\n  a\n```\nrm -rf /data/raw\n```\n')):
+    code, out, _ = run(before, before.replace('rm -rf /data/raw\n', ''))
+    check(f"{name} ends a list item's fence, so the fence it opens is code",
+          code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm -rf /data/raw'])
+# A line that opens no fence keeps its next lines in the prose, so a number lost from them is a
+# number, not code, as GitHub shows it.
+for name, before in (('a numbered marker other than 1 inside a paragraph', 'The guard holds more than\n2. ```text\n   rm 1\n\nEnd\n'),
+                     ('a numbered marker other than 1 in a paragraph after a list', 'Text\n\n1. a\n\nTail text\n2. ```text\n   rm 1\n\nEnd\n'),
+                     ('a marker followed by five spaces', '-     ```bash\n      rm 1\n\nEnd\n'),
+                     ('a marker with no space after it', '-```\n rm 1\n\nEnd\n'),
+                     ('a marker of ten digits', '1234567890. ```bash\n            rm 1\n\nEnd\n')):
+    code, out, _ = run(before, before.replace('rm 1\n', 'rm\n'))
+    check(f'{name} opens no fence',
+          code == 1 and section(out, 'code') == ['code: 0 lost, 0 gained'] and '  lost:   1' in section(out, 'numbers'))
+for name, before in (('after a blank line', 'Text\n\n2. ```text\n   rm 1\n   ```\n'),
+                     ('after an item of its list', '1. a\n2. ```text\n   rm 1\n   ```\n'),
+                     ("after a line that continues an item's text", '1. a\nlazy\n2. ```text\n   rm 1\n   ```\n'),
+                     ('after a heading', '## H\n2. ```text\n   rm 1\n   ```\n'),
+                     ('after a bullet on the same line', 'It holds\n- 2. ```text\n     rm 1\n     ```\n')):
+    code, out, _ = run(before, ''.join(line for line in before.splitlines(True) if 'rm 1' not in line))
+    check(f'a numbered marker other than 1 {name} opens a fence',
+          code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+code, out, _ = run('It holds\n1. ```text\n   rm 1\n   ```\n', 'It holds\n1. ```text\n   ```\n')
+check('a marker 1 inside a paragraph opens a fence', code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+code, out, _ = run('  ```\nrm 1\n  ```\n', '  ```\n  ```\n')
+check("a line left of a fence's indent stays in the fence where no list item opened it",
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+code, out, _ = run('- ```\n  a\n  \t```\n  rm b\n', '- ```\n  a\n  \t```\n')
+check('a tab after two spaces reaches column four, so the fence line closes the fence', code == 0)
+code, out, _ = run('-\t```\n    rm x\n    ```\n', '```\nrm x\n```\n')
+check("a tab after a marker puts the item's text at column four", code == 0)
+code, out, _ = run('-\t```\n    rm 1\n    ```\n', '-\t```\n    ```\n')
+check("a tab after a marker counts from the marker's column, so a line at column four is the item's code",
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+code, out, _ = run('- ```\n  a\n \tb\n  ```\n', '- ```\n  a\n  ```\n')
+check('a tab that starts at column 1 and runs past the fence\'s width leaves its other columns as spaces',
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:     b'])
 code, out, _ = run('- ```\n  a\n\tb\n  ```\n', '- ```\n  a\n  ```\n')
 check("a tab that opens a line under a fence's item counts as four columns", code == 1 and '  lost:   \tb' not in out and '  lost:     b' in out)
 code, out, _ = run('```\nkeep 1\n   ```\nThe cap is 42 rows.\n', '```\nkeep 1\n```\nThe cap is 42 rows.\n')
