@@ -214,13 +214,21 @@ gh run list --repo "$REPO" --workflow board.yml --event workflow_dispatch --limi
 
 The second command shows the newest dispatched run. A new run takes a few seconds to appear, so a `createdAt` older than the dispatch means it printed the previous dispatch. Run it again until the new run shows. `gh workflow run` may ask for permission each round, because no allow rule covers it in some repositories. Say so in the report if it does.
 
-This prints the board workflow's newest finished run that was not cancelled.
+This prints the board workflow's newest finished run that was neither cancelled nor a `pull_request_target` run GitHub blocked.
 
 ```bash
 gh run list --repo "$REPO" --workflow board.yml --status completed --limit 20 --json databaseId,conclusion,createdAt,event,url --jq 'map(select(.conclusion != "cancelled" and (.event != "pull_request_target" or .conclusion != "startup_failure")))[0]'
 ```
 
-A cancelled run is normal, so the command reads past it. So is a `pull_request_target` run that ended in `startup_failure`, in a caller that still lists that trigger, because GitHub blocks it by default on a public repository, as the `update-build-board` skill's `## Where the board lives` says. The report names such runs once, as the block that repository's bullet under that skill's `## In each repository` describes, rather than as a failure. A `startup_failure` from any other event is a failure, because it is how a broken workflow file shows. The workflow's `pages` concurrency group replaces a waiting run with a newer one, and l3a0/marketlake's copy recorded that 111 of a sibling board's last 300 runs ended `cancelled` that way. A run whose `conclusion` is not `success` goes in the report as a link, written `[run <databaseId>](<url>)`. Pages keeps the last good board while runs fail, so the page then shows GitHub as it stood before the failure. An output of `null` means every one of the last 20 finished runs was cancelled, so raise `--limit` and run it again. Also report a stamp older than the page's stale threshold, `staleAfterMinutes`, with a link to the run, because the page's stale banner is the only other place that says so.
+A cancelled run is normal, so the command reads past it. So is a `pull_request_target` run that ended in `startup_failure`, from a caller that lists the trigger or listed it before, because GitHub blocks it by default on a public repository, as the `update-build-board` skill's `## Where the board lives` says. A `startup_failure` from any other event is a failure, because it is how a broken workflow file shows. A broken file and a blocked run both end in `startup_failure`, so a `pull_request_target` run is read as blocked only while runs of other events still succeed.
+
+This prints the newest `pull_request_target` run, so the report can name the block once, as a link with its time, rather than as a failure.
+
+```bash
+gh run list --repo "$REPO" --workflow board.yml --event pull_request_target --limit 1 --json databaseId,conclusion,createdAt,url
+```
+
+In a caller that has dropped the trigger, this prints its last run from before the drop, which the report leaves out. The workflow's `pages` concurrency group replaces a waiting run with a newer one, and l3a0/marketlake's copy recorded that 111 of a sibling board's last 300 runs ended `cancelled` that way. A run whose `conclusion` is not `success` goes in the report as a link, written `[run <databaseId>](<url>)`. Pages keeps the last good board while runs fail, so the page then shows GitHub as it stood before the failure. An output of `null` means every one of the last 20 finished runs was cancelled or a blocked `pull_request_target` run, so raise `--limit` and run it again. Also report a stamp older than the page's stale threshold, `staleAfterMinutes`, with a link to the run, because the page's stale banner is the only other place that says so.
 
 Nothing in a round waits on a suite run, because no board carries a test count. l3a0/quantitative-trading's board stopped carrying the commit, the test count and the vintage counts on 2026-10-05 UTC.
 
