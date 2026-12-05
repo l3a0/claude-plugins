@@ -137,7 +137,7 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 - **What `brief_anchors.py --next` changes in a brief** is stated in three places. So a change to which lines it moves, what its options write, or which bullet `--left` reads is checked against all three. Round 1 of the review of [PR #142](https://github.com/l3a0/claude-plugins/pull/142) found the three describing the follow-up bullet differently from the code.
   1. The numbered list in the docstring of `skills/ask-team/scripts/brief_anchors.py`.
   2. The numbered list of changes in step 1 of `skills/ask-team/review-round.md`, with the paragraph after it.
-  3. The anchors paragraph, the paragraph on what the round reads and the follow-up line under `## Out of scope` in `skills/ask-team/templates/review-brief.md`.
+  3. The anchors paragraph, the paragraph on what the round reads, the line on CI passed under `## Facts not to re-derive`, and the follow-up line under `## Out of scope`, all in `skills/ask-team/templates/review-brief.md`. The CI line joined the list with `--ci-passed` in [PR #149](https://github.com/l3a0/claude-plugins/pull/149).
 
   `tests/test_brief_anchors.py` holds what the script does, and no test holds the three descriptions together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
