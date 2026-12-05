@@ -23,7 +23,7 @@ Review the head commit named here, not the branch tip, which may move while the 
 - <Owner rulings that bind the subject, each with its date and a link to the comment that holds it.>
 - <What the repository already carries that a new rule could contradict or restate, such as rules adopted from earlier sources. A contradiction or a restatement is a finding.>
 - <Where the subject makes a claim about CI runs, the `scripts/ci_runs.py` command that prints them, such as `python3 <this skill>/scripts/ci_runs.py <owner>/<repo> --workflow "<name>" --date <day> --after <HH:MM> --before <HH:MM>`, one run for each day or workflow the claim covers. Delete this line otherwise.>
-- <From round 2 on, `brief_anchors.py --next --ci-passed` adds `- CI passed on <owner>/<repo> PR #<n> at <heads>.` at the end of this section, one line for each pull request, once GitHub shows every check run on the last round's head passed. Delete this line in round 1.>
+- <From round 2 on, `brief_anchors.py --next --ci-passed` adds `- CI passed on <owner>/<repo> PR #<n> at <heads>.` at the end of this section, one line for each pull request, once GitHub shows every check run on the last round's head passed. That line holds only the commits, so a note on a job goes on a line of its own. Delete this line in round 1.>
 - <Where the subject changes code, how its tests run, the source layout, and whether the suite calls git, so a lens that mutates code need not find out, such as "pytest through `.venv/bin/python`, source under `src/`, and `tests/support/markdown_sweep.py` calls `git ls-files`" or "plain scripts CI runs as `python3 tests/<file>`". Delete this line for a round with no code.>
 
 ## Sources for checking a claim

@@ -96,7 +96,9 @@ does not document. The run changes up to seven things and keeps every other line
    repository whose CI reports only statuses cannot use it. The move of "at"
    mentions in change 5 skips these lines, and so does the scan for lines that
    still name an old head, because each lists earlier heads on purpose. It
-   stops on a brief with no facts section before it calls GitHub.
+   stops on a brief with no facts section before it calls GitHub, and on a
+   CI line that holds more than its list of commits, such as a note on a
+   flaky job, because it rewrites the line from the commits alone.
 
 Changes 3, 5, 6 and 7 read a section as the lines under a `# ` or `## ` heading,
 and skip a heading or a bullet inside a code fence. As in CommonMark, a
@@ -140,6 +142,7 @@ LEFT = "- Left for a follow-up issue, so not a new finding unless this change ma
 FACTS = "## Facts not to re-derive"
 CI_LINE = re.compile(r"^- CI passed on (?P<repo>[\w.-]+/[\w.-]+) PR #(?P<num>\d+) at (?P<list>.*?)\.?\s*$")
 CI_SHA = re.compile(r"`([0-9a-f]{7,40})`")
+CI_LIST = re.compile(r"`[0-9a-f]{7,40}`(?:(?:, | and |, and )`[0-9a-f]{7,40}`)*")
 # The conclusions a finished check run may have and still count as passed. GitHub documents the others, such as
 # failure, cancelled, timed_out, action_required, stale and startup_failure, and each counts as not passed.
 PASSED = ("success", "neutral", "skipped")
@@ -412,7 +415,11 @@ def add_ci(lines, moves):
         at = next((i for i, line in enumerate(lines) if where[i] == (FACTS, False) and CI_LINE.match(line)
                    and f"{CI_LINE.match(line)['repo']}#{int(CI_LINE.match(line)['num'])}".lower() == key), None)
         if at is not None:
-            shas = CI_SHA.findall(CI_LINE.match(lines[at])["list"])
+            listed = CI_LINE.match(lines[at])["list"]
+            if not CI_LIST.fullmatch(listed):
+                sys.exit(f"the line '{lines[at].strip()}' holds more than a list of commits, which --ci-passed would "
+                         "drop when it rewrites the line. Move the rest to a line of its own. Writing nothing")
+            shas = CI_SHA.findall(listed)
             if not any(same(s, old) for s in shas):
                 shas.append(old)
             lines[at] = f"- CI passed on {it['repo']} PR #{it['num']} at {and_list(shas)}."

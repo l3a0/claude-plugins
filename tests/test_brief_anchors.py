@@ -958,6 +958,12 @@ with tempfile.TemporaryDirectory() as BIN:
                     **dict(moved, STUB_CI_SHA='eeeeeee'))
     check('--ci-passed finds a CI line with no closing period rather than adding a second', code == 0
           and read(os.path.join(SCRATCH, 'bare2-out.md')).count('CI passed on') == 1)
+    noted = held.replace('at `eeeeeee`.', 'at `eeeeeee`, though the lint job is flaky.')
+    code, out = nxt(brief('noted.md', noted), 'noted-out.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CI_SHA='eeeeeee'))
+    check('--ci-passed refuses a CI line holding more than commits, rather than drop the rest', code != 0
+          and 'lint job is flaky' in out and 'Writing nothing' in out and 'Traceback' not in out
+          and not os.path.exists(os.path.join(SCRATCH, 'noted-out.md')))
     code, out = nxt(brief('held2.md', held), 'held2-out.md', '--ci-passed', 'fffffff6666',
                     **dict(moved, STUB_CI_SHA='eeeeeee'))
     check('--ci-passed adds no head the list already holds', code == 0
