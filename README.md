@@ -179,7 +179,7 @@ Some books will not open in the Kindle Cloud Reader, so `kindle-highlights` cann
 
 ### loop-cost
 
-Prices a finished plan, build or review loop in tokens and dollars, measured from the transcripts of every agent the loop ran. A figure read off an agent's completion notice is the size of its last context, not what it spent. One decompose loop reported that way as about 242k tokens had processed 18.3M tokens, for at least 5.29 US dollars. The script `skills/loop-cost/scripts/agent-cost.py` takes agent ids, a file of ids, or a pattern matched against each agent's spawn description, and prices groups such as a review's lenses and its verifiers apart and together. Output tokens are a lower bound, and the dollars are list prices. At every handover the skill also asks the session to name the costliest step and say whether any procedure it worked out qualifies to become a skill.
+Prices a finished plan, build or review loop in tokens and dollars, measured from the transcripts of every agent the loop ran. A figure read off an agent's completion notice is the size of its last context, not what it spent. One decompose loop reported that way as about 242k tokens had processed 18.3M tokens, for at least 5.29 US dollars. The script `skills/loop-cost/scripts/agent-cost.py` takes agent ids, a file of ids, a pattern matched against each agent's spawn description, or the word `session` for the running session's own transcript, and prices groups such as a review's lenses and its verifiers apart and together. Output tokens are a lower bound, and the dollars are list prices. At every handover the skill also asks the session to name the costliest step and say whether any procedure it worked out qualifies to become a skill.
 
 ### book-to-rules
 
@@ -205,7 +205,7 @@ Works out how much cash in a linked brokerage account is free to spend without m
 
 ### fast-mutation
 
-Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, or a suite of plain test scripts such as this repository's own.
+Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits, to code or to any UTF-8 text file, such as a runbook sentence a test pins. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, or a suite of plain test scripts such as this repository's own.
 
 ### rewrite-calls
 

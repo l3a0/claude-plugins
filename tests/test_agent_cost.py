@@ -253,6 +253,52 @@ class AgentCost(unittest.TestCase):
         out = self.price_one([record("m", {"cache_creation_input_tokens": MILLION})])
         self.assertEqual(self.totals(out), ["$5.00"])
 
+    def session_env(self, sid="s-123", folders=("-repo",)):
+        config = os.path.join(self.dir, "config")
+        for folder in folders:
+            os.makedirs(os.path.join(config, "projects", folder), exist_ok=True)
+            with open(os.path.join(config, "projects", folder, sid + ".jsonl"), "w") as f:
+                f.write(json.dumps(message("main", 5 * MILLION)) + "\n")
+        return dict(os.environ, CLAUDE_CONFIG_DIR=config, CLAUDE_CODE_SESSION_ID=sid)
+
+    def run_env(self, env, *args, ok=True):
+        done = subprocess.run([sys.executable, SCRIPT, "--dir", self.dir, *args],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_session_prices_the_running_sessions_own_transcript(self):
+        out = self.run_env(self.session_env(), "session")
+        self.assertIn("total: 5,000,000 tokens, $20.00", out)
+
+    def test_session_in_a_group_beside_the_agents(self):
+        out = self.run_env(self.session_env(), "--group", "build=session", "--group", "lens=a1")
+        self.assertIn("== build: 1 agent(s) ==", out)
+        self.assertIn("total: 6,000,000 tokens, $24.00", out.split("== combined")[1])
+
+    def test_session_with_an_id_names_another_session(self):
+        env = self.session_env(sid="s-456")
+        env["CLAUDE_CODE_SESSION_ID"] = "s-other"
+        out = self.run_env(env, "session:s-456 a2")
+        self.assertIn("total: 7,000,000 tokens, $28.00", out)
+
+    def test_session_without_the_variable_fails(self):
+        env = self.session_env()
+        del env["CLAUDE_CODE_SESSION_ID"]
+        self.assertIn("CLAUDE_CODE_SESSION_ID", self.run_env(env, "session", ok=False))
+
+    def test_session_with_no_transcript_fails_and_names_it(self):
+        env = self.session_env()
+        env["CLAUDE_CODE_SESSION_ID"] = "s-gone"
+        self.assertIn("no transcript for session s-gone", self.run_env(env, "session", ok=False))
+
+    def test_session_in_two_project_folders_fails(self):
+        out = self.run_env(self.session_env(folders=("-a", "-b")), "session", ok=False)
+        self.assertIn("2 project folders", out)
+
+    def test_session_id_with_a_path_in_it_fails(self):
+        self.assertIn("a session id holds only", self.run_env(self.session_env(), "session:../x", ok=False))
+
     def test_every_listed_price(self):
         # input, 5-minute write, 1-hour write, cache read, output
         prices = {

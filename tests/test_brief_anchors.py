@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, 'fixtures', 'review-brief-round-1.md')
 ROUND_2 = os.path.join(HERE, 'fixtures', 'review-brief-round-2.md')
 ROUND_3 = os.path.join(HERE, 'fixtures', 'review-brief-round-3.md')
+ROUND_3_FILE = os.path.join(HERE, 'fixtures', 'review-brief-round-3-file.md')
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'brief_anchors.py')
 
 GH = '''#!/bin/sh
@@ -55,6 +56,14 @@ case "$*" in
     fi
     [ "$st" = 404 ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     echo "$st";;
+  "api --paginate repos/o/r/commits/"*"/check-runs --jq "*|"api --paginate repos/o/s/commits/"*"/check-runs --jq "*)
+    # The check runs on one commit, as name, status and conclusion separated by tabs. STUB_CI_SHA names the only
+    # commit the script may ask about, so a script that asked about the new head rather than the last one fails.
+    sha="${3#repos/*/commits/}"; sha="${sha%/check-runs}"
+    if [ -n "${STUB_CI_SHA:-}" ] && [ "$sha" != "$STUB_CI_SHA" ]; then
+      echo "stand-in gh: unexpected call: $*" >&2; exit 1
+    fi
+    printf '%b' "${STUB_CHECKS-test\\tcompleted\\tsuccess\\nscan\\tcompleted\\tskipped\\n}";;
   *) echo "stand-in gh: unexpected call: $*" >&2; exit 1;;
 esac
 '''
@@ -890,6 +899,78 @@ with tempfile.TemporaryDirectory() as BIN:
           and 'no \'## Out of scope\' section' in out and not os.path.exists(os.path.join(SCRATCH, 'no-scope-out.md')))
     code, out = nxt(r2t, 'c-dangling.md', 'fffffff6666', '--comment', **moved)
     check('--next refuses a --comment with no link after it', code != 0 and 'usage' in out)
+
+    # --reads-file and --ci-passed: round 3 from the round 2 fixture, compared whole, then round 4 from round 3.
+    with open(ROUND_3_FILE) as f:
+        R3F_WANT = f.read()
+    reads_file = brief('reads-r2.txt', 'The fixes change two passages:\n- `_stop` in `order_path.py`, which now '
+                       'writes a version of its own for every\n  `strategy off`.\n- `tests/test_order_path.py`, which '
+                       'holds each new case.\n\n')
+    code, out = nxt(r2t, 'round-3-file.md', '--comment', 'https://github.com/o/r/pull/5#issuecomment-222',
+                    '--reads-file', reads_file, '--ci-passed', 'fffffff6666', **dict(moved, STUB_CI_SHA='eeeeeee'))
+    got = read(os.path.join(SCRATCH, 'round-3-file.md')) if code == 0 else ''
+    check('--next with --reads-file and --ci-passed writes the round 3 fixture exactly', code == 0 and got == R3F_WANT)
+    check('--next names no line still holding the old head when the CI line lists it', 'still names' not in out)
+
+    later = dict(STUB_SHA='9999999abcd', STUB_LOCAL='9999999abcd', STUB_CI_SHA='fffffff')
+    code, out = nxt(brief('r3f.md', R3F_WANT), 'round-4.md', '--ci-passed', '9999999abcd', **later)
+    r4 = read(os.path.join(SCRATCH, 'round-4.md')) if code == 0 else ''
+    check('--ci-passed adds the next head to the list, in order', code == 0
+          and '- CI passed on o/r PR #5 at `eeeeeee` and `fffffff`.\n' in r4 and r4.count('CI passed on') == 1)
+    check('--next replaces the whole list --reads-file wrote, so none of its lines are left',
+          code == 0 and '_stop` in `order_path.py`' not in r4 and 'holds each new case' not in r4
+          and r4.count('<This round reads round 3') == 1
+          and '\n\nReview the head commit named here' in r4)
+    check('the run names each list line it replaced', out.count('replaced with the paragraph on what round 3 read') == 3)
+    code, out = nxt(brief('r4.md', r4), 'round-5.md', '--ci-passed', '1111111abcd',
+                    **dict(STUB_SHA='1111111abcd', STUB_LOCAL='1111111abcd', STUB_CI_SHA='9999999'))
+    check('--ci-passed joins three heads with commas and "and"', code == 0 and
+          'at `eeeeeee`, `fffffff` and `9999999`.' in read(os.path.join(SCRATCH, 'round-5.md')))
+
+    held = R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`.\n"
+                           "- CI passed on o/r PR #5 at `eeeeeee`.")
+    code, out = nxt(brief('held.md', held), 'held-out.md', 'fffffff6666', **moved)
+    check('the move of "at" mentions leaves the CI line, which names the last head on purpose', code == 0
+          and '- CI passed on o/r PR #5 at `eeeeeee`.' in read(os.path.join(SCRATCH, 'held-out.md'))
+          and 'still names' not in out)
+    code, out = nxt(brief('held2.md', held), 'held2-out.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CI_SHA='eeeeeee'))
+    check('--ci-passed adds no head the list already holds', code == 0
+          and '\n- CI passed on o/r PR #5 at `eeeeeee`.\n' in read(os.path.join(SCRATCH, 'held2-out.md')))
+
+    for name, checks, says in (
+            ('ci-fail.md', 'test\\tcompleted\\tfailure\\nscan\\tcompleted\\tsuccess\\n', 'a check run that failed'),
+            ('ci-running.md', 'test\\tin_progress\\t\\n', 'a check run still running'),
+            ('ci-cancelled.md', 'test\\tcompleted\\tcancelled\\n', 'a cancelled check run'),
+            ('ci-none.md', '', 'a head with no check run')):
+        code, out = nxt(r2t, name, '--ci-passed', 'fffffff6666', **dict(moved, STUB_CHECKS=checks))
+        check(f'--next refuses {says}, and writes nothing', code != 0 and 'Writing nothing' in out
+              and 'Traceback' not in out and not os.path.exists(os.path.join(SCRATCH, name)))
+        check(f'the refusal of {says} says why', ('test' in out) if checks else 'no check run' in out)
+    code, out = nxt(brief('no-facts.md', R2_TEXT.replace('## Facts not to re-derive', '## Facts')), 'no-facts-out.md',
+                    '--ci-passed', 'fffffff6666', **dict(moved, STUB_CHECKS='boom'))
+    check('--ci-passed refuses a brief with no facts section before it asks GitHub', code != 0
+          and "no '## Facts not to re-derive' section" in out and 'boom' not in out)
+
+    code, out = nxt(r2t, 'rf-archive.md', '--reads-file', brief('archive.txt', 'Two fixes:\n- Round 2 mutated a copy '
+                    'from `git archive eeeeeee`.\n- `_stop` changed.\n'), 'fffffff6666', **moved)
+    check('the archive move leaves every line --reads-file wrote, which tells what the last round did', code == 0
+          and '- Round 2 mutated a copy from `git archive eeeeeee`.' in read(os.path.join(SCRATCH, 'rf-archive.md'))
+          and 'archive fffffff | tar' in read(os.path.join(SCRATCH, 'rf-archive.md')))
+
+    two_paras = brief('two-paras.txt', 'The fixes change `_stop`.\n\nA second paragraph.\n')
+    refused('rf-paras.md', '--reads-file', two_paras, says='a --reads-file with a second paragraph')
+    refused('rf-heading.md', '--reads-file', brief('heading.txt', 'One.\n## Facts\n'), says='a --reads-file with a heading')
+    refused('rf-fence.md', '--reads-file', brief('fence.txt', 'One.\n```\nx\n```\n'), says='a --reads-file with a fence')
+    refused('rf-empty.md', '--reads-file', brief('empty.txt', '\n\n'), says='an empty --reads-file')
+    refused('rf-missing.md', '--reads-file', os.path.join(SCRATCH, 'nowhere.txt'), says='a --reads-file that is missing')
+    refused('rf-both.md', '--reads', 'one.', '--reads-file', reads_file, says='--reads with --reads-file')
+    refused('ci-twice.md', '--ci-passed', '--ci-passed', says='--ci-passed given twice')
+    code, out = nxt(r2t, 'rf-list.md', '--reads-file', brief('list.txt', '- `_stop` changed.\n- Its tests too.\n'),
+                    'fffffff6666', **moved)
+    check('a --reads-file that opens with a list puts it under the paragraph', code == 0 and
+          'issuecomment-222' not in read(os.path.join(SCRATCH, 'rf-list.md')) and
+          'the same fact.\n- `_stop` changed.\n- Its tests too.\n\nReview' in read(os.path.join(SCRATCH, 'rf-list.md')))
 
 print('all passed' if not failures else f'{failures} failed')
 sys.exit(1 if failures else 0)

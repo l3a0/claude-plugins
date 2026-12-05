@@ -15,6 +15,14 @@ word (a zsh variable, which zsh does not split) still works. A token holding
 a folder separator is a path and is never looked up in DIR. An id or path
 with no transcript is an error that names it.
 
+The word `session` names the transcript of the session running the script,
+the one Claude Code names in CLAUDE_CODE_SESSION_ID, and `session:ID` names
+the session ID. Each is found as projects/*/ID.jsonl under CLAUDE_CONFIG_DIR,
+or ~/.claude when that is unset, so a build prices its own thread without
+knowing its project folder: `--group build=session`. A session that is still
+running is priced as of now. A missing variable, no such transcript, or one
+ID in two project folders is an error.
+
 --ids-file FILE reads ids from FILE, one or more per line, `#` starting a
 comment; `-` reads standard input. --match REGEX selects every agent in DIR
 whose `agent-<id>.meta.json` description matches REGEX (Python re.search), so
@@ -51,6 +59,7 @@ usage instead. A model missing from PRICES is reported in tokens and flagged.
 """
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -134,16 +143,42 @@ def agent_path(token, folder):
     return os.path.join(folder, name + ".jsonl")
 
 
+SESSION_ID = re.compile(r"^[\w-]+$")
+
+
+def session_path(token):
+    """The transcript of the session `session` or `session:ID` names."""
+    sid = token.partition(":")[2] if ":" in token else os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if not sid:
+        fail("`session` needs CLAUDE_CODE_SESSION_ID, which Claude Code sets in a session's shell, "
+             "or name one as session:ID")
+    if not SESSION_ID.match(sid):
+        fail(f"{token!r}: a session id holds only letters, digits, - and _")
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    found = sorted(glob.glob(os.path.join(glob.escape(config), "projects", "*", sid + ".jsonl")))
+    if not found:
+        fail(f"no transcript for session {sid} under {os.path.join(config, 'projects')}")
+    if len(found) > 1:
+        fail(f"session {sid} has a transcript in {len(found)} project folders: " + ", ".join(found))
+    return found[0]
+
+
 def resolve(tokens, folder):
     """Turn paths and ids into transcript paths, failing on any not found."""
     paths, missing = [], []
     for arg in tokens:
+        if re.fullmatch(r"session(:[^\s,]*)?", arg):
+            paths.append(session_path(arg))
+            continue
         if os.path.isfile(arg):
             paths.append(arg)
             continue
         found, lost = [], []
         for token in re.split(r"[\s,]+", arg.strip()):
             if not token:
+                continue
+            if token == "session" or token.startswith("session:"):
+                found.append(session_path(token))
                 continue
             # A token with a folder in it is a path, never an id, so a path
             # that does not exist is reported rather than looked up in DIR.

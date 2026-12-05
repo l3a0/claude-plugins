@@ -94,6 +94,32 @@ $S --dir $D \
 An agent placed in two groups counts in each group's total and once in the
 combined total.
 
+### Price the session's own thread
+
+A build's `## Cost` comment names what its own thread cost as well as its
+agents, because the thread writes the code, the briefs and the fixes. In the
+build of l3a0/ithildin-runtime
+[PR #493](https://github.com/l3a0/ithildin-runtime/pull/493) the thread cost at
+least 53.03 US dollars, and its review agents at least 110.15 US dollars. The session's
+transcript sits at `~/.claude/projects/<project>/<session>.jsonl`, outside the
+subagents folder, and the session rarely knows those two folder names. So the
+word `session` names it. The script reads the session's id from
+`CLAUDE_CODE_SESSION_ID`, which Claude Code sets in every shell a session runs,
+and finds the one transcript with that id under `~/.claude/projects`, or under
+`CLAUDE_CONFIG_DIR` when that is set. `session:<id>` names another session.
+
+```bash
+$S --dir $D \
+  --group 'build=session' \
+  --group 'lenses=match:^review .* lens' \
+  --group 'verifiers=match:^review .* verify'
+```
+
+The figure for a session still running is as of now, so the comment says "to
+date". A session's thread holds everything the session did, so a session that
+did other work first prices more than the build. That session names the other
+work in the report.
+
 ### What the output shows
 
 The script prints one line per model and a total. Each line gives the turns,
@@ -171,8 +197,8 @@ handover, after the loop's last agent has reported.
 1. **Price the loop by step.** Use `--group`, with a group per reading part, per
    build stage or per review round, such as
    `--group 'r3=match:^review 31 r3 '`. Where the session worked a procedure out
-   itself, pass its own transcript as a group too, because the agents' figures
-   leave out the main thread.
+   itself, pass its own transcript as a group too, as `--group build=session`,
+   because the agents' figures leave out the main thread.
 2. **Name the costliest group** in the report, with its share of the total.
 3. **Weigh what a skill can save.** A skill saves the turns spent working out
    what to do, and it does not save a lens's judgment or a reader's reading. So
@@ -223,7 +249,8 @@ given. Otherwise it stays a proposal for the owner.
 4. **The main thread's own turns are not included unless its transcript is passed.**
    Pricing only the agents is the right boundary when the main thread only
    wrote the prompt and read the result. To price a whole session, also pass
-   the session's own transcript, `~/.claude/projects/<project>/<session>.jsonl`.
+   the session's own transcript, by its path or as `session`, as the section
+   on pricing the session's own thread above says.
 5. **An agent still running is priced as of now.** Its transcript keeps
    growing, so say the figure is partial.
 
