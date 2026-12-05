@@ -96,9 +96,12 @@ does not document. The run changes up to seven things and keeps every other line
    repository whose CI reports only statuses cannot use it. The move of "at"
    mentions in change 5 skips these lines, and so does the scan for lines that
    still name an old head, because each lists earlier heads on purpose. It
-   stops on a brief with no facts section before it calls GitHub, and on a
-   CI line that holds more than its list of commits, such as a note on a
-   flaky job, because it rewrites the line from the commits alone.
+   stops on a brief with no facts section before it calls GitHub. After it
+   reads GitHub, it stops on a CI line that holds more than its list of
+   commits, such as a note on a flaky job, because it rewrites the line from
+   the commits alone. Such a note goes on a line of its own, naming its
+   commit as "on `<commit>`", because change 5 would move an "at `<commit>`"
+   there to the new head.
 
 Changes 3, 5, 6 and 7 read a section as the lines under a `# ` or `## ` heading,
 and skip a heading or a bullet inside a code fence. As in CommonMark, a
@@ -418,7 +421,8 @@ def add_ci(lines, moves):
             listed = CI_LINE.match(lines[at])["list"]
             if not CI_LIST.fullmatch(listed):
                 sys.exit(f"the line '{lines[at].strip()}' holds more than a list of commits, which --ci-passed would "
-                         "drop when it rewrites the line. Move the rest to a line of its own. Writing nothing")
+                         "drop when it rewrites the line. Move the rest to a line of its own, naming a commit there as "
+                         "'on `<commit>`', since change 5 moves an 'at `<commit>`' to the new head. Writing nothing")
             shas = CI_SHA.findall(listed)
             if not any(same(s, old) for s in shas):
                 shas.append(old)

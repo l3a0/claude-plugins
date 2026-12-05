@@ -28,8 +28,8 @@ or the mutant is reported NOT-APPLIED and nothing is written. Any UTF-8 text fil
 mutated, such as a Markdown runbook whose sentences a test pins. The file is read and
 written as bytes with no newline translation, so a file with CR or CRLF line endings keeps
 them. An edit that spans lines names ``\\r\\n`` where the file has it. One with a bare
-``\\n`` after other text there reads NOT-APPLIED, while one that starts with ``\\n``
-still matches, at the ``\\n`` of a ``\\r\\n``. A file that is not UTF-8 reads NOT-APPLIED, and the
+``\\n`` after other text there reads NOT-APPLIED, while one whose only ``\\n`` is its
+first character still matches, at the ``\\n`` of a ``\\r\\n``. A file that is not UTF-8 reads NOT-APPLIED, and the
 spec is read as UTF-8. Every mutated file is restored
 from a byte copy taken before the run, never from git, and the restore is checked byte for
 byte. ``__pycache__`` is cleared after every write, because a same-length edit can keep a

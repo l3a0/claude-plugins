@@ -942,6 +942,10 @@ with tempfile.TemporaryDirectory() as BIN:
                     **dict(STUB_SHA='1111111abcd', STUB_LOCAL='1111111abcd', STUB_CI_SHA='9999999'))
     check('--ci-passed joins three heads with commas and "and"', code == 0 and
           'at `eeeeeee`, `fffffff` and `9999999`.' in read(os.path.join(SCRATCH, 'round-5.md')))
+    code, out = nxt(brief('r5.md', read(os.path.join(SCRATCH, 'round-5.md'))), 'round-6.md', '--ci-passed',
+                    '2222222abcd', **dict(STUB_SHA='2222222abcd', STUB_LOCAL='2222222abcd', STUB_CI_SHA='1111111'))
+    check('--ci-passed reads back a list of three heads it wrote, and adds a fourth', code == 0 and
+          'at `eeeeeee`, `fffffff`, `9999999` and `1111111`.' in read(os.path.join(SCRATCH, 'round-6.md')))
 
     held = R2_TEXT.replace("- The owner's login is `owner`.", "- The owner's login is `owner`.\n"
                            "- CI passed on o/r PR #5 at `eeeeeee`.")
@@ -964,6 +968,11 @@ with tempfile.TemporaryDirectory() as BIN:
     check('--ci-passed refuses a CI line holding more than commits, rather than drop the rest', code != 0
           and 'lint job is flaky' in out and 'Writing nothing' in out and 'Traceback' not in out
           and not os.path.exists(os.path.join(SCRATCH, 'noted-out.md')))
+    oxford = held.replace('at `eeeeeee`.', 'at `aaaaaaa`, `bbbbbbb`, and `eeeeeee`.')
+    code, out = nxt(brief('oxford.md', oxford), 'oxford-out.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CI_SHA='eeeeeee'))
+    check('--ci-passed reads a list written by hand with a comma before "and"', code == 0 and
+          'at `aaaaaaa`, `bbbbbbb` and `eeeeeee`.' in read(os.path.join(SCRATCH, 'oxford-out.md')))
     code, out = nxt(brief('held2.md', held), 'held2-out.md', '--ci-passed', 'fffffff6666',
                     **dict(moved, STUB_CI_SHA='eeeeeee'))
     check('--ci-passed adds no head the list already holds', code == 0
