@@ -74,7 +74,8 @@ does not document. The run changes up to seven things and keeps every other line
    fence, that names a pull request's old head, such as the commit the charter
    is read at, names its new head, cut to the same length. Each line it moves
    is named on standard error, since a fact can tell history. An "at" mention
-   anywhere else, such as the commit a passage is frozen at, stays.
+   anywhere else, such as the commit a passage is frozen at, stays, and so does
+   one on a `- CI passed on` line, with or without --ci-passed.
 6. Each --left TEXT becomes a line `  - Round <N>: TEXT` under the bullet that
    starts `- Left for a follow-up issue` and a comma or a colon, in
    `## Out of scope`, after its last entry. Where that section has no such
@@ -97,7 +98,7 @@ does not document. The run changes up to seven things and keeps every other line
    still name an old head, because each lists earlier heads on purpose. It
    stops on a brief with no facts section before it calls GitHub.
 
-Changes 3, 5 and 6 read a section as the lines under a `# ` or `## ` heading,
+Changes 3, 5, 6 and 7 read a section as the lines under a `# ` or `## ` heading,
 and skip a heading or a bullet inside a code fence. As in CommonMark, a
 backtick fence's opening line holds no other backtick, and a fence closes only
 on a line of the character that opened it, at least as long.
@@ -297,7 +298,8 @@ def reads_end(lines, start):
 def reads_lines(path):
     """The lines of --reads-file, refusing what would end the paragraph or be read as another part of the brief."""
     try:
-        with open(path, encoding="utf-8") as f:
+        # newline="" keeps a lone CR, which text mode would turn into a line break, so the check below sees it.
+        with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
     except (OSError, UnicodeDecodeError) as e:
         sys.exit(f"--reads-file {path}: {e}. Writing nothing")
@@ -616,9 +618,11 @@ def next_brief(previous, out, specs, fix_specs=(), comments=(), reads=None, left
 
     # The findings --left adds are the session's own words, so the scan below names none of them, and it runs after
     # they are in so its line numbers are the written brief's.
-    added = add_left(lines, left, finished, previous) if left else range(0)
+    # The CI lines go in first, because they sit above `## Out of scope` in the template, and an insert there would
+    # move the lines --left adds after the range that names them.
     if ci:
         add_ci(lines, moves)
+    added = add_left(lines, left, finished, previous) if left else range(0)
     # Both additions sit under later headings in the template, but a brief may order its sections otherwise.
     reads_at = lines.index(block[0])
     in_reads = range(reads_at, reads_at + len(block))

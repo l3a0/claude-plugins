@@ -255,6 +255,22 @@ with tempfile.TemporaryDirectory() as BIN:
 
     check('--next names no line for a pull request whose head did not move', 'still names' not in out)
 
+    # --ci-passed on two pull requests: each head goes on its own pull request's line, and a CI line inside a fence
+    # or outside the facts is left as it was.
+    CI_TWO = (TWO + '\n## Facts not to re-derive\n\n- CI passed on o/s PR #6 at `9999999`.\n\n```\n'
+              '- CI passed on o/r PR #5 at `5555555`.\n```\n- The owner\'s login is `owner`.\n\n## Out of scope\n\n'
+              '- CI passed on o/r PR #5 at `6666666`.\n')
+    code, out = nxt(brief('ci-two.md', CI_TWO), 'ci-two-r2.md', '--ci-passed', 'o/r#5=eeeeeee5555', 'o/s#6=1111111',
+                    STUB_SHA='eeeeeee5555', STUB_LOCAL='eeeeeee5555', STUB_SHA_S='1111111bbbb')
+    c2 = read(os.path.join(SCRATCH, 'ci-two-r2.md')) if code == 0 else ''
+    check('--ci-passed adds each head to its own pull request\'s line', code == 0
+          and '- CI passed on o/s PR #6 at `9999999` and `1111111`.\n' in c2)
+    check('--ci-passed adds a line for a pull request that had none, at the end of the facts',
+          "- The owner's login is `owner`.\n- CI passed on o/r PR #5 at `aaaaaaa`.\n\n## Out of scope" in c2)
+    check('--ci-passed leaves a CI line inside a fence and one outside the facts as they were',
+          '```\n- CI passed on o/r PR #5 at `5555555`.\n```' in c2 and
+          '## Out of scope\n\n- CI passed on o/r PR #5 at `6666666`.' in c2)
+
     # A force push on one companion: that pull request's part of the blank names the whole change, and the other's
     # still names the round's fixes.
     code, out = nxt(r1b, 'two-pushed.md', 'o/r#5=eeeeeee5555', 'o/s#6=1111111', STUB_SHA='eeeeeee5555',
@@ -954,12 +970,45 @@ with tempfile.TemporaryDirectory() as BIN:
 
     code, out = nxt(r2t, 'rf-archive.md', '--reads-file', brief('archive.txt', 'Two fixes:\n- Round 2 mutated a copy '
                     'from `git archive eeeeeee`.\n- `_stop` changed.\n'), 'fffffff6666', **moved)
+    check('the scan for old heads names no line --reads-file wrote', code == 0 and 'still names' not in out)
+    check('--next with --reads-file asks for no blank to fill', "Fill the blank" not in out and 'Add the owner' in out)
     check('the archive move leaves every line --reads-file wrote, which tells what the last round did', code == 0
           and '- Round 2 mutated a copy from `git archive eeeeeee`.' in read(os.path.join(SCRATCH, 'rf-archive.md'))
           and 'archive fffffff | tar' in read(os.path.join(SCRATCH, 'rf-archive.md')))
 
+    code, out = nxt(r2t, 'ci-left.md', '--left', 'the fix at `eeeeeee` left a gap.', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CI_SHA='eeeeeee'))
+    check('a --left entry is not named as still holding the old head when --ci-passed adds a line above it',
+          code == 0 and 'still names' not in out
+          and '  - Round 2: the fix at `eeeeeee` left a gap.' in read(os.path.join(SCRATCH, 'ci-left.md')))
+    code, out = nxt(r2t, 'ci-neutral.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CHECKS='lint\\tcompleted\\tneutral\\n'))
+    check('--ci-passed counts a neutral check run as passed', code == 0
+          and 'CI passed on o/r PR #5 at `eeeeeee`' in read(os.path.join(SCRATCH, 'ci-neutral.md')))
+    code, out = nxt(r2t, 'ci-short.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CHECKS='test\\tcompleted\\n'))
+    check('--ci-passed refuses a check run row it cannot read, with no traceback', code != 0
+          and 'Writing nothing' in out and 'Traceback' not in out
+          and not os.path.exists(os.path.join(SCRATCH, 'ci-short.md')))
+    code, out = nxt(r2t, 'rf-lead.md', '--reads-file', brief('lead.txt', '\n\nThe fixes change `_stop`.\n'),
+                    'fffffff6666', **moved)
+    check('a --reads-file\'s leading blank lines are dropped, so its text continues the paragraph', code == 0
+          and 'the same fact. The fixes change `_stop`.\n' in read(os.path.join(SCRATCH, 'rf-lead.md')))
+    out = refused('rf-cr.md', '--reads-file', brief('cr.txt', 'One.\n- two\rthree\n'), says='a --reads-file with a lone CR')
+    check('the refusal of a lone CR names it', 'carriage return' in out)
+    for name, text, says in (('rf-indent.md', 'One.\n   ## Facts\n', 'an indented heading'),
+                             ('rf-h1.md', 'One.\n# Title\n', 'a level-1 heading'),
+                             ('rf-item.md', 'One.\n1. **o/r PR #9**, head `abcdef0`, base x.\n', 'an item line')):
+        out = refused(name, '--reads-file', brief(name + '.txt', text), says=f'a --reads-file with {says}')
+        check(f'the refusal of {says} says it would end the paragraph', 'would end the paragraph' in out)
+    code, out = nxt(r2t, 'rf-crlf.md', '--reads-file', brief('crlf.txt', 'One.\r\n- two\r\n- three\r\n'),
+                    'fffffff6666', **moved)
+    check('a CRLF --reads-file writes its lines with LF', code == 0
+          and 'the same fact. One.\n- two\n- three\n\nReview' in read(os.path.join(SCRATCH, 'rf-crlf.md')))
+
     two_paras = brief('two-paras.txt', 'The fixes change `_stop`.\n\nA second paragraph.\n')
-    refused('rf-paras.md', '--reads-file', two_paras, says='a --reads-file with a second paragraph')
+    out = refused('rf-paras.md', '--reads-file', two_paras, says='a --reads-file with a second paragraph')
+    check('the refusal of a second paragraph says the next run would not read it whole', 'would not read' in out)
     refused('rf-heading.md', '--reads-file', brief('heading.txt', 'One.\n## Facts\n'), says='a --reads-file with a heading')
     refused('rf-fence.md', '--reads-file', brief('fence.txt', 'One.\n```\nx\n```\n'), says='a --reads-file with a fence')
     refused('rf-empty.md', '--reads-file', brief('empty.txt', '\n\n'), says='an empty --reads-file')

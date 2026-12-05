@@ -76,7 +76,7 @@ The baseline and each mutant run the same way as with pytest, including the byte
 A runbook or design doc whose sentences a test asserts is mutated the same way as code. The
 `file` can be any UTF-8 text file, such as `docs/what-a-person-runs.md`, and each edit swaps
 the pinned sentence for a false one. The runner reads and writes the file as bytes with no
-newline translation, so a file with CRLF line endings keeps them, and a test that compares
+newline translation, so a file with CR or CRLF line endings keeps them, and a test that compares
 the file's bytes fails only on the edit. An edit that spans lines writes `\r\n` where the
 file has it, and one written with a bare `\n` there reads NOT-APPLIED. A file that is not
 UTF-8 reads NOT-APPLIED too.
@@ -89,13 +89,14 @@ exits. While a mutant's tests run, though, the mutant sits in the file under `ro
 `root` at an archive copy, `git -C <checkout> archive <head> | tar -x -C <scratch>/copy`, never
 at a checkout someone reads, and pass `--no-escalate`. The coverage map records Python
 functions, so a mutant of a text file would otherwise escalate against the whole `escalate`
-selection. A setting the tests need, such as `AWS_CONFIG_FILE=/dev/null`, goes before the
+selection. `python` stays an absolute path into the checkout, because an archive copy holds
+no untracked `.venv`, and a relative path is read from `root`. A setting the tests need, such as `AWS_CONFIG_FILE=/dev/null`, goes before the
 command, because every run inherits the runner's environment.
 
 ```json
 {
   "root": "/path/to/scratch/copy",
-  "python": ".venv/bin/python",
+  "python": "/path/to/checkout/.venv/bin/python",
   "baseline": ["tests/test_vm_rollout.py"],
   "select": ["tests/test_vm_rollout.py", "-k", "refusal"],
   "mutants": [

@@ -296,8 +296,43 @@ class AgentCost(unittest.TestCase):
         out = self.run_env(self.session_env(folders=("-a", "-b")), "session", ok=False)
         self.assertIn("2 project folders", out)
 
+    def test_session_without_config_dir_reads_home(self):
+        env = self.session_env()
+        home = os.path.join(self.dir, "home")
+        os.makedirs(os.path.join(home, ".claude"))
+        os.rename(env.pop("CLAUDE_CONFIG_DIR"), os.path.join(home, ".claude", "config-moved"))
+        os.rename(os.path.join(home, ".claude", "config-moved", "projects"), os.path.join(home, ".claude", "projects"))
+        env["HOME"] = home
+        self.assertIn("total: 5,000,000 tokens", self.run_env(env, "session"))
+
+    def test_session_in_a_config_folder_whose_name_holds_a_bracket(self):
+        env = self.session_env()
+        odd = os.path.join(self.dir, "con[f]ig")
+        os.rename(env["CLAUDE_CONFIG_DIR"], odd)
+        env["CLAUDE_CONFIG_DIR"] = odd
+        self.assertIn("total: 5,000,000 tokens", self.run_env(env, "session"))
+
+    def test_a_file_named_session_is_still_a_path(self):
+        env = self.session_env()
+        with open(os.path.join(self.dir, "session"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        self.assertIn("total: 1,000,000 tokens", done.stdout)
+
+    def test_a_path_that_starts_session_colon_is_still_a_path(self):
+        env = self.session_env()
+        os.makedirs(os.path.join(self.dir, "session:x"))
+        with open(os.path.join(self.dir, "session:x", "t.jsonl"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session:x/t.jsonl"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        self.assertIn("total: 1,000,000 tokens", done.stdout + done.stderr)
+
     def test_session_id_with_a_path_in_it_fails(self):
-        self.assertIn("a session id holds only", self.run_env(self.session_env(), "session:../x", ok=False))
+        self.assertIn("a session id holds only", self.run_env(self.session_env(), "session:a.b", ok=False))
+        # A token with a folder in it is a path, so it is never looked up as a session id.
+        self.assertIn("for 1 agent(s): session:../x", self.run_env(self.session_env(), "session:../x", ok=False))
 
     def test_every_listed_price(self):
         # input, 5-minute write, 1-hour write, cache read, output

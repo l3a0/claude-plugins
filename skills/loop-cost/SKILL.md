@@ -44,7 +44,7 @@ Count every agent the loop ran, not only the ones that produced its result.
 ## Price them
 
 Run the script from the subagents folder, or point `--dir` at it, and name
-the agents in any of three ways.
+the agents in any of four ways.
 
 ```bash
 S=${CLAUDE_SKILL_DIR}/scripts/agent-cost.py
@@ -63,6 +63,8 @@ $S --dir $D --match '^Read part'                   # by spawn description
    agents it matched on standard error, so check that list before reporting.
    This is the way to price a loop after a context compaction has dropped the
    ids, as long as its agents' descriptions share a pattern.
+4. **The session's own thread.** The word `session` names the session's own
+   transcript, as the section below on pricing the session's own thread says.
 
 Plain transcript paths work too: `$S <transcript.jsonl> [<transcript.jsonl> ...]`.
 A path that does not exist is an error, never looked up by its file name in
@@ -82,7 +84,7 @@ instead, use a zsh array: `R=(agent-a1 agent-a2); $S ${R/%/.jsonl}`.
 
 `--group NAME=SPEC` prices one group, and repeating it prints one total per
 group and then a combined total. SPEC is a list of ids, `@FILE` for a file of
-ids, or `match:REGEX` for a description match.
+ids, `match:REGEX` for a description match, or `session`.
 
 ```bash
 $S --dir $D \
@@ -99,14 +101,20 @@ combined total.
 A build's `## Cost` comment names what its own thread cost as well as its
 agents, because the thread writes the code, the briefs and the fixes. In the
 build of l3a0/ithildin-runtime
-[PR #493](https://github.com/l3a0/ithildin-runtime/pull/493) the thread cost at
-least 53.03 US dollars, and its review agents at least 110.15 US dollars. The session's
+[PR #493](https://github.com/l3a0/ithildin-runtime/pull/493), which closes
+[#484](https://github.com/l3a0/ithildin-runtime/issues/484), the thread cost at
+least 53.03 US dollars, and its review agents at least 110.15 US dollars, as
+[the cost comment on #484](https://github.com/l3a0/ithildin-runtime/issues/484#issuecomment-7423099349)
+records. The session's
 transcript sits at `~/.claude/projects/<project>/<session>.jsonl`, outside the
 subagents folder, and the session rarely knows those two folder names. So the
 word `session` names it. The script reads the session's id from
 `CLAUDE_CODE_SESSION_ID`, which Claude Code sets in every shell a session runs,
 and finds the one transcript with that id under `~/.claude/projects`, or under
-`CLAUDE_CONFIG_DIR` when that is set. `session:<id>` names another session.
+`projects` in `CLAUDE_CONFIG_DIR` when that is set. `session:<id>` names another
+session. An agent's shell holds the session's id too, so there `session` still
+names the session's main thread, and an agent prices itself by its own
+`agent-<id>`. An existing file named `session` stays a path.
 
 ```bash
 $S --dir $D \

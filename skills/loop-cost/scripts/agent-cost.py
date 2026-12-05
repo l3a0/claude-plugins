@@ -21,7 +21,10 @@ the session ID. Each is found as projects/*/ID.jsonl under CLAUDE_CONFIG_DIR,
 or ~/.claude when that is unset, so a build prices its own thread without
 knowing its project folder: `--group build=session`. A session that is still
 running is priced as of now. A missing variable, no such transcript, or one
-ID in two project folders is an error.
+ID in two project folders is an error. An agent's shell holds the session's
+id too, so there `session` still names the session's main thread, and an
+agent prices itself by its own `agent-<id>`. An existing file named `session`
+and a token holding a folder separator stay paths, as before.
 
 --ids-file FILE reads ids from FILE, one or more per line, `#` starting a
 comment; `-` reads standard input. --match REGEX selects every agent in DIR
@@ -167,17 +170,19 @@ def resolve(tokens, folder):
     """Turn paths and ids into transcript paths, failing on any not found."""
     paths, missing = [], []
     for arg in tokens:
-        if re.fullmatch(r"session(:[^\s,]*)?", arg):
-            paths.append(session_path(arg))
-            continue
         if os.path.isfile(arg):
             paths.append(arg)
+            continue
+        if re.fullmatch(r"session(:[^\s,]*)?", arg) and os.sep not in arg:
+            paths.append(session_path(arg))
             continue
         found, lost = [], []
         for token in re.split(r"[\s,]+", arg.strip()):
             if not token:
                 continue
-            if token == "session" or token.startswith("session:"):
+            # A file comes before the word `session`, so a transcript saved under that name still prices as before.
+            if (token == "session" or token.startswith("session:")) and os.sep not in token \
+                    and not os.path.isfile(token):
                 found.append(session_path(token))
                 continue
             # A token with a folder in it is a path, never an id, so a path
