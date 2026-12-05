@@ -253,6 +253,96 @@ class AgentCost(unittest.TestCase):
         out = self.price_one([record("m", {"cache_creation_input_tokens": MILLION})])
         self.assertEqual(self.totals(out), ["$5.00"])
 
+    def session_env(self, sid="s-123", folders=("-repo",)):
+        config = os.path.join(self.dir, "config")
+        for folder in folders:
+            os.makedirs(os.path.join(config, "projects", folder), exist_ok=True)
+            with open(os.path.join(config, "projects", folder, sid + ".jsonl"), "w") as f:
+                f.write(json.dumps(message("main", 5 * MILLION)) + "\n")
+        return dict(os.environ, CLAUDE_CONFIG_DIR=config, CLAUDE_CODE_SESSION_ID=sid)
+
+    def run_env(self, env, *args, ok=True):
+        done = subprocess.run([sys.executable, SCRIPT, "--dir", self.dir, *args],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode == 0, ok, done.stdout + done.stderr)
+        return done.stdout + done.stderr
+
+    def test_session_prices_the_running_sessions_own_transcript(self):
+        out = self.run_env(self.session_env(), "session")
+        self.assertIn("total: 5,000,000 tokens, $20.00", out)
+
+    def test_session_in_a_group_beside_the_agents(self):
+        out = self.run_env(self.session_env(), "--group", "build=session", "--group", "lens=a1")
+        self.assertIn("== build: 1 agent(s) ==", out)
+        self.assertIn("total: 6,000,000 tokens, $24.00", out.split("== combined")[1])
+
+    def test_session_with_an_id_names_another_session(self):
+        env = self.session_env(sid="s-456")
+        env["CLAUDE_CODE_SESSION_ID"] = "s-other"
+        out = self.run_env(env, "session:s-456 a2")
+        self.assertIn("total: 7,000,000 tokens, $28.00", out)
+
+    def test_session_without_the_variable_fails(self):
+        env = self.session_env()
+        del env["CLAUDE_CODE_SESSION_ID"]
+        self.assertIn("CLAUDE_CODE_SESSION_ID", self.run_env(env, "session", ok=False))
+
+    def test_session_with_no_transcript_fails_and_names_it(self):
+        env = self.session_env()
+        env["CLAUDE_CODE_SESSION_ID"] = "s-gone"
+        self.assertIn("no transcript for session s-gone", self.run_env(env, "session", ok=False))
+
+    def test_session_in_two_project_folders_fails(self):
+        out = self.run_env(self.session_env(folders=("-a", "-b")), "session", ok=False)
+        self.assertIn("2 project folders", out)
+
+    def test_session_without_config_dir_reads_home(self):
+        env = self.session_env()
+        home = os.path.join(self.dir, "home")
+        os.makedirs(os.path.join(home, ".claude"))
+        os.rename(env.pop("CLAUDE_CONFIG_DIR"), os.path.join(home, ".claude", "config-moved"))
+        os.rename(os.path.join(home, ".claude", "config-moved", "projects"), os.path.join(home, ".claude", "projects"))
+        env["HOME"] = home
+        self.assertIn("total: 5,000,000 tokens", self.run_env(env, "session"))
+
+    def test_session_in_a_config_folder_whose_name_holds_a_bracket(self):
+        env = self.session_env()
+        odd = os.path.join(self.dir, "con[f]ig")
+        os.rename(env["CLAUDE_CONFIG_DIR"], odd)
+        env["CLAUDE_CONFIG_DIR"] = odd
+        self.assertIn("total: 5,000,000 tokens", self.run_env(env, "session"))
+
+    def test_a_file_named_session_is_still_a_path(self):
+        env = self.session_env()
+        with open(os.path.join(self.dir, "session"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        self.assertIn("total: 1,000,000 tokens", done.stdout)
+
+    def test_a_file_named_session_in_a_list_is_still_a_path(self):
+        env = self.session_env()
+        with open(os.path.join(self.dir, "session"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session,a1"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        # The file's million and a1's million, not the session's five million.
+        self.assertIn("total: 2,000,000 tokens", done.stdout, done.stderr)
+
+    def test_a_path_that_starts_session_colon_is_still_a_path(self):
+        env = self.session_env()
+        os.makedirs(os.path.join(self.dir, "session:x"))
+        with open(os.path.join(self.dir, "session:x", "t.jsonl"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session:x/t.jsonl"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        self.assertIn("total: 1,000,000 tokens", done.stdout + done.stderr)
+
+    def test_session_id_with_a_path_in_it_fails(self):
+        self.assertIn("a session id holds only", self.run_env(self.session_env(), "session:a.b", ok=False))
+        # A token with a folder in it is a path, so it is never looked up as a session id.
+        self.assertIn("for 1 agent(s): session:../x", self.run_env(self.session_env(), "session:../x", ok=False))
+
     def test_every_listed_price(self):
         # input, 5-minute write, 1-hour write, cache read, output
         prices = {
