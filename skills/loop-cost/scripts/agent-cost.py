@@ -23,8 +23,8 @@ knowing its project folder: `--group build=session`. A session that is still
 running is priced as of now. A missing variable, no such transcript, or one
 ID in two project folders is an error. An agent's shell holds the session's
 id too, so there `session` still names the session's main thread, and an
-agent prices itself by its own `agent-<id>`. An existing file named `session`
-and a token holding a folder separator stay paths, as before.
+agent prices itself by its own `agent-<id>`. An existing file named `session` or
+`session:<id>` and a token holding a folder separator stay paths, as before.
 
 --ids-file FILE reads ids from FILE, one or more per line, `#` starting a
 comment; `-` reads standard input. --match REGEX selects every agent in DIR

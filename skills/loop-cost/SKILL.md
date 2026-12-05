@@ -114,7 +114,7 @@ and finds the one transcript with that id under `~/.claude/projects`, or under
 `projects` in `CLAUDE_CONFIG_DIR` when that is set. `session:<id>` names another
 session. An agent's shell holds the session's id too, so there `session` still
 names the session's main thread, and an agent prices itself by its own
-`agent-<id>`. An existing file named `session` stays a path.
+`agent-<id>`. An existing file named `session` or `session:<id>` stays a path.
 
 ```bash
 $S --dir $D \

@@ -320,6 +320,15 @@ class AgentCost(unittest.TestCase):
                               env=env, cwd=self.dir)
         self.assertIn("total: 1,000,000 tokens", done.stdout)
 
+    def test_a_file_named_session_in_a_list_is_still_a_path(self):
+        env = self.session_env()
+        with open(os.path.join(self.dir, "session"), "w") as f:
+            f.write(json.dumps(message("own", MILLION)) + "\n")
+        done = subprocess.run([sys.executable, SCRIPT, "session,a1"], capture_output=True, text=True,
+                              env=env, cwd=self.dir)
+        # The file's million and a1's million, not the session's five million.
+        self.assertIn("total: 2,000,000 tokens", done.stdout, done.stderr)
+
     def test_a_path_that_starts_session_colon_is_still_a_path(self):
         env = self.session_env()
         os.makedirs(os.path.join(self.dir, "session:x"))

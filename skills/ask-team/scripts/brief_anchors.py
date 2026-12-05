@@ -112,7 +112,10 @@ such as a description an older version put there, because a reprint would
 drop it. It writes nothing when it stops, and refuses a NEW_BRIEF that already exists,
 so a rerun cannot overwrite a brief the session has filled. On standard error
 it names each other line that still names an old head, for the session to
-read.
+read. That scan skips item lines, the entries --left adds, the CI-passed lines
+and the whole paragraph on what the round reads, whether the blank, --reads or
+--reads-file wrote it, because that paragraph names the last round's head on
+purpose.
 """
 
 import json
@@ -135,7 +138,7 @@ COMMENT = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<n
                      r"#(?:issuecomment|pullrequestreview)-\d+$")
 LEFT = "- Left for a follow-up issue, so not a new finding unless this change made it worse:"
 FACTS = "## Facts not to re-derive"
-CI_LINE = re.compile(r"^- CI passed on (?P<repo>[\w.-]+/[\w.-]+) PR #(?P<num>\d+) at (?P<list>.*)\.\s*$")
+CI_LINE = re.compile(r"^- CI passed on (?P<repo>[\w.-]+/[\w.-]+) PR #(?P<num>\d+) at (?P<list>.*?)\.?\s*$")
 CI_SHA = re.compile(r"`([0-9a-f]{7,40})`")
 # The conclusions a finished check run may have and still count as passed. GitHub documents the others, such as
 # failure, cancelled, timed_out, action_required, stale and startup_failure, and each counts as not passed.

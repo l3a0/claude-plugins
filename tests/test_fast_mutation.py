@@ -430,6 +430,18 @@ with tempfile.TemporaryDirectory() as root:
     with open(os.path.join(repo, 'latin.md'), 'rb') as f:
         check('a file that is not UTF-8 reads NOT-APPLIED and is left as it was',
               rows[1]['status'] == 'not-applied' and 'not UTF-8' in rows[1]['why'] and f.read() == b'caf\xe9\n')
+    # A spec holding a non-ASCII edit, written as UTF-8 bytes, read under a locale whose encoding is not UTF-8.
+    with open(os.path.join(repo, 'cafe.md'), 'wb') as f:
+        f.write('caf\u00e9 au lait\n'.encode('utf-8'))
+    path = os.path.join(root, 'spec-utf8.json')
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(dict(doc, baseline=[['tests/near.py']], select=[['tests/near.py']], mutants=[
+            {'name': 'accent', 'file': 'cafe.md', 'edits': [['caf\u00e9', 'cafe']]}]), f, ensure_ascii=False)
+    latin = dict(os.environ, LC_ALL='en_US.ISO8859-1', LANG='en_US.ISO8859-1', PYTHONUTF8='0')
+    done = subprocess.run([sys.executable, SCRIPT, path, '--out', os.path.join(root, 'out-utf8'), '--no-escalate'],
+                          capture_output=True, text=True, env=latin, stdin=subprocess.DEVNULL, timeout=120)
+    check('a spec is read as UTF-8 whatever the locale, so a non-ASCII edit applies',
+          'SURVIVED' in done.stdout and 'accent' in done.stdout and 'NOT-APPLIED' not in done.stdout)
     crashing_doc = dict(doc['mutants'][1], select=[['tests/crash.py']])
     code, out, rows = run(dict(doc, mutants=[crashing_doc]), '--no-escalate')
     with open(os.path.join(repo, 'run.md'), 'rb') as f:

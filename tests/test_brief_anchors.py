@@ -949,6 +949,15 @@ with tempfile.TemporaryDirectory() as BIN:
     check('the move of "at" mentions leaves the CI line, which names the last head on purpose', code == 0
           and '- CI passed on o/r PR #5 at `eeeeeee`.' in read(os.path.join(SCRATCH, 'held-out.md'))
           and 'still names' not in out)
+    bare = held.replace('at `eeeeeee`.', 'at `eeeeeee`')
+    code, out = nxt(brief('bare.md', bare), 'bare-out.md', 'fffffff6666', **moved)
+    check('a CI line with no closing period stays as it was too', code == 0
+          and '\n- CI passed on o/r PR #5 at `eeeeeee`\n' in read(os.path.join(SCRATCH, 'bare-out.md'))
+          and 'still names' not in out)
+    code, out = nxt(brief('bare2.md', bare), 'bare2-out.md', '--ci-passed', 'fffffff6666',
+                    **dict(moved, STUB_CI_SHA='eeeeeee'))
+    check('--ci-passed finds a CI line with no closing period rather than adding a second', code == 0
+          and read(os.path.join(SCRATCH, 'bare2-out.md')).count('CI passed on') == 1)
     code, out = nxt(brief('held2.md', held), 'held2-out.md', '--ci-passed', 'fffffff6666',
                     **dict(moved, STUB_CI_SHA='eeeeeee'))
     check('--ci-passed adds no head the list already holds', code == 0

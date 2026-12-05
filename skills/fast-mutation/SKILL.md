@@ -77,8 +77,9 @@ A runbook or design doc whose sentences a test asserts is mutated the same way a
 `file` can be any UTF-8 text file, such as `docs/what-a-person-runs.md`, and each edit swaps
 the pinned sentence for a false one. The runner reads and writes the file as bytes with no
 newline translation, so a file with CR or CRLF line endings keeps them, and a test that compares
-the file's bytes fails only on the edit. An edit that spans lines writes `\r\n` where the
-file has it, and one written with a bare `\n` there reads NOT-APPLIED. A file that is not
+the file's bytes fails only on the edit. An edit that spans lines names `\r\n` in its `old` where the
+file has it, because the runner matches bytes. An `old` with a bare `\n` after other text, where the file has
+`\r\n`, reads NOT-APPLIED. One that starts with `\n` still matches, at the `\n` of a `\r\n`. A file that is not
 UTF-8 reads NOT-APPLIED too.
 
 In 16 review rounds of [l3a0/ithildin-runtime PR #493](https://github.com/l3a0/ithildin-runtime/pull/493),
