@@ -1,20 +1,29 @@
 #!/usr/bin/env python3
-"""Run the Python facts that two role checks in scripts/gen_team.py state.
+"""Run the facts that two role checks in scripts/gen_team.py state, and hold the sentences that state them.
 
     python3 tests/test_role_facts.py
 
 `python3 scripts/gen_team.py --check` only compares the agent files with the
-generator, so a check that states a false fact about Python passes it. The
-review of pull request 151 found that a mutant deleting the test engineer's
-sentence on `__suppress_context__` survived. This test raises the exceptions
-the checks describe and asserts what Python does, and it asserts that each
-check still states the fact, so a change to either the fact or the sentence
-fails here. It pins facts, not wording: each check is searched for the one name
-the fact is about.
+generator, so a check that states a false fact passes it. The review of pull
+request 151 found that a mutant deleting the test engineer's sentence on
+`__suppress_context__` survived. This test covers three facts:
+
+1. Python sets `__suppress_context__` for any `raise ... from`, while the trace
+   of a refusal raised `from err` still prints the chained error.
+2. A pattern such as `.*` also matches a message that quotes its input.
+3. The base64 of a fake value alone is often not found inside the base64 of a
+   longer string that holds it, as whenever the value does not start a
+   multiple of three bytes in, so a search decodes first.
+
+For each fact it runs Python and asserts the outcome, and it asserts that the
+check still holds the sentence that states the fact. Deleting or rewording that
+sentence fails the test, which sends whoever edits it back here to run the fact
+again. It holds these three facts and no other clause of either check.
 """
 
 import base64
 import pathlib
+import re
 import sys
 import traceback
 
@@ -56,6 +65,10 @@ class Refused(Exception):
     pass
 
 
+# Python names a class by its module in a trace, except for __main__.
+REFUSED = "Refused" if Refused.__module__ == "__main__" else f"{Refused.__module__}.Refused"
+
+
 def refuse(chain):
     try:
         raise ValueError("FAKE-KEY-123")
@@ -76,26 +89,50 @@ def raised(chain):
 
 
 tester = role_check("test-engineer", "Where a test asserts that a message must not quote its input")
+security = role_check("security-reviewer", "Check that error messages, exceptions and logs from code that holds a credential")
 check("the test engineer's no-quote check is in gen_team.py", bool(tester))
-check("that check names `__suppress_context__` and `raise ... from`",
-      "`__suppress_context__`" in tester and "`raise ... from`" in tester)
+check("the security reviewer's error-text check is in gen_team.py", bool(security))
 
+# Fact 1: a chained error.
+check("the test engineer's check states fact 1",
+      "Python sets `__suppress_context__` for any `raise ... from`, so a refusal raised `from err` "
+      "passes a check on that attribute while its trace still prints the error." in tester)
 by_from = raised("from err")
 check("`raise ... from err` sets __suppress_context__", by_from.__suppress_context__ is True)
-check("the trace of `raise ... from err` still prints the chained error",
-      any("FAKE-KEY-123" in line for line in trace_without_frames(by_from)))
-check("a check on __suppress_context__ alone cannot tell `from err` from `from None`",
-      raised("from None").__suppress_context__ is True)
+check("`raise ... from None` sets it too", raised("from None").__suppress_context__ is True)
+check("the trace of `raise ... from err` prints the chained error",
+      trace_without_frames(by_from) == [
+          "Traceback (most recent call last):",
+          "ValueError: FAKE-KEY-123",
+          "",
+          "The above exception was the direct cause of the following exception:",
+          "",
+          "Traceback (most recent call last):",
+          f"{REFUSED}: refused",
+      ])
 check("the trace of `raise ... from None` prints only the refusal",
-      trace_without_frames(raised("from None")) == ["Traceback (most recent call last):", "Refused: refused"])
+      trace_without_frames(raised("from None")) == ["Traceback (most recent call last):", f"{REFUSED}: refused"])
 check("str() of a chained refusal shows none of the chained error",
       str(by_from) == "refused" and str(raised("implicit")) == "refused")
 
-security = role_check("security-reviewer", "Check that error messages, exceptions and logs from code that holds a credential")
-check("the security reviewer's error-text check is in gen_team.py", bool(security))
-check("that check names base64 as a form a search must also try", "base64" in security)
-basic = base64.b64encode(b"user:FAKE-PASS-456").decode()
-check("a search for a planted value misses it inside a base64 Basic header", "FAKE-PASS-456" not in basic)
+# Fact 2: a loose pattern matches a quote.
+check("the test engineer's check states fact 2", "since a pattern such as `.*` also matches a quote" in tester)
+check("`.*` matches a message that quotes its input",
+      re.fullmatch(r"refused at \d{2}:\d{2}:\d{2}: .*", "refused at 12:30:01: key FAKE-KEY-123") is not None)
+
+# Fact 3: base64 is searched after decoding.
+check("the security reviewer's check states fact 3",
+      "after decoding each encoded run the output holds, such as base64 or URL encoding, because the encoding "
+      "of a fake value alone is often not found inside the encoding of a longer string that holds it, as with "
+      "base64 whenever the value does not start a multiple of three bytes in" in security)
+fake = b"FAKE-PASS-456"
+header = base64.b64encode(b"user:" + fake).decode()
+check("the plain fake value is not in a base64 Basic header", fake.decode() not in header)
+check("the base64 of the fake value alone is not in it, since `user:` is five bytes",
+      base64.b64encode(fake).decode() not in header)
+check("it is found after a prefix of three bytes",
+      base64.b64encode(fake).decode() in base64.b64encode(b"ab:" + fake).decode())
+check("decoding the header finds the fake value", fake in base64.b64decode(header))
 
 if failures:
     sys.exit(f"{len(failures)} check(s) failed")
