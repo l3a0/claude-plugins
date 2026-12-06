@@ -86,7 +86,8 @@ exact access). Reports of particular interest:
   folder inside a git repository. In scope is any way its scripts send that
   text off the machine, or write it outside the folders they are given.
 - `loop-cost` reads Claude Code session transcripts under
-  `~/.claude/projects`, which hold anything a session read or wrote, and
+  `~/.claude/projects`, or under `projects` in `CLAUDE_CONFIG_DIR` where
+  that is set, which hold anything a session read or wrote, and
   prints only token counts and dollars. Its skill then posts those figures as
   a `## Cost` comment through the user's `gh` login, with a skill proposal in
   the session's own words. In scope is any path that puts transcript content,
