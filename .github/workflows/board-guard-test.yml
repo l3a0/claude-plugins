@@ -39,6 +39,8 @@ jobs:
         run: python3 tests/test_ask_team_links.py
       - name: Every table has a title
         run: python3 tests/test_table_titles.py
+      - name: No Python file warns when compiled
+        run: python3 tests/test_compile_warnings.py
       - name: loop-cost agent-cost tests
         run: python3 tests/test_agent_cost.py
       - name: book-to-rules script tests
@@ -57,7 +59,9 @@ jobs:
     # Python 3.9's parser quotes the source line in a hint, and raises ValueError on a NUL byte where a recent Python
     # raises SyntaxError. So only a run on 3.9 tests removed_tests.py's escape of the quoted line, and its ValueError
     # handler on real source. The script's docstring names 3.9 as the oldest Python it supports. REMOVED_TESTS_PY39
-    # makes the test fail, rather than skip its 3.9 checks, if this job ever runs another Python.
+    # makes the test fail, rather than skip its 3.9 checks, if this job ever runs another Python. The compile-warnings
+    # test runs here too, because Python before 3.12 reports an invalid escape as a DeprecationWarning, not a
+    # SyntaxWarning, so only this job tests that half of it.
     # setup-python has no 3.9 build for Ubuntu 26.04, which ubuntu-latest now names, so this job pins 24.04. The
     # price is that the job breaks when GitHub retires the 24.04 image, and needs another way to fetch 3.9 then.
     runs-on: ubuntu-24.04
@@ -72,3 +76,5 @@ jobs:
         run: python tests/test_removed_tests.py
         env:
           REMOVED_TESTS_PY39: "1"
+      - name: No Python file warns when compiled, on Python 3.9
+        run: python tests/test_compile_warnings.py
