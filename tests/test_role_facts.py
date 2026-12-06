@@ -16,9 +16,10 @@ request 151 found that a mutant deleting the test engineer's sentence on
    multiple of three bytes in, so a search decodes first.
 
 For each fact it runs Python and asserts the outcome, and it asserts that the
-check still holds the sentence that states the fact. Deleting or rewording that
-sentence fails the test, which sends whoever edits it back here to run the fact
-again. It holds these three facts and no other clause of either check.
+check still holds the words that state the fact, so deleting or changing those
+words fails the test and sends whoever edits them back here. A reversal written
+elsewhere in the same sentence, or in any other clause of either check, still
+passes, so the checks are still read by review.
 """
 
 import base64
@@ -116,7 +117,9 @@ check("str() of a chained refusal shows none of the chained error",
       str(by_from) == "refused" and str(raised("implicit")) == "refused")
 
 # Fact 2: a loose pattern matches a quote.
-check("the test engineer's check states fact 2", "since a pattern such as `.*` also matches a quote" in tester)
+check("the test engineer's check states fact 2",
+      "matches it with a pattern that admits only that part's own format and no input the test supplied, "
+      "since a pattern such as `.*` also matches a quote" in tester)
 check("`.*` matches a message that quotes its input",
       re.fullmatch(r"refused at \d{2}:\d{2}:\d{2}: .*", "refused at 12:30:01: key FAKE-KEY-123") is not None)
 
@@ -130,7 +133,7 @@ header = base64.b64encode(b"user:" + fake).decode()
 check("the plain fake value is not in a base64 Basic header", fake.decode() not in header)
 check("the base64 of the fake value alone is not in it, since `user:` is five bytes",
       base64.b64encode(fake).decode() not in header)
-check("it is found after a prefix of three bytes",
+check("it is found after a prefix of three bytes when it ends the string",
       base64.b64encode(fake).decode() in base64.b64encode(b"ab:" + fake).decode())
 check("decoding the header finds the fake value", fake in base64.b64decode(header))
 
