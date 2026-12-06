@@ -140,6 +140,15 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. The anchors paragraph, the paragraph on what the round reads, the line on CI passed under `## Facts not to re-derive`, and the follow-up line under `## Out of scope`, all in `skills/ask-team/templates/review-brief.md`. The CI line joined the list with `--ci-passed` in [PR #149](https://github.com/l3a0/claude-plugins/pull/149).
 
   `tests/test_brief_anchors.py` holds what the script does, and no test holds the three descriptions together, so that check is by hand.
+- **The five kinds of item `compaction_diff.py` compares** are stated in six places: code, issue and pull request references, links, headings, and words holding a digit. So a change to what the script compares, or to what counts as one of the kinds, is checked against all six. The review of [PR #144](https://github.com/l3a0/claude-plugins/pull/144) asked for this entry in round 1, and the owner approved it on 2026-12-06.
+  1. The numbered list of kinds in the docstring of `skills/decompose-problem/scripts/compaction_diff.py`.
+  2. The list that follows "The script compares the two bodies as sets of five kinds of item" in `skills/decompose-problem/SKILL.md`.
+  3. The sentence in [README.md](README.md)'s `### decompose-problem` section that names what the script checks a compacted body lost.
+  4. The description in `.claude-plugin/plugin.json`.
+  5. The plugin entry's description in `.claude-plugin/marketplace.json`.
+  6. The `compaction_diff.py` item in [SECURITY.md](SECURITY.md)'s scope list.
+
+  The two manifest descriptions say "number" where the other four say "word holding a digit", which a summary's wording allows. No test holds the six together, so the check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
