@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the facts that two role checks in scripts/gen_team.py state, and hold the sentences that state them.
+"""Run the facts that two role checks in scripts/gen_team.py state, and hold the words that state them.
 
     python3 tests/test_role_facts.py
 
