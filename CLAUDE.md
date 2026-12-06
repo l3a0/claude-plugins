@@ -140,6 +140,23 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. The anchors paragraph, the paragraph on what the round reads, the line on CI passed under `## Facts not to re-derive`, and the follow-up line under `## Out of scope`, all in `skills/ask-team/templates/review-brief.md`. The CI line joined the list with `--ci-passed` in [PR #149](https://github.com/l3a0/claude-plugins/pull/149).
 
   `tests/test_brief_anchors.py` holds what the script does, and no test holds the three descriptions together, so that check is by hand.
+- **The five kinds of item `compaction_diff.py` compares** are stated in six places. So a change to what the script compares, or to what counts as one of the kinds, is checked against all six. The review of [PR #144](https://github.com/l3a0/claude-plugins/pull/144) asked for this entry in round 1, and the owner approved it on 2026-12-06.
+  1. The numbered list of kinds in the docstring of `skills/decompose-problem/scripts/compaction_diff.py`.
+  2. The list that follows "The script compares the two bodies as sets of five kinds of item" in `skills/decompose-problem/SKILL.md`.
+  3. The sentence in [README.md](README.md)'s `### decompose-problem` section that names what the script checks a compacted body lost.
+  4. The description in `.claude-plugin/plugin.json`.
+  5. The plugin entry's description in `.claude-plugin/marketplace.json`.
+  6. The `compaction_diff.py` item in [SECURITY.md](SECURITY.md)'s scope list.
+
+  The script, `SKILL.md`, the README and `SECURITY.md` describe the fifth kind as a word that holds a digit, and the script also names it `numbers` in its docstring and its output. The two manifests call it a number, which a summary's shorter wording allows.
+
+  The count "five" also sits outside the six passages, so a change to how many kinds there are reaches these as well.
+  - The sentences in `skills/decompose-problem/SKILL.md` that start "`scripts/compaction_diff.py` in this skill checks", "The script compares the two bodies as sets of five kinds of item" and "The script reads only these".
+  - The README sentence that starts "The script reads only those five kinds".
+  - In the script, its docstring's first line, its docstring's sentence that starts "The script collects five kinds", the docstring of `collect`, and its `ok:` line.
+  - The checks in `tests/test_compaction_diff.py` that hold the `ok:` line, whole or in part.
+
+  `tests/test_compaction_diff.py` holds what the script compares, and no test holds the six descriptions together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
