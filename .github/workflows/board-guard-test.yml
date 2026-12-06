@@ -17,6 +17,8 @@ jobs:
         run: python3 scripts/gen_seats.py --check
       - name: Team role files match their generator
         run: python3 scripts/gen_team.py --check
+      - name: Role checks' Python facts hold
+        run: python3 tests/test_role_facts.py
       - name: kindle-highlights stitch tests
         run: python3 tests/test_stitch.py
       - name: ask-team brief_anchors tests
