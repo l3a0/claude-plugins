@@ -113,8 +113,6 @@ LINE_NUMBER = re.compile(r"^([ \t]*(?:>[ \t]*)*)(\d{1,9})([.)])(?=[ \t]|$)", re.
 PLACE = re.compile("\x00([a-z]+)\x00")
 # A list marker, such as `-`, `*`, `+`, `3.` or `3)`.
 MARKER = re.compile(r"(\d{1,9})[.)]|[-*+]")
-# A line that opens a list item, also inside a quote.
-ITEM_LINE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:\d{1,9}[.)]|[-*+])(?:[ \t]|$)")
 FENCE_OPEN = re.compile(r"(`{3,}|~{3,})(.*)$")
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", re.S)
 GITHUB_REF_URL = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/(?:issues|pull)/(\d+)([^\s)>\]]*)")
@@ -155,15 +153,13 @@ def dedent(line, width):
     return ""
 
 
-def fence_opening(line, para):
+def fence_opening(line):
     """Return (width, fence, item) when the line opens a fenced code block, else None.
 
     `width` is the column the block's lines are measured from. `item` is true when the fence opens
     on the line of one or more list markers, as in `1. ```bash` or `- 1. ```bash`, where the
     block's lines sit under the item's text, from the column after the marker and the one to four
-    columns of space that follow it, as GitHub reads a list item. `para` is true when the line
-    before is the text of a paragraph outside a list, which a numbered marker other than `1`
-    cannot interrupt.
+    columns of space that follow it, as GitHub reads a list item.
     """
     rest = line.lstrip(" \t")
     width = columns(line[:len(line) - len(rest)])
@@ -172,8 +168,6 @@ def fence_opening(line, para):
         marker = MARKER.match(rest)
         if not marker:
             break
-        if para and not item and marker.group(1) is not None and int(marker.group(1)) != 1:
-            return None
         after = rest[marker.end():]
         gap = after[:len(after) - len(after.lstrip(" \t"))]
         width += marker.end()
@@ -194,29 +188,19 @@ def split_fences(text):
     """Return the text outside fenced code blocks, and the lines inside them."""
     outside, inside = [], []
     fence = width = None
-    item = para = in_list = False
+    item = False
     lines = text.split("\n")
     index = 0
     while index < len(lines):
         line = lines[index]
         bare = line.strip()
         if fence is None:
-            opened = fence_opening(line, para)
+            opened = fence_opening(line)
             if opened:
                 width, fence, item = opened
                 outside.append("")
-                para = False
             else:
                 outside.append(line)
-                if ITEM_LINE.match(line):
-                    in_list, para = True, False
-                elif not bare or bare.startswith("#"):
-                    para = False
-                else:
-                    # A line after a blank one that does not sit under an item ends the list.
-                    if in_list and not para and not line[:1].isspace() and index and not lines[index - 1].strip():
-                        in_list = False
-                    para = not in_list
             index += 1
             continue
         deeper = columns(line[:len(line) - len(line.lstrip(" \t"))]) - width
