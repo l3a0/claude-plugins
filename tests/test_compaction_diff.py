@@ -440,13 +440,37 @@ check("each fence on a list item's line is listed by its own line number, and a 
       [line for line in out.splitlines() if line.startswith('read side by side:')]
       == ["read side by side: before line 9 opens a code block on a list item's line",
           "read side by side: after line 9 opens a code block on a list item's line"])
+code, out, _ = run('Intro\n\n```\na\n```\n\n- b\n\n  - ```\n    rm 1\n    ```\n', 'Intro\n\n```\na\n```\n\n- b\n\n  - ```\n    ```\n')
+check('a listed fence still ends the output with the FAIL line when an item was lost',
+      code == 1 and out.splitlines()[-1].startswith('FAIL:'))
+check('the listed lines come after the word counts',
+      [line.split(':')[0] for line in out.splitlines()[-4:-1]] == ['words', 'read side by side', 'read side by side'])
+code, out, _ = run('- ```\n  rm 1\n  ```\n', 'Intro\n\n- ```\n  ```\n')
+check("each side's listing names that side's own line",
+      [line for line in out.splitlines() if line.startswith('read side by side:')]
+      == ["read side by side: before line 1 opens a code block on a list item's line",
+          "read side by side: after line 3 opens a code block on a list item's line"])
+code, out, _ = run('- ```\n  a\n  ```\n- ```\n  b 1\n  ```\n', '- ```\n  a\n  ```\n- ```\n  b 1\n  ```\n')
+check('two fences on list items on one side are both listed, in order',
+      [line for line in out.splitlines() if line.startswith('read side by side: before')]
+      == ["read side by side: before line 1 opens a code block on a list item's line",
+          "read side by side: before line 4 opens a code block on a list item's line"])
+code, out, _ = run('Steps:\n> 1. ~~~bash\n>    rm -rf /data/raw\n>    ~~~\n', 'Steps:\n> 1. ~~~bash\n>    ~~~\n')
+check('a fence inside a quote is read as prose and not listed, as the docstring says', code == 0 and 'read side by side' not in out)
+for name, ch in (('a space', ' '), ('a tab', '\t')):
+    code, out, _ = run(f'```\nkeep\n```{ch}\nThe limit is 5.\n', f'```\nkeep\n```{ch}\nThe limit is.\n')
+    check(f'{name} after a fence line still closes the fence',
+          code == 1 and section(out, 'code') == ['code: 0 lost, 0 gained'] and '  lost:   5' in section(out, 'numbers'))
+code, out, _ = run('- ```bash\n  echo a\n \n  rm 1\n  ```\n', '- ```bash\n  echo a\n \n  ```\n')
+check("a line of one no-break space left of the item's text ends the item's fence, as on GitHub",
+      code == 1 and section(out, 'code') == ['code: 0 lost, 0 gained'] and '  lost:   1' in section(out, 'numbers'))
 code, out, _ = run('- ```\n  a\n  ```\n', '- ```\n  a\n  ```\n')
 check("a listed fence does not change the exit code", code == 0 and "read side by side: before line 1 opens" in out)
 code, out, _ = run('```\nrm 1\n```\n', '```\n```\n')
 check("a body with no fence on a list item's line lists none", code == 1 and 'read side by side' not in out)
 code, out, _ = run('a 1\n', 'a 1\n')
-check('a clean result still says every fenced block needs reading side by side',
-      out.splitlines()[-1] == 'ok: the after side lost none of the five kinds. Every fenced block still needs reading side by side.')
+check('a clean result still says the two bodies need reading side by side',
+      out.splitlines()[-1] == 'ok: the after side lost none of the five kinds. The two bodies still need reading side by side, every fenced block included.')
 code, out, _ = run('~~~ sh `x`\nrm 1\n~~~\n', '~~~ sh `x`\n~~~\n')
 check('a tilde fence whose info string holds a backtick opens a fence', code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
 for name, ch in (('a no-break space', ' '), ('an em space', ' '), ('a form feed', '\x0c')):

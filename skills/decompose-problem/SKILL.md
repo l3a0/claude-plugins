@@ -130,12 +130,13 @@ The script compares the two bodies as sets of five kinds of item.
       sentence.
 
 It prints what the new body lost and gained of each kind, then the word counts of both, then
-each line of either body where a fenced code block opens on a list marker's line. A
+each line of either body where it reads a fenced code block opening on a list marker's line
+outside a quote. A
 printed item shows some characters as escapes and each backslash doubled, so `comment.md` quotes
 an item from the body rather than from the output. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
 five kinds, and its docstring lists the forms of them it does not read, such as a heading
-underlined with `---`, a heading inside a quote, a link with a relative target, or how often
+underlined with `---`, a heading or a fenced block inside a quote, a link with a relative target, or how often
 an item appears. So a fact in one
 of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
 row of a table a number sits in, still needs the two bodies read side by side. So does every
