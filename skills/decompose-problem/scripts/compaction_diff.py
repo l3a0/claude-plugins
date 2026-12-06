@@ -55,10 +55,11 @@ unread, and a fact held only in one of them can be lost without a report.
    and every fenced block still needs reading side by side. It misreads some
    fences on a list marker's line, such as `2. ```text` inside a paragraph,
    which GitHub reads as text, so it lists each fence it opens on a list
-   marker's line, outside a quote, by its line number for that read. A fenced
-   block inside a quote, such as `> ~~~bash` or `> 1. ~~~bash`, is read as
-   prose and not listed, so a code line in it with no digit can be lost
-   without a report.
+   marker's line, outside a quote, by its line number for that read. A
+   tilde-fenced block inside a quote, such as `> ~~~bash` or `> 1. ~~~bash`,
+   is read as prose and not listed, so a code line in it with no digit can be
+   lost without a report. A backtick-fenced one is read as one code span, so a
+   change inside it is reported.
 3. A fact held in words alone, such as "three", "halts" against "does not
    halt", a time zone, a unit written as its own word, a mark of feet or
    inches, as in `6'` against `6"`, or which row of a table a number sits in.
@@ -195,7 +196,7 @@ def fence_opening(line):
 
 def split_fences(text):
     """Return the text outside fenced code blocks, the lines inside them, and the line numbers,
-    counted from 1, of each fence that opens on a list marker's line, which `main` lists for the
+    counted from 1, of each fence it opens on a list marker's line, which `main` lists for the
     side-by-side read."""
     outside, inside, items = [], [], []
     fence = width = None
@@ -302,7 +303,7 @@ def number_words(prose):
 
 def collect(text, home=None, item_fences=None):
     """Return a dict of the five kinds, each a set of strings. A list passed as `item_fences` gets
-    the line number of each fence that opens on a list marker's line."""
+    the line number of each fence `split_fences` opens on a list marker's line."""
     prose, fenced, items = split_fences(text.replace("\x00", "\ufffd"))
     if item_fences is not None:
         item_fences.extend(items)
@@ -444,9 +445,10 @@ def main(argv=None):
             lines.extend(f"  gained: {shown(item)}" for item in gained)
         lines.append(f"words: {len(before_text.split())} -> {len(after_text.split())}")
         # The script reads a fence on a list item's line by patterns and misreads some of them, so
-        # each one is listed for the side-by-side read rather than trusted.
+        # each one it opens is listed for the side-by-side read rather than trusted. The line says
+        # what the script read, because GitHub may read no fence there.
         for side, items in (("before", before_items), ("after", after_items)):
-            lines.extend(f"read side by side: {side} line {number} opens a code block on a list item's line"
+            lines.extend(f"read side by side: {side} line {number} is where the script read a fence opening on a list item's line"
                          for number in items)
         if lost_total:
             lines.append(f"FAIL: the after side lost {lost_total} item(s). Restore each one, or account for it.")
