@@ -148,13 +148,13 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   5. The plugin entry's description in `.claude-plugin/marketplace.json`.
   6. The `compaction_diff.py` item in [SECURITY.md](SECURITY.md)'s scope list.
 
-  The script names the fifth kind `numbers` in its docstring and its output, and the two manifests call it a number. Every place but the manifests also describes it as a word that holds a digit. Each wording is allowed.
+  The script, `SKILL.md`, the README and `SECURITY.md` describe the fifth kind as a word that holds a digit, and the script also names it `numbers` in its docstring and its output. The two manifests call it a number, which a summary's shorter wording allows.
 
   The count "five" also sits outside the six passages, so a change to how many kinds there are reaches these as well.
-  - The sentences in `skills/decompose-problem/SKILL.md` that start "`scripts/compaction_diff.py` in this skill checks" and "The script reads only these".
-  - The README sentence after the one item 3 names, which starts "The script reads only those five kinds".
+  - The sentences in `skills/decompose-problem/SKILL.md` that start "`scripts/compaction_diff.py` in this skill checks", "The script compares the two bodies as sets of five kinds of item" and "The script reads only these".
+  - The README sentence that starts "The script reads only those five kinds".
   - In the script, its docstring's first line, its docstring's sentence that starts "The script collects five kinds", the docstring of `collect`, and its `ok:` line.
-  - The checks in `tests/test_compaction_diff.py` that hold the `ok:` line word for word.
+  - The checks in `tests/test_compaction_diff.py` that hold the `ok:` line, whole or in part.
 
   `tests/test_compaction_diff.py` holds what the script compares, and no test holds the six descriptions together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
