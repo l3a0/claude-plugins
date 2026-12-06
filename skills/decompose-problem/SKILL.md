@@ -129,7 +129,8 @@ The script compares the two bodies as sets of five kinds of item.
    3. A number of ten digits or more at the start of a line counts the same as that number in a
       sentence.
 
-It prints what the new body lost and gained of each kind, then the word counts of both. A
+It prints what the new body lost and gained of each kind, then the word counts of both, then
+each line of either body where a fenced code block opens on a list marker's line. A
 printed item shows some characters as escapes and each backslash doubled, so `comment.md` quotes
 an item from the body rather than from the output. Text
 that moved, and a second telling that was cut, count as kept. The script reads only these
@@ -139,7 +140,9 @@ an item appears. So a fact in one
 of those forms, or held in words, such as "halts" against "does not halt", a time zone, or which
 row of a table a number sits in, still needs the two bodies read side by side. So does every
 fenced code block, because the script finds fences by patterns, and a fence it misreads turns the
-code and prose after it around. The word counts show how much prose changed.
+code and prose after it around. Start with the blocks it lists by line, because it misreads some
+fences on a list marker's line, such as `2. ```text` inside a paragraph. The word counts show how
+much prose changed.
 
 Three loops in l3a0/ithildin-runtime wrote this check by hand, on
 [#261](https://github.com/l3a0/ithildin-runtime/issues/261),

@@ -425,6 +425,37 @@ code, out, _ = run('-    ```bash\n     rm 1\n     ```\n', '-    ```bash\n     ``
 check('four spaces after a marker still open a fence', code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
 code, out, _ = run('It holds\n1. ```text\n   rm 1\n   ```\n', 'It holds\n1. ```text\n   ```\n')
 check('a marker 1 inside a paragraph opens a fence', code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+# The script reads a fence on a list item's line by patterns and misreads some forms, such as a
+# numbered marker other than 1 inside a paragraph, so it lists each one for the side-by-side read
+# rather than reading it again here. These bodies pin that listing on forms it misreads.
+for name, before in (('a fence line under it', 'The guard holds more than\n2. ```text\n   ```bash\nrm -rf /data/raw\n```\n\nEnd.\n'),
+                     ('a tilde fence line under it', 'The guard holds more than\n2. ~~~text\n   ~~~bash\nrm -rf /data/raw\n~~~\n\nEnd.\n'),
+                     ('lines indented under the marker', 'The guard holds more than\n2. ```text\n   x\n   ```\n   rm -rf /data/raw\n   ```\n')):
+    code, out, _ = run(before, ''.join(line for line in before.splitlines(True) if 'rm -rf' not in line))
+    check(f'a numbered marker other than 1 inside a paragraph, with {name}, is listed for the side-by-side read on both sides',
+          "read side by side: before line 2 opens a code block on a list item's line\n"
+          "read side by side: after line 2 opens a code block on a list item's line\n" in out)
+code, out, _ = run('Intro\n\n```\na\n```\n\n- b\n\n  - ```\n    rm 1\n    ```\n', 'Intro\n\n```\na\n```\n\n- b\n\n  - ```\n    ```\n')
+check("each fence on a list item's line is listed by its own line number, and a fence on no item's line is not",
+      [line for line in out.splitlines() if line.startswith('read side by side:')]
+      == ["read side by side: before line 9 opens a code block on a list item's line",
+          "read side by side: after line 9 opens a code block on a list item's line"])
+code, out, _ = run('- ```\n  a\n  ```\n', '- ```\n  a\n  ```\n')
+check("a listed fence does not change the exit code", code == 0 and "read side by side: before line 1 opens" in out)
+code, out, _ = run('```\nrm 1\n```\n', '```\n```\n')
+check("a body with no fence on a list item's line lists none", code == 1 and 'read side by side' not in out)
+code, out, _ = run('a 1\n', 'a 1\n')
+check('a clean result still says every fenced block needs reading side by side',
+      out.splitlines()[-1] == 'ok: the after side lost none of the five kinds. Every fenced block still needs reading side by side.')
+code, out, _ = run('~~~ sh `x`\nrm 1\n~~~\n', '~~~ sh `x`\n~~~\n')
+check('a tilde fence whose info string holds a backtick opens a fence', code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+for name, ch in (('a no-break space', ' '), ('an em space', ' '), ('a form feed', '\x0c')):
+    code, out, _ = run(f'```\nkeep\n```{ch}\nrm 1\n```\n', f'```\nkeep\n```{ch}\n```\n')
+    check(f'{name} after a fence line keeps the fence open, so the line after it is code',
+          code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])
+code, out, _ = run('1. ```bash\n   \trm 1\n   ```\n', '1. ```bash\n   ```\n')
+check("a tab at the item's text column stays at the start of the code line",
+      code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   \trm 1'])
 code, out, _ = run('  ```\nrm 1\n  ```\n', '  ```\n  ```\n')
 check("a line left of a fence's indent stays in the fence where no list item opened it",
       code == 1 and section(out, 'code') == ['code: 1 lost, 0 gained', '  lost:   rm 1'])

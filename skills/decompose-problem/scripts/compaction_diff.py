@@ -49,9 +49,13 @@ unread, and a fact held only in one of them can be lost without a report.
    inside a quote or a list item, including one on the marker's line, such as
    `- ## Tests`.
 2. An indented code block. Its lines count as prose, so its numbers count, and
-   a fence line inside one opens a fence. The script finds fences by patterns,
-   so a fence it misreads turns the code and prose after it around, and every
-   fenced block still needs reading side by side.
+   a fence line inside one opens a fence, as does a fence line indented four or
+   more columns that continues a paragraph. The script finds fences by
+   patterns, so a fence it misreads turns the code and prose after it around,
+   and every fenced block still needs reading side by side. It misreads some
+   fences on a list marker's line, such as `2. ```text` inside a paragraph,
+   which GitHub reads as text, so it lists every fence on a list marker's line
+   by its line number for that read.
 3. A fact held in words alone, such as "three", "halts" against "does not
    halt", a time zone, a unit written as its own word, a mark of feet or
    inches, as in `6'` against `6"`, or which row of a table a number sits in.
@@ -71,7 +75,8 @@ unread, and a fact held only in one of them can be lost without a report.
 So the script narrows what the prose read must catch, and does not replace it.
 
 It prints, for each kind, what the after side lost and what it gained, then
-the word counts of both sides. Three sorts of character print as an escape,
+the word counts of both sides, then the line of each fence that opens on a
+list marker's line, on each side, with `read side by side:` before it. Three sorts of character print as an escape,
 written `\\xNN`, `\\uNNNN` or `\\UNNNNNNNN`.
 
 1. Every control, format, separator, private-use or unassigned character,
@@ -185,19 +190,23 @@ def fence_opening(line):
 
 
 def split_fences(text):
-    """Return the text outside fenced code blocks, and the lines inside them."""
-    outside, inside = [], []
+    """Return the text outside fenced code blocks, the lines inside them, and the line numbers,
+    counted from 1, of each fence that opens on a list marker's line, which `main` lists for the
+    side-by-side read."""
+    outside, inside, items = [], [], []
     fence = width = None
     item = False
     lines = text.split("\n")
     index = 0
     while index < len(lines):
         line = lines[index]
-        bare = line.strip()
+        bare = line.strip(" \t")
         if fence is None:
             opened = fence_opening(line)
             if opened:
                 width, fence, item = opened
+                if item:
+                    items.append(index + 1)
                 outside.append("")
             else:
                 outside.append(line)
@@ -217,7 +226,7 @@ def split_fences(text):
                 inside.append(line.rstrip())
         outside.append("")
         index += 1
-    return "\n".join(outside), inside
+    return "\n".join(outside), inside, items
 
 
 def heading_title(raw):
@@ -287,9 +296,12 @@ def number_words(prose):
             yield word
 
 
-def collect(text, home=None):
-    """Return a dict of the five kinds, each a set of strings."""
-    prose, fenced = split_fences(text.replace("\x00", "\ufffd"))
+def collect(text, home=None, item_fences=None):
+    """Return a dict of the five kinds, each a set of strings. A list passed as `item_fences` gets
+    the line number of each fence that opens on a list marker's line."""
+    prose, fenced, items = split_fences(text.replace("\x00", "\ufffd"))
+    if item_fences is not None:
+        item_fences.extend(items)
     found = {kind: set() for kind in KINDS}
 
     found["code"].update(fenced)
@@ -415,7 +427,9 @@ def main(argv=None):
         # A character the terminal's encoding lacks prints as an escape rather than stopping the list.
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="backslashreplace")
-        before, after = collect(before_text, args.repo), collect(after_text, args.repo)
+        before_items, after_items = [], []
+        before = collect(before_text, args.repo, before_items)
+        after = collect(after_text, args.repo, after_items)
         lines, lost_total = [], 0
         for kind in KINDS:
             lost = sorted(before[kind] - after[kind])
@@ -425,10 +439,15 @@ def main(argv=None):
             lines.extend(f"  lost:   {shown(item)}" for item in lost)
             lines.extend(f"  gained: {shown(item)}" for item in gained)
         lines.append(f"words: {len(before_text.split())} -> {len(after_text.split())}")
+        # The script reads a fence on a list item's line by patterns and misreads some of them, so
+        # each one is listed for the side-by-side read rather than trusted.
+        for side, items in (("before", before_items), ("after", after_items)):
+            lines.extend(f"read side by side: {side} line {number} opens a code block on a list item's line"
+                         for number in items)
         if lost_total:
             lines.append(f"FAIL: the after side lost {lost_total} item(s). Restore each one, or account for it.")
         else:
-            lines.append("ok: the after side lost none of the five kinds")
+            lines.append("ok: the after side lost none of the five kinds. Every fenced block still needs reading side by side.")
         print("\n".join(lines), flush=True)
     except Exception as error:  # Exit 1 must always come with its whole list of lost items.
         print(f"compaction_diff.py: failed while comparing the bodies: {error!r}", file=sys.stderr)
