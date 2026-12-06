@@ -28,13 +28,15 @@ def compile_warnings(source, name="<test>"):
     ]
 
 
+assert compile_warnings('x = "a\\.b"\n', "f.py")[0].startswith("f.py:1: ")
 assert len(compile_warnings('x = "a\\.b"\n')) == 1
 assert compile_warnings('x = "a\\\\.b"\n') == []
 assert compile_warnings('x = r"a\\.b"\n') == []
 assert len(compile_warnings('x = """\nline\n[0-9]+\\.\n"""\n')) == 1
 
 files = subprocess.check_output(["git", "ls-files", "*.py"], cwd=ROOT, text=True).split()
-assert files
+for known in ("scripts/gen_team.py", "scripts/gen_seats.py", "hooks/board_guard.py", "tests/test_compile_warnings.py"):
+    assert known in files, f"git ls-files did not list {known}"
 failures = [
     found
     for name in files
@@ -42,5 +44,8 @@ failures = [
 ]
 for failure in failures:
     print("FAIL", failure)
-print(f"ok {len(files)} files compiled on Python {sys.version.split()[0]}")
-sys.exit(1 if failures else 0)
+version = sys.version.split()[0]
+if failures:
+    print(f"FAIL {len(failures)} warnings in {len(files)} files compiled on Python {version}")
+    sys.exit(1)
+print(f"ok {len(files)} files compiled on Python {version}")
