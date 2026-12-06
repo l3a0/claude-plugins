@@ -55,11 +55,10 @@ unread, and a fact held only in one of them can be lost without a report.
    and every fenced block still needs reading side by side. It misreads some
    fences on a list marker's line, such as `2. ```text` inside a paragraph,
    which GitHub reads as text, so it lists each fence it opens on a list
-   marker's line, outside a quote, by its line number for that read. A
-   tilde-fenced block inside a quote, such as `> ~~~bash` or `> 1. ~~~bash`,
-   is read as prose and not listed, so a code line in it with no digit can be
-   lost without a report. A backtick-fenced one is read as one code span, so a
-   change inside it is reported.
+   marker's line, outside a quote, by its line number for that read. A fenced
+   block inside a quote, such as `> ~~~bash` or `> 1. ```bash`, is not read
+   as a fenced block and not listed, so a code line in it can be lost without
+   a report.
 3. A fact held in words alone, such as "three", "halts" against "does not
    halt", a time zone, a unit written as its own word, a mark of feet or
    inches, as in `6'` against `6"`, or which row of a table a number sits in.
