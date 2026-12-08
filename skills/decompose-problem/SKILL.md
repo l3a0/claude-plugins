@@ -195,6 +195,38 @@ So the loop stops at the first pass that meets both conditions:
 A pass that makes even one meaningful change earns another pass, because that change can
 invalidate plan text that earlier passes accepted.
 
+**When passes keep finding how a rule is built, state the rule and leave the building to the
+builder.** A plan that spells out one way to build a rule invites each pass to find another
+detail of that way. Each detail changes the plan, so each pass earns another, and the loop does
+not settle. So once a pass's findings are about how a rule is built rather than what it must
+guarantee, rewrite that part of the plan body to state the rule that must hold, and leave how to
+build it to the builder. The rewrite is itself a meaningful change, so one more pass runs, and
+that pass judges the stated rule rather than one way to build it.
+
+From then on, a finding about how the rule is built counts as a meaningful change only when it
+does one of three things.
+
+1. It shows the rule cannot hold as stated, or it changes a number the rule depends on, such as
+   a time limit.
+2. It names a failure path, a write that could happen twice, or a place an error surfaces that
+   the rule does not cover.
+3. It shows that what the plan states as the rule is really one way of building it.
+
+[l3a0/ithildin-runtime#580](https://github.com/l3a0/ithildin-runtime/issues/580) needed eleven
+plan passes on 2026-12-08. One of its items described a check that pages a person when an
+order's runner stalls, and passes 8 and 9 each found another detail of when that check should
+read the order record and send its page. Pass 9 replaced those steps with three rules and left
+how to build them to the builder:
+
+1. Hold the page only while an order's outcome at the broker is unknown.
+2. Read the order record again each time a hold ends.
+3. Never hold the page so long that a cancel would miss the broker's cutoff for cancels.
+
+Passes 9 and 10 still found changes that counted under the cases above. A cancel could leave its
+partner order working, and adding up a cancel's steps moved its time from 80 s to 140 s, which
+raised a time limit. Pass 11 judged the check against the three rules, found nothing that changed
+the plan, and the loop stopped.
+
 **Predicting that the next pass will change nothing is not evidence.** Only a pass that ran is.
 The prediction comes from the same reading that produced the plan, so it inherits that
 reading's blind spots, and it is reliably wrong. In the session this skill came from, a unit
