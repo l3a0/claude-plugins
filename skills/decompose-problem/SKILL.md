@@ -184,6 +184,23 @@ work is ordered. Four kinds qualify.
 reassurance that something already holds, and detail a builder would pick up anyway on opening
 the file. Apply those edits if they help the reader, but they do not keep the loop running.
 
+**Once the findings are all mechanism, state the rule and leave the mechanism to the builder.**
+A plan that names one way to build a rule invites every pass to find another detail of that
+way, and the loop never settles. So once a pass's findings are all details of how a rule is
+built, rewrite the plan body to state the rule that must hold, and leave how to build it to the
+builder. Each later pass then judges the rule, not one way to build it. A finding that changes
+the rule itself is still meaningful. A finding about one way to build it is not, unless the plan
+had wrongly named that way as the rule.
+
+[l3a0/ithildin-runtime#580](https://github.com/l3a0/ithildin-runtime/issues/580) needed eleven
+plan passes on 2026-12-08. From about pass 7 on, each pass found another detail of how a waiter
+should time its page or how a cancel's steps add up. Pass 9 rewrote item 9 as three rules and
+left the mechanism to the builder:
+
+1. Hold the page only while an order is in doubt.
+2. Read the journal again when each hold ends.
+3. Never hold past the cancel cutoff less the margin.
+
 So the loop stops at the first pass that meets both conditions:
 
 1. It asked questions no earlier pass asked. A pass that re-asks what the last one covered is
