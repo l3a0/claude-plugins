@@ -55,6 +55,8 @@ jobs:
         run: python3 tests/test_rewrite_calls.py
       - name: decompose-problem compaction_diff tests
         run: python3 tests/test_compaction_diff.py
+      - name: decompose-problem push_body tests
+        run: python3 tests/test_push_body.py
   removed-tests-on-python-3-9:
     # Python 3.9's parser quotes the source line in a hint, and raises ValueError on a NUL byte where a recent Python
     # raises SyntaxError. So only a run on 3.9 tests removed_tests.py's escape of the quoted line, and its ValueError

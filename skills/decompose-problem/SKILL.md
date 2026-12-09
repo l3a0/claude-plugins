@@ -95,17 +95,36 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
 4. After the last write to `before.md` or `after.md`, read the two bodies side by side for a
    fact the script does not read, as the paragraph below says. Restore each fact the read finds
    lost, or account for it in `comment.md` as well.
-5. Push only `after.md`, with `gh issue edit N --repo OWNER/NAME --body-file after.md`, and only
-   while the live body still matches `before.md`.
+5. Push only `after.md`, and only while the live body still matches `before.md`. Push it with
+   `python3 -I <this skill>/scripts/push_body.py N <folder> --repo OWNER/NAME`, where `<folder>`
+   is the issue's folder. The script fetches the live body and writes nothing unless it matches
+   `before.md`, then pushes `after.md` by file. Two bodies that differ only in line endings and
+   in whitespace at their end match, so the extra newline that
+   `gh issue view N --json body -q .body` prints does not count as a change.
 6. Decide whether a push or a comment landed by reading the issue back, never by `gh`'s exit
-   status. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file comment.md`
-   only once the new body is live, and only a `comment.md` written after the last run of the
-   script.
-7. Stop and tell the owner after two failed tries at any step, or before a sixth run of the
-   script in one pass. A run that exits 1 with its list is a result, not a failed try.
+   status. Post `comment.md` only once the new body is live, and only a `comment.md` written
+   after the last run of `compaction_diff.py`. The same run of `push_body.py` does this. It
+   reads the body back, posts `comment.md` only once the body matches `after.md`, skips a
+   comment whose text is already among the issue's newest 20, and exits with one code per
+   outcome.
+   - 0: the new body is live, and `comment.md` is posted, was already there, or does not exist.
+   - 2: nothing was written, because an argument or a file was wrong or the first fetch failed.
+     The script's own line says when it failed after a write instead.
+   - 3: the live body matches neither `before.md` nor `after.md`, so nothing was written. Start
+     again from rule 1.
+   - 4: the push is not confirmed, so no comment was posted.
+   - 5: the new body is live, and the comment is not confirmed posted.
 
+   After exit 4 or 5, run the script again. It pushes only while the live body still matches
+   `before.md`, and once the body matches `after.md` it only posts the comment.
+7. Stop and tell the owner after two failed tries at any step, or before a sixth run of
+   `compaction_diff.py` in one pass. A run that exits 1 with its list is a result, not a failed
+   try.
+
+`push_body.py` carries three of the recovery steps as code: comparing a fetched body with a
+saved one, telling whether a push landed, and not posting a comment twice.
 [#147](https://github.com/l3a0/claude-plugins/issues/147) tracks writing down how a pass
-recovers from each failure these rules name.
+recovers from the other failures these rules name.
 
 The script compares the two bodies as sets of five kinds of item.
 
