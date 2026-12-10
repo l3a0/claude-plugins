@@ -478,6 +478,121 @@ with tempfile.TemporaryDirectory() as root:
     code, out, rows = run(dict(spec, select=[]))
     check('refuses an empty selection', code != 0 and 'names no command' in out)
 
+# The OpenTofu spec in SKILL.md, run as written apart from its root and its tofu path. CI installs no tofu, so a
+# stand-in that takes the same arguments and prints tofu test's output shape runs it everywhere, and the real tofu
+# runs it on a module with no providers wherever tofu is on PATH.
+SKILL = os.path.join(HERE, '..', 'skills', 'fast-mutation', 'SKILL.md')
+with open(SKILL, encoding='utf-8') as f:
+    blocks = f.read().split('```json\n')[1:]
+TOFU_SPEC = json.loads(next(b.split('```')[0] for b in blocks if '-chdir=' in b))
+TRUST = 'the_role_trusts_drift_yml_on_main_in_its_drift_environment_alone_and_holds_one_policy'
+STAND_IN = '''import json, os, sys
+args = sys.argv[1:]
+for a in args:
+    if a.startswith('-chdir='):
+        os.chdir(a[len('-chdir='):])
+if [a for a in args if not a.startswith('-chdir=')] != ['test', '-no-color']:
+    print('Error: the stand-in takes -chdir=<folder> test -no-color')
+    sys.exit(1)
+with open('checks.json') as f:
+    checks = json.load(f)
+results = []
+for name, path, needle in checks:
+    with open(path) as f:
+        results.append((name, needle in f.read()))
+bad = sum(not ok for _, ok in results)
+print('tests/module.tftest.hcl... ' + ('fail' if bad else 'pass'))
+for name, ok in results:
+    print('  run "%s"... %s' % (name, 'pass' if ok else 'fail'))
+    if not ok:
+        print('\\nError: Test assertion failed\\n', file=sys.stderr)
+print('\\n%s! %d passed, %d failed.' % ('Failure' if bad else 'Success', len(results) - bad, bad))
+sys.exit(1 if bad else 0)
+'''
+DRIFT = 'resource "x" {\n  aud = "sts.amazonaws.com"\n  message_retention_seconds = 1209600\n}\n'
+TINY = 'variable "days" {\n  type = number\n}\n\noutput "seconds" {\n  value = var.days * 86400\n}\n'
+TINY_TEST = ('run "two_days_are_172800_seconds" {\n  command = plan\n  variables {\n    days = 2\n  }\n  assert {\n'
+             '    condition     = output.seconds == 172800\n    error_message = "Two days are not 172,800 seconds."\n'
+             '  }\n}\n')
+
+
+def mutate(spec, out, *args):
+    path = out + '.json'
+    with open(path, 'w') as f:
+        json.dump(spec, f)
+    done = subprocess.run([sys.executable, SCRIPT, path, '--out', out, *args], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, timeout=120)
+    rows = []
+    if os.path.exists(os.path.join(out, 'results.jsonl')):
+        with open(os.path.join(out, 'results.jsonl')) as f:
+            rows = [json.loads(line) for line in f]
+    return done.returncode, done.stdout + done.stderr, rows
+
+
+with tempfile.TemporaryDirectory() as root:
+    copy = os.path.join(root, 'copy')
+    checks = {'infra/modules/drift': [[TRUST, 'main.tf', '= "sts.amazonaws.com"']],
+              'infra/modules/bootstrap': [['the_drift_role_is_named', '../drift/main.tf', 'resource "x"']],
+              'infra/test/bootstrap': [['the_drift_module_plans', '../../modules/drift/main.tf', 'aud =']]}
+    for folder, held in checks.items():
+        os.makedirs(os.path.join(copy, folder))
+        with open(os.path.join(copy, folder, 'checks.json'), 'w') as f:
+            json.dump(held, f)
+    with open(os.path.join(copy, 'infra/modules/drift/main.tf'), 'w') as f:
+        f.write(DRIFT)
+    stand_in = os.path.join(root, 'tofu')
+    with open(stand_in, 'w') as f:
+        f.write('#!' + sys.executable + '\n' + STAND_IN)
+    os.chmod(stand_in, 0o755)
+    code, out, rows = mutate(dict(TOFU_SPEC, root=copy, python=stand_in), os.path.join(root, 'out'))
+    by = {r['name']: r for r in rows if not r.get('escalated')}
+    wide = {r['name']: r for r in rows if r.get('escalated')}
+    check('the OpenTofu spec in SKILL.md runs a program that is not Python, with a green baseline of three modules',
+          code == 0 and by['BASE']['summary'] == '3 command(s), 0 failure(s)')
+    check("the OpenTofu spec's fail_pattern names the failing run block, then its Error line",
+          by['the role trusts any audience']['status'] == 'red'
+          and by['the role trusts any audience']['failed'] == ['run "%s"... fail' % TRUST, 'Error: Test assertion failed'])
+    check("the OpenTofu spec's survivor re-runs against the callers' tests and survives them",
+          by['the dead-letter queue keeps a page one day']['status'] == 'green'
+          and wide['the dead-letter queue keeps a page one day']['status'] == 'green'
+          and 'SURVIVED-ALL' in out and 'scope=full (script runner, no coverage map)' in out)
+    with open(os.path.join(copy, 'infra/modules/drift/main.tf')) as f:
+        check("the OpenTofu spec's module file is restored", f.read() == DRIFT)
+
+    tofu = shutil.which('tofu')
+    if not tofu:
+        print('skip tofu is not on PATH, so the spec did not run against the real tofu')
+    else:
+        os.makedirs(os.path.join(root, 'tiny', 'mod', 'tests'))
+        with open(os.path.join(root, 'tiny', 'mod', 'main.tf'), 'w') as f:
+            f.write(TINY)
+        with open(os.path.join(root, 'tiny', 'mod', 'tests', 'mod.tftest.hcl'), 'w') as f:
+            f.write(TINY_TEST)
+        command = ['-chdir=mod', 'test', '-no-color']
+        real = dict(TOFU_SPEC, root=os.path.join(root, 'tiny'), python=tofu, baseline=command, select=command,
+                    mutants=[{'name': 'a day is one second longer', 'file': 'mod/main.tf',
+                              'edits': [['var.days * 86400', 'var.days * 86401']]},
+                             {'name': 'the type is any', 'file': 'mod/main.tf',
+                              'edits': [['type = number', 'type = any']]}])
+        code, out, rows = mutate(real, os.path.join(root, 'out-real'), '--no-escalate')
+        by = {r['name']: r for r in rows}
+        check('the real tofu reads a green baseline under the OpenTofu spec', code == 0 and by['BASE']['status'] == 'green')
+        check("the real tofu's failing run block is named by the OpenTofu spec's fail_pattern",
+              by['a day is one second longer']['status'] == 'red'
+              and by['a day is one second longer']['failed'][:1] == ['run "two_days_are_172800_seconds"... fail'])
+        check('the real tofu lets a mutant its test cannot see survive', by['the type is any']['status'] == 'green')
+        coloured = ['-chdir=mod', 'test']
+        code, out, rows = mutate(dict(real, baseline=coloured, select=coloured, mutants=real['mutants'][:1]),
+                                 os.path.join(root, 'out-colour'), '--no-escalate')
+        check('without -no-color the real tofu still fails the mutant, and the pattern names no run block',
+              rows[1]['status'] == 'red' and not any(x.startswith('run "') for x in rows[1]['failed']))
+        unpatterned = {k: v for k, v in real.items() if k != 'fail_pattern'}
+        code, out, rows = mutate(dict(unpatterned, mutants=real['mutants'][:1]), os.path.join(root, 'out-plain'),
+                                 '--no-escalate')
+        check("without fail_pattern the real tofu's caught mutant is named by its assertion's error message, from stderr",
+              rows[1]['status'] == 'red'
+              and rows[1]['failed'] == ['-chdir=mod test -no-color: Two days are not 172,800 seconds.'])
+
 # The signal functions run in a child, so the signals they ignore stay this process's own.
 UNIT = '''import importlib.util, os, signal, sys
 spec = importlib.util.spec_from_file_location('mutate', sys.argv[1])

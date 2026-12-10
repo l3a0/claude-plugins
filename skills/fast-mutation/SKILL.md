@@ -1,6 +1,6 @@
 ---
 name: fast-mutation
-description: Run a mutation review fast, by scripting every mutant into one call scoped to the tests that reach it, instead of one tool round trip per edit. Drives pytest, or a suite of plain test scripts that exit non-zero on a failure. Use for a mutation lens on a pull request, for confirming that a new test catches the bug it claims to, or whenever a mutation run is taking far longer than its tests do.
+description: Run a mutation review fast, by scripting every mutant into one call scoped to the tests that reach it, instead of one tool round trip per edit. Drives pytest, a suite of plain test scripts that exit non-zero on a failure, or any other test command, such as an OpenTofu module's tofu test. Use for a mutation lens on a pull request, for confirming that a new test catches the bug it claims to, or whenever a mutation run is taking far longer than its tests do.
 ---
 
 # Fast mutation
@@ -70,6 +70,60 @@ The baseline and each mutant run the same way as with pytest, including the byte
   ]
 }
 ```
+
+## An OpenTofu module's tests
+
+The script runner drives any test tool that exits non-zero on a failure, because the spec's `python` key names the program every command runs under, and nothing requires that program to be Python. Over twenty review rounds of [l3a0/ithildin-runtime PR #671](https://github.com/l3a0/ithildin-runtime/pull/671), the test engineer in at least seven wrote its own loop to mutate `infra/modules/drift/main.tf`, run `tofu test` in the module's folder and restore the file. The spec below does that loop in one call.
+
+```json
+{
+  "runner": "script",
+  "root": "/path/to/scratch/copy",
+  "python": "/path/to/tofu",
+  "fail_pattern": "^\\s*run \"[^\"]+\"\\.\\.\\. fail$|^Error: .*",
+  "baseline": [["-chdir=infra/modules/drift", "test", "-no-color"],
+               ["-chdir=infra/modules/bootstrap", "test", "-no-color"],
+               ["-chdir=infra/test/bootstrap", "test", "-no-color"]],
+  "select": ["-chdir=infra/modules/drift", "test", "-no-color"],
+  "escalate": [["-chdir=infra/modules/bootstrap", "test", "-no-color"],
+               ["-chdir=infra/test/bootstrap", "test", "-no-color"]],
+  "mutants": [
+    {"name": "the role trusts any audience", "file": "infra/modules/drift/main.tf",
+     "edits": [["= \"sts.amazonaws.com\"", "= \"sts.example.com\""]]},
+    {"name": "the dead-letter queue keeps a page one day", "file": "infra/modules/drift/main.tf",
+     "edits": [["message_retention_seconds = 1209600", "message_retention_seconds = 86400"]]}
+  ]
+}
+```
+
+Five settings make it work, and each was found by running it.
+
+1. **`python` holds the absolute path of `tofu`**, as `command -v tofu` prints it. The runner reads a relative value from `root`, so `"python": "tofu"` sends it looking for `<root>/tofu`, and the baseline stops on a `FileNotFoundError` traceback before any mutant is written. [#162](https://github.com/l3a0/claude-plugins/issues/162) tracks replacing that traceback with a line.
+2. **Each command starts with `-chdir=<module folder>`.** Every command runs from `root`, and `-chdir` moves `tofu` into the module's folder for that one command. The mutated `file` stays relative to `root`, so a mutant can also change a file the module reads, such as `infra/drift.json`.
+3. **Each command passes `-no-color`.** `tofu test` colours `pass` and `fail` even when its output goes to a pipe, and the colour codes stop `fail_pattern` from matching.
+4. **The exit code decides each verdict, and `fail_pattern` only names the failure.** `tofu test` prints no line starting `FAIL`, so without the pattern a caught mutant is named by the last line of its output. The runner reads stderr after stdout, and `tofu test` writes each failed assertion to stderr, so that line is the end of the last failing assertion's `error_message` as `tofu` wraps it, such as `environment alone.` for the drift role. The pattern above names the failing `run` block instead, and also the `Error:` line of a mutant that breaks the module so it no longer parses.
+5. **Each module the spec runs is initialised first.** An archive copy holds no `.terraform` folder, and `tofu test` then exits 1 with `there is no package for registry.opentofu.org/hashicorp/aws 6.73.0 cached in .terraform/providers`. The baseline reads red and the run stops with exit code 2. Pointing `TF_PLUGIN_CACHE_DIR` at a provider cache, where one exists, saves the download.
+
+```bash
+mkdir -p /path/to/scratch/copy
+git -C <checkout> archive <head> | tar -x -C /path/to/scratch/copy
+for m in infra/modules/drift infra/modules/bootstrap infra/test/bootstrap; do
+  tofu -chdir=/path/to/scratch/copy/$m init -backend=false -input=false
+done
+AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+  python3 <this skill>/scripts/mutate.py spec.json --out /path/to/scratch/run1
+```
+
+**Run only tests that plan against mock providers.** The drift tests declare `mock_provider "aws" {}` and use `command = plan`, so no run reaches AWS. A `run` block with `command = apply` against a real provider creates real resources, once for every mutant and again for every escalation. Pointing the credential files at `/dev/null` makes a test that does reach for AWS fail rather than act, as long as no other source supplies credentials. So unset `AWS_PROFILE` and the `AWS_ACCESS_KEY_ID` family as well where the shell sets them.
+
+**Escalation runs the modules that call the mutated one.** The coverage map is a pytest plugin, so a survivor re-runs against every command in `escalate`. The tests that can notice a change to a module beside its own are its callers' tests. Find them by searching for the module's folder name in `source` lines, such as `rg -l 'source *= *".*drift"' infra`. Where no caller has tests, pass `--no-escalate`. `tofu test` has no filter by `run` block. `-filter=tests/<file>.tftest.hcl` narrows a selection to one test file, which is the closest match to pytest's `-k`.
+
+Measured on [l3a0/ithildin-runtime PR #671](https://github.com/l3a0/ithildin-runtime/pull/671) at commit 433c3ba, with OpenTofu v1.13.1, in 81 s end to end.
+
+1. The baseline ran the drift module's 12 `run` blocks and its callers' 53 and 7, green in 37.57 s.
+2. `the role trusts any audience` was caught in 6.34 s, named as the drift module's `run` block that pins the role's trust policy.
+3. `the dead-letter queue keeps a page one day` survived the drift module's tests in 6.34 s and both callers' tests in 30.78 s, so it reads `SURVIVED-ALL`. No test pins how long a page waits in the dead-letter queue.
+4. `main.tf` matched its original byte for byte afterwards.
 
 ## A sentence a test pins in a document
 
@@ -294,7 +348,7 @@ which a signal can skip a restore, and cannot close it. After any exit code othe
 `kill -9`, after which `backup/` holds the copy. The runner also refuses a file with
 a second hard link, because the root check cannot see where the other link sits.
 
-The runner executes code only through pytest, or through the commands a script spec names, in the given worktree. A repository whose
+The runner executes code only through pytest, or through the commands a script spec names, in the given worktree. A `tofu test` suite is safe to mutate only when it plans against mock providers, as `## An OpenTofu module's tests` says. A repository whose
 default paths point at live configuration must redirect them in its test setup. Marketlake's
 conftest redirects the config directory. A standalone probe that imports the package before
 redirecting can write to live configuration, which happened on 2026-10-06. Keep every
