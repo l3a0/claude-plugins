@@ -576,7 +576,7 @@ check("the OpenTofu section initialises each module without its backend, under e
       and all(s in INIT_LINES[0].split() for s in ('-backend=false', '-input=false')))
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       all(s in TOFU_SECTION for s in (
-          '**Mutate a suite only when every `run` block plans and every provider is mocked.**',
+          '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
           "for every module the spec's baseline and `escalate` commands run",
           '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. '
           'A plan creates no resource and runs no provisioner, and an apply can do both.',
@@ -584,12 +584,26 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'Read every test file the module runs to confirm it, the `.tftest.json` and `.tofutest.json` kinds included, since `tofu test` runs those too.',
           '2. **Every provider a run reaches is mocked.** A plan still reads every data source, and a data source through '
           'a real provider can write or run a program',
-          "So every test file declares a `mock_provider` for each provider in the module's lock file, with each alias the "
-          'module uses, and declares no `provider` block of its own.',
+          "A `mock_provider` replaces a provider by the name the module under test gives it in its own `required_providers` block",
+          'A module that declares `web = { source = "hashicorp/http" }` needs `mock_provider "web"`, and a mock named `http` '
+          'leaves that provider real.',
+          'A provider the module under test does not name there, including one only a child module uses, is mocked by its type',
+          'So every test file declares a `mock_provider` for each of those names, with each alias the module uses, and declares '
+          'no `provider` block of its own.',
           "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
-          'so read every configuration file of every module a run reaches for a `provider` block or an alias, its '
-          '`.tf.json` and `.tofu.json` files included.',
-          'helps find the lines but does not replace the reading',
+          'so read every configuration file of every module a run reaches for a `required_providers` block, a `provider` block '
+          'or an alias, its `.tf.json` and `.tofu.json` files included.',
+          "the module itself, each `run` block's setup module, and the children of each",
+          "Where `init` wrote no such file, read the module's own folder.",
+          "rg -n -uu -L --max-depth 1 -w 'provider|alias|required_providers' <folder>",
+          '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder',
+          "so read it, or search its decoded keys with `jq -r '[paths|.[]|strings]|unique[]' <file> | rg -w "
+          "'provider|alias|required_providers'`",
+          '`init` writes no lock file for a module that uses no other provider',
+          'so no mutant edits a test file or adds a `provider`, `required_providers`, `source` or `command` line.',
+          'Every `required_providers` block of the modules those runs reach names it `aws`, and each test file mocks `aws`.',
+          'No child module declares a provider block, no module declares an alias or has a JSON configuration file, and no '
+          'test file declares a `provider` block or a setup module.',
           'A child module that declares a provider block of its own cannot be mocked from a test file',
           'so such a module also needs `mock_provider "terraform" {}`',
           'each test file replaces it with `override_module { target = module.<name> }`',
