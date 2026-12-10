@@ -113,15 +113,16 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
    - 2: nothing was written, because an argument or a file was wrong, the folder or a file is a
      link, the first fetch failed, or the script failed before any write.
    - 3: the live body matches neither `before.md` nor `after.md`, so nothing was written.
-   - 4: `gh` answered the push and the body reads back as something other than `after.md`, so
-     no comment was posted.
+   - 4: `gh` reported the push as done and the body reads back as neither `before.md` nor
+     `after.md`, so another edit came after it and no comment was posted.
    - 5: the new body is live, and the comments could not be read, so nothing was posted.
-   - 6: a write was sent and what it did is not known, such as a push or a comment that got no
-     answer and may still land.
+   - 6: a write was sent and what it did is not known, such as a push or a comment that got an
+     error or no answer and may still land. The line it prints names that write.
 
-   After exit 6, or a run that ended with no exit code, wait before a rerun. The line exit 6
-   prints names the write that may still land. A rerun keeps the same `after.md` and
-   `comment.md` and runs as the same `gh` login. It pushes only while the live body still
+   After exit 6, or a run that ended with no exit code, wait until the write that line names, or
+   any write that run sent, would have landed, before a rerun. A rerun before then can post the
+   comment twice, or be overwritten by a push that lands late. A rerun keeps the same `after.md`
+   and `comment.md` and runs as the same `gh` login. It pushes only while the live body still
    matches `before.md`, and once the body matches `after.md` it only posts the comment, unless
    the comment is already among the newest 20 by the same login. Of the recovery steps a pass
    needs, the script carries three as code: comparing a fetched body with a saved one, telling

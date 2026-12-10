@@ -64,13 +64,28 @@ if args[:2] == ['issue', 'view']:
 elif args[:2] in (['issue', 'edit'], ['issue', 'comment']):
     edit = args[1] == 'edit'
     text = text_of()
+
+    def land(s):
+        if edit and s['edit_lands']:
+            s['body'] = text + s['stored_suffix']
+        elif edit and s['edit_to'] is not None:
+            s['body'] = s['edit_to']
+        elif not edit and s['comment_lands']:
+            s['comments'].append([s['me'], text + s['stored_suffix']])
+
     s['pushed' if edit else 'posted'].append(text)
     hang = s['edit_hangs' if edit else 'comment_hangs']
     if hang:
         # The write lands only after the script stopped waiting and killed this process, as a request that got no
-        # answer can still land on the server. A detached child with no hold on the script's pipes lands it.
+        # answer can still land on the server. A detached child with no hold on the script's pipes lands it. With
+        # answer_first, this process answers with its exit status at once instead, as gh does when GitHub's answer to
+        # a write it still makes is an error such as a 502.
+        if s['land_first']:
+            land(s)
         save(s)
         if os.fork():
+            if s['answer_first']:
+                sys.exit(s['edit_exit' if edit else 'comment_exit'])
             time.sleep(60)
             sys.exit(1)
         os.setsid()
@@ -79,12 +94,8 @@ elif args[:2] in (['issue', 'edit'], ['issue', 'comment']):
             os.dup2(null, fd)
         time.sleep(hang)
         s = load()
-    if edit and s['edit_lands']:
-        s['body'] = text + s['stored_suffix']
-    elif edit and s['edit_to'] is not None:
-        s['body'] = s['edit_to']
-    elif not edit and s['comment_lands']:
-        s['comments'].append([s['me'], text + s['stored_suffix']])
+    if not (hang and s['land_first']):
+        land(s)
     save(s)
     sys.exit(s['edit_exit' if edit else 'comment_exit'])
 else:
@@ -118,7 +129,7 @@ def run(live=BEFORE, before=BEFORE, after=AFTER, comment=None, comments=(), args
     state = {'body': live, 'comments': [c if isinstance(c, list) else [ME, c] for c in comments], 'calls': [],
              'views': 0, 'fail_views': [], 'raw_views': {}, 'pushed': [], 'posted': [], 'edit_lands': True,
              'edit_exit': 0, 'edit_to': None, 'stored_suffix': '', 'comment_lands': True, 'comment_exit': 0,
-             'edit_hangs': 0, 'comment_hangs': 0, 'me': ME}
+             'edit_hangs': 0, 'comment_hangs': 0, 'answer_first': False, 'land_first': False, 'me': ME}
     state.update(stub)
     with tempfile.TemporaryDirectory() as root:
         bin_dir, folder = os.path.join(root, 'bin'), os.path.join(root, 'o', 'r', folder_name)
@@ -155,7 +166,11 @@ def run(live=BEFORE, before=BEFORE, after=AFTER, comment=None, comments=(), args
         env = {**os.environ, 'PATH': bin_dir + os.pathsep + os.environ['PATH'], 'STUB_STATE': state_path}
         argv = [sys.executable, *(['-I'] if isolated else []), SCRIPT,
                 *(args(folder) if callable(args) else args if args is not None else ['7', folder, '--repo', 'o/r'])]
-        done = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=root, timeout=120)
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=root, timeout=120)
+        except subprocess.TimeoutExpired:
+            # A run that hangs fails its own case and lets the rest run.
+            done = subprocess.CompletedProcess(argv, -1, 'hung: the run did not end within 120 seconds\n', '')
         if wait:
             subprocess.run([sys.executable, '-c', 'import time; time.sleep(%r)' % wait])
         with open(state_path, encoding='utf-8') as f:
@@ -217,11 +232,17 @@ check('a no-break space at the end of the body is a change', code == 3 and not s
 
 # 4. The push did not land.
 code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_exit=1)
-check('a push that does not land exits 4', code == 4 and one_line(out, 'not landed'))
+check('a push gh reports as failed that has not landed exits 6, since it may still land',
+      code == 6 and one_line(out, 'unknown') and 'the push got an error or no answer' in out)
 check('no comment is posted for a push that did not land', 'comment' not in kinds(st) and not st['posted'])
 code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_exit=0)
-check('a push gh reports as done that did not land exits 4', code == 4 and one_line(out, 'not landed'))
+check('a push gh reports as done whose body still reads as before.md exits 6, as GitHub can show it late',
+      code == 6 and one_line(out, 'unknown'))
 check('no comment is posted for it', not st['posted'])
+code, out, err, st = run(comment=COMMENT, edit_exit=1, edit_hangs=3, answer_first=True, wait=5)
+check('a push gh answers with an error that GitHub makes later exits 6', code == 6 and one_line(out, 'unknown')
+      and not st['posted'])
+check('that push landed after the run', st['body'] == AFTER)
 code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_to='Someone else wrote this.\n')
 check('a push overtaken by another edit exits 4', code == 4 and one_line(out, 'not landed') and not st['posted'])
 code, out, err, st = run(comment=COMMENT, fail_views=[2])
@@ -238,6 +259,9 @@ code, out, err, st = run(comment=COMMENT, edit_hangs=8, **SLOW)
 check('a push that gets no answer exits 6, not 4, because it may still land', code == 6 and one_line(out, 'unknown'))
 check('no comment is posted for a push that got no answer', not st['posted'])
 check('the push that got no answer landed later', st['body'] == AFTER)
+code, out, err, st = run(comment=COMMENT, edit_hangs=8, land_first=True, **SLOW)
+check('a push that gets no answer but reads back as after.md counts as landed', code == 0 and one_line(out, 'landed')
+      and st['posted'] == [COMMENT])
 
 # 5. A push gh reports as failed that landed.
 code, out, err, st = run(comment=COMMENT, edit_exit=1)
@@ -357,8 +381,11 @@ for name in ('before.md', 'after.md', 'comment.md'):
     check('a %s with a second hard link exits 2 and calls no gh' % name, code == 2 and one_line(out, 'error')
           and not st['calls'])
     code, out, err, st = run(comment=COMMENT, pipes=(name,))
-    check('a %s that is a named pipe exits 2 at once and calls no gh' % name, code == 2 and one_line(out, 'error')
-          and not st['calls'])
+    check('a %s that is a named pipe exits 2 at once, as not a plain file, and calls no gh' % name,
+          code == 2 and one_line(out, 'error') and 'not a plain file' in err and not st['calls'])
+code, out, err, st = run(after=None, args=lambda f: (os.mkdir(os.path.join(f, 'after.md')), ['7', f, '--repo', 'o/r'])[1])
+check('an after.md that is a folder exits 2, as not a plain file, and calls no gh',
+      code == 2 and one_line(out, 'error') and 'not a plain file' in err and not st['calls'])
 code, out, err, st = run(comment=COMMENT, folder_link=True)
 check("an issue's folder that is a link exits 2 and calls no gh", code == 2 and one_line(out, 'error')
       and not st['calls'])
@@ -367,6 +394,13 @@ check('a timeout of 0 is refused as an argument, with exit 2 and no gh call',
       code == 2 and one_line(out, 'error') and 'positive number of seconds' in out and not st['calls'])
 code, out, err, st = run(args=['--help'])
 check('the help says a gh call may run 60 seconds by default', code == 0 and '60 by default' in out)
+probe = subprocess.run([sys.executable, '-I', '-c', 'import importlib.util, sys\n'
+                        'spec = importlib.util.spec_from_file_location("push_body", sys.argv[1])\n'
+                        'module = importlib.util.module_from_spec(spec)\n'
+                        'spec.loader.exec_module(module)\n'
+                        'print(module.arguments().parse_args(["7", "folder", "--repo", "o/r"]).timeout)', SCRIPT],
+                       capture_output=True, text=True)
+check('a run with no --timeout gives each gh call 60 seconds', probe.stdout.strip() == '60')
 code, out, err, st = run(fail_views=[1])
 check('a first fetch that fails exits 2 and writes nothing', code == 2 and one_line(out, 'error')
       and kinds(st) == ['view body'])
@@ -387,7 +421,11 @@ for label, bad in (('0', '0'), ('-7', '-7'), ('7a', '7a')):
 deep = '[' * 200000
 code, out, err, st = run(comment=COMMENT, raw_views={'3': deep})
 check('a failure inside the script after the push exits 6, not 2', code == 6 and one_line(out, 'unknown'))
-check('it names the failure after a write', 'after a write' in out and st['pushed'] == [AFTER])
+check('it names the push as the write that may still land', 'after the push was sent' in out
+      and st['pushed'] == [AFTER])
+code, out, err, st = run(comment=COMMENT, raw_views={'4': deep})
+check('a failure inside the script after the post exits 6 and names comment.md',
+      code == 6 and one_line(out, 'unknown') and 'after comment.md was sent' in out and st['posted'] == [COMMENT])
 code, out, err, st = run(comment=COMMENT, raw_views={'1': deep})
 check('a failure inside the script before any write exits 2', code == 2 and one_line(out, 'error')
       and not st['pushed'])

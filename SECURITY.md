@@ -137,10 +137,13 @@ exact access). Reports of particular interest:
   file, and writes to one issue through `gh`: an edit of its body and one
   comment. It writes no file, runs no program other than `gh`, with an
   argument list and no shell, and sends every body and comment it checked on
-  `gh`'s standard input, through `--body-file -`. In scope is any way text
+  `gh`'s standard input, through `--body-file -`. It does not check the
+  folders above the issue's folder, and no check can tell a plain file the
+  pass wrote from one something else wrote there. In scope is any way text
   from a body, a comment or the folder's path reaches a command line or an
   option, any way it writes to an issue or repository other than the ones it
   is given, pushes while the live body does not match `before.md`, posts a
   comment before the new body reads back, counts a comment by another login
-  as its own, exits 0 when the body or the comment did not land, exits 4 for
-  a push that may still land, or exits 2 after it sent a write.
+  as its own, exits 0 when the body or the comment did not land, exits
+  anything but 6 for a write that may still land, or exits 2 after it sent a
+  write.
