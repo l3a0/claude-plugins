@@ -3,8 +3,9 @@
 
 Every input is made up here, so no book text enters the repository. The JavaScript checks run the scripts
 against a small DOM mock under JavaScriptCore's shell, `jsc`. They use macOS's built-in `jsc` unless the `JSC`
-environment variable names another, such as WebKitGTK's `/usr/bin/jsc` on Linux, which CI uses. They skip
-where that `jsc` is missing, unless `REQUIRE_JSC=1`, which makes a missing `jsc` fail.
+environment variable gives the absolute path of another, such as WebKitGTK's `/usr/bin/jsc` on Linux, which CI
+uses. They skip where macOS's `jsc` is missing. A `jsc` that `JSC` names, or that `REQUIRE_JSC=1` asks for,
+fails instead when it is missing.
 
     python3 skills/kindle-highlights/tests/test_scripts.py
 
@@ -408,8 +409,8 @@ with tempfile.TemporaryDirectory() as t:
         for name, fn in (('notebook', test_notebook), ('cjs', test_cjs_guard), ('sweep', test_sweep)):
             (t / name).mkdir()
             fn(t / name)
-    elif os.environ.get('REQUIRE_JSC') == '1':
-        check('jsc exists, as REQUIRE_JSC asks', False, JSC)
+    elif os.environ.get('REQUIRE_JSC') == '1' or os.environ.get('JSC'):
+        check('jsc exists, as REQUIRE_JSC or JSC asks', False, JSC)
     else:
         print('skip JavaScript checks: no jsc at ' + JSC)
 print(f'{len(failed)} failed' if failed else 'all passed')

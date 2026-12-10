@@ -2,19 +2,25 @@ name: kindle-highlights JavaScript checks
 # The reader scripts' checks run under JavaScriptCore's shell, jsc. This job ran on macOS, whose jsc ships with
 # the system, until GitHub's shortage of macOS runners kept cancelling it (#139). Of the 209 macOS jobs that
 # finished between 2026-11-29 and 2026-12-10, 35 got no runner and were cancelled after about 15 minutes. After
-# #138 cut the workflow to one job per push on 2026-12-01, 17 of 97 still were. So the job now runs on Ubuntu
-# 24.04, whose libjavascriptcoregtk-bin package ships WebKitGTK's jsc at /usr/bin/jsc. Ubuntu 22.04 has no such
-# package, so the runner is pinned rather than left at ubuntu-latest. On 2026-12-10 all 51 checks, 33 of them
-# under jsc, printed the same output under both engines, byte for byte. The price is that CI no longer runs
-# Apple's build of jsc, so a difference between the two builds shows only when the tests run on a Mac, where
-# they use Apple's jsc. A Linux runner is not in short supply, so the workflow runs on every push again, as it
-# did before #138.
+# #138 cut the workflow to one job per push on 2026-12-01, 17 of 97 still were.
+#
+# So the job now runs on Linux. Ubuntu's libjavascriptcoregtk-bin package ships WebKitGTK's jsc at /usr/bin/jsc
+# in 24.04 and in 26.04, which ubuntu-latest names today, and Ubuntu 22.04 has no such package. The install step
+# prints the package's version, which follows Ubuntu's updates, and runs jsc once, so a missing or broken jsc
+# fails there with its own error. On 2026-12-10 all 51 checks, 33 of them under jsc, passed under Apple's jsc
+# and under WebKitGTK's on both releases.
+#
+# The price is that CI no longer runs anything on macOS. A difference between the two jsc builds that no check
+# asserts, or a macOS-only behaviour such as its filesystem ignoring case (#167), can be tested only on a Mac,
+# where the test uses Apple's jsc. When ubuntu-latest moves to a new release, the jsc build moves with it, and a
+# release without the package fails the install step. A Linux runner is not in short supply, so the workflow
+# runs on every push again, as it did before #138.
 on: [pull_request, push]
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,9 +28,10 @@ jobs:
           persist-credentials: false
       - name: Install WebKitGTK's jsc
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libjavascriptcoregtk-bin
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libjavascriptcoregtk-bin
           dpkg-query -W libjavascriptcoregtk-bin
+          /usr/bin/jsc -e 'print("jsc runs")'
       - name: kindle-highlights script tests, with jsc required
         env:
           JSC: /usr/bin/jsc
