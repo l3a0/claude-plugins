@@ -114,7 +114,11 @@ exact access). Reports of particular interest:
   backups and results into its `--out` folder, and probes the spec's
   interpreter. In scope is any way it leaves a file mutated after an exit it
   could catch, writes outside that worktree and its `--out` folder, or runs a
-  program other than the spec's interpreter.
+  program other than the spec's interpreter. Each command inherits the
+  runner's whole environment, so a command such as `tofu test` against a real
+  provider can reach a cloud API with whatever credentials that environment
+  holds. In scope too is any guidance in the skill that would let a mutation
+  run act with the owner's cloud credentials.
 - `rewrite-calls` rewrites Python files in place. `rewrite_calls.py` and
   `reflow_strings.py` write only the files named on their command line, and
   `reflow_strings.py` and `check_strings.py` run only `git diff`, `git

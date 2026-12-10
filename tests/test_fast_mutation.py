@@ -480,12 +480,18 @@ with tempfile.TemporaryDirectory() as root:
 
 # The OpenTofu spec in SKILL.md, run as written apart from its root and its tofu path. CI installs no tofu, so a
 # stand-in that takes the same arguments and prints tofu test's output shape runs it everywhere, and the real tofu
-# runs it on a module with no providers wherever tofu is on PATH.
+# runs the spec's runner and fail_pattern on a module with no providers wherever tofu is on PATH.
 SKILL = os.path.join(HERE, '..', 'skills', 'fast-mutation', 'SKILL.md')
 with open(SKILL, encoding='utf-8') as f:
-    blocks = f.read().split('```json\n')[1:]
-TOFU_SPEC = json.loads(next(b.split('```')[0] for b in blocks if '-chdir=' in b))
+    skill_text = f.read()
+TOFU_SPEC = json.loads(next(b.split('```')[0] for b in skill_text.split('```json\n')[1:] if '-chdir=' in b))
+TOFU_SECTION = skill_text.split("## An OpenTofu module's tests\n")[1].split('\n## ')[0]
+TOFU_BASH = next(b.split('```')[0] for b in TOFU_SECTION.split('```bash\n')[1:] if 'mutate.py' in b)
+SAFETY = skill_text.split('\n## Safety\n')[1].split('\n## ')[0]
 TRUST = 'the_role_trusts_drift_yml_on_main_in_its_drift_environment_alone_and_holds_one_policy'
+TRUST_MESSAGE = 'The drift role does not trust drift.yml on main in the shadow-drift environment alone.'
+# Real tofu prints each run block's verdict on stdout, and each failed assertion's Error line and error_message on
+# stderr.
 STAND_IN = '''import json, os, sys
 args = sys.argv[1:]
 for a in args:
@@ -497,15 +503,15 @@ if [a for a in args if not a.startswith('-chdir=')] != ['test', '-no-color']:
 with open('checks.json') as f:
     checks = json.load(f)
 results = []
-for name, path, needle in checks:
+for name, path, needle, message in checks:
     with open(path) as f:
-        results.append((name, needle in f.read()))
-bad = sum(not ok for _, ok in results)
+        results.append((name, needle in f.read(), message))
+bad = sum(not ok for _, ok, _ in results)
 print('tests/module.tftest.hcl... ' + ('fail' if bad else 'pass'))
-for name, ok in results:
+for name, ok, message in results:
     print('  run "%s"... %s' % (name, 'pass' if ok else 'fail'))
     if not ok:
-        print('\\nError: Test assertion failed\\n', file=sys.stderr)
+        print('\\nError: Test assertion failed\\n\\n' + message, file=sys.stderr)
 print('\\n%s! %d passed, %d failed.' % ('Failure' if bad else 'Success', len(results) - bad, bad))
 sys.exit(1 if bad else 0)
 '''
@@ -520,8 +526,11 @@ def mutate(spec, out, *args):
     path = out + '.json'
     with open(path, 'w') as f:
         json.dump(spec, f)
+    # A home inside the temporary folder, and no AWS setting, so a real tofu writes and reads nothing of the user's.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('AWS_')}
+    env.update(HOME=os.path.dirname(out), AWS_EC2_METADATA_DISABLED='true')
     done = subprocess.run([sys.executable, SCRIPT, path, '--out', out, *args], capture_output=True, text=True,
-                          stdin=subprocess.DEVNULL, timeout=120)
+                          stdin=subprocess.DEVNULL, timeout=120, env=env)
     rows = []
     if os.path.exists(os.path.join(out, 'results.jsonl')):
         with open(os.path.join(out, 'results.jsonl')) as f:
@@ -529,25 +538,40 @@ def mutate(spec, out, *args):
     return done.returncode, done.stdout + done.stderr, rows
 
 
+check("the OpenTofu section's last command starts from an empty environment and keeps every credential away",
+      all(s in TOFU_BASH for s in ('env -i PATH="$PATH" HOME=', 'AWS_EC2_METADATA_DISABLED=true',
+                                   'AWS_CONFIG_FILE=/dev/null', 'AWS_SHARED_CREDENTIALS_FILE=/dev/null')))
+check("the OpenTofu section initialises each module without its backend", 'init -backend=false -input=false' in TOFU_BASH)
+check("the OpenTofu section runs only tests in which every provider is mocked, a block with no command line included",
+      '**Run only tests in which every provider is mocked.**' in TOFU_SECTION
+      and 'a block with no `command` line applies too' in TOFU_SECTION
+      and 'reaches the real cloud unless every test file also declares' in TOFU_SECTION
+      and 'A provider block inside a child module cannot be mocked from the test file at all.' in TOFU_SECTION)
+check("the Safety section limits a tofu test suite to mocked providers",
+      'safe to mutate only when every provider its `run` blocks use is mocked' in SAFETY)
+
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
-    checks = {'infra/modules/drift': [[TRUST, 'main.tf', '= "sts.amazonaws.com"']],
-              'infra/modules/bootstrap': [['the_drift_role_is_named', '../drift/main.tf', 'resource "x"']],
-              'infra/test/bootstrap': [['the_drift_module_plans', '../../modules/drift/main.tf', 'aud =']]}
+    checks = {'infra/modules/drift': [[TRUST, 'main.tf', '= "sts.amazonaws.com"', TRUST_MESSAGE]],
+              'infra/modules/bootstrap': [['the_drift_role_is_named', '../drift/main.tf', 'resource "x"', 'unnamed']],
+              'infra/test/bootstrap': [['the_drift_module_plans', '../../modules/drift/main.tf', 'aud =', 'no plan']]}
     for folder, held in checks.items():
         os.makedirs(os.path.join(copy, folder))
         with open(os.path.join(copy, folder, 'checks.json'), 'w') as f:
             json.dump(held, f)
     with open(os.path.join(copy, 'infra/modules/drift/main.tf'), 'w') as f:
         f.write(DRIFT)
+    # A shell script, as tofu is no Python file, so a runner that ran the program under Python would fail here too.
+    with open(os.path.join(root, 'stand_in.py'), 'w') as f:
+        f.write(STAND_IN)
     stand_in = os.path.join(root, 'tofu')
     with open(stand_in, 'w') as f:
-        f.write('#!' + sys.executable + '\n' + STAND_IN)
+        f.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, os.path.join(root, 'stand_in.py')))
     os.chmod(stand_in, 0o755)
     code, out, rows = mutate(dict(TOFU_SPEC, root=copy, python=stand_in), os.path.join(root, 'out'))
     by = {r['name']: r for r in rows if not r.get('escalated')}
     wide = {r['name']: r for r in rows if r.get('escalated')}
-    check('the OpenTofu spec in SKILL.md runs a program that is not Python, with a green baseline of three modules',
+    check('the OpenTofu spec in SKILL.md runs its python key as a program, with a green baseline of three modules',
           code == 0 and by['BASE']['summary'] == '3 command(s), 0 failure(s)')
     check("the OpenTofu spec's fail_pattern names the failing run block, then its Error line",
           by['the role trusts any audience']['status'] == 'red'
@@ -559,6 +583,12 @@ with tempfile.TemporaryDirectory() as root:
           and 'SURVIVED-ALL' in out and 'scope=full (script runner, no coverage map)' in out)
     with open(os.path.join(copy, 'infra/modules/drift/main.tf')) as f:
         check("the OpenTofu spec's module file is restored", f.read() == DRIFT)
+    unpatterned = {k: v for k, v in TOFU_SPEC.items() if k != 'fail_pattern'}
+    code, out, rows = mutate(dict(unpatterned, root=copy, python=stand_in, mutants=TOFU_SPEC['mutants'][:1]),
+                             os.path.join(root, 'out-plain'), '--no-escalate')
+    check("without fail_pattern a tofu failure is named by the last line of its stderr, the assertion's error message",
+          rows[1]['status'] == 'red'
+          and rows[1]['failed'] == ['-chdir=infra/modules/drift test -no-color: ' + TRUST_MESSAGE])
 
     tofu = shutil.which('tofu')
     if not tofu:
@@ -574,14 +604,21 @@ with tempfile.TemporaryDirectory() as root:
                     mutants=[{'name': 'a day is one second longer', 'file': 'mod/main.tf',
                               'edits': [['var.days * 86400', 'var.days * 86401']]},
                              {'name': 'the type is any', 'file': 'mod/main.tf',
-                              'edits': [['type = number', 'type = any']]}])
+                              'edits': [['type = number', 'type = any']]},
+                             {'name': 'the module no longer parses', 'file': 'mod/main.tf',
+                              'edits': [['value = var.days * 86400', 'value = ']]}])
         code, out, rows = mutate(real, os.path.join(root, 'out-real'), '--no-escalate')
         by = {r['name']: r for r in rows}
-        check('the real tofu reads a green baseline under the OpenTofu spec', code == 0 and by['BASE']['status'] == 'green')
-        check("the real tofu's failing run block is named by the OpenTofu spec's fail_pattern",
+        check("the real tofu reads a green baseline under the OpenTofu spec's runner and fail_pattern",
+              code == 0 and by['BASE']['status'] == 'green')
+        check("the real tofu's failing run block and its Error line are named by the OpenTofu spec's fail_pattern",
               by['a day is one second longer']['status'] == 'red'
-              and by['a day is one second longer']['failed'][:1] == ['run "two_days_are_172800_seconds"... fail'])
+              and by['a day is one second longer']['failed'] == ['run "two_days_are_172800_seconds"... fail',
+                                                                 'Error: Test assertion failed'])
         check('the real tofu lets a mutant its test cannot see survive', by['the type is any']['status'] == 'green')
+        check("the OpenTofu spec's fail_pattern names the Error line of a module that no longer parses",
+              by['the module no longer parses']['status'] == 'red'
+              and by['the module no longer parses']['failed'] == ['Error: Invalid expression'])
         coloured = ['-chdir=mod', 'test']
         code, out, rows = mutate(dict(real, baseline=coloured, select=coloured, mutants=real['mutants'][:1]),
                                  os.path.join(root, 'out-colour'), '--no-escalate')
