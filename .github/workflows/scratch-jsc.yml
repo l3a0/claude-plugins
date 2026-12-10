@@ -1,0 +1,52 @@
+name: scratch jsc trial
+on:
+  push:
+    branches: [claude/kindle-js-linux-139]
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            pkg: libjavascriptcoregtk-4.1-bin
+          - os: ubuntu-24.04
+            pkg: libjavascriptcoregtk-6.0-bin
+          - os: ubuntu-22.04
+            pkg: libjavascriptcoregtk-4.1-bin
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: install
+        run: |
+          time sudo apt-get update
+          time sudo apt-get install -y --no-install-recommends ${{ matrix.pkg }}
+          dpkg -s ${{ matrix.pkg }} | grep -E '^(Version|Depends)'
+          dpkg -L ${{ matrix.pkg }} | grep -i jsc
+          echo "JSC=$(dpkg -L ${{ matrix.pkg }} | grep -E '/bin/jsc' | head -1)" >> "$GITHUB_ENV"
+      - name: tests
+        env:
+          REQUIRE_JSC: "1"
+        run: |
+          echo "JSC=$JSC"; ls -l "$JSC"
+          python3 skills/kindle-highlights/tests/test_scripts.py | tee out.txt
+          sha256sum out.txt
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: tests
+        env:
+          REQUIRE_JSC: "1"
+        run: |
+          sw_vers
+          python3 skills/kindle-highlights/tests/test_scripts.py | tee out.txt
+          shasum -a 256 out.txt

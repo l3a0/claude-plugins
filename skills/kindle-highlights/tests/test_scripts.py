@@ -18,7 +18,7 @@ import sys
 import tempfile
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / 'scripts'
-JSC = '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc'
+JSC = os.environ.get('JSC') or '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc'
 failed = []
 
 
