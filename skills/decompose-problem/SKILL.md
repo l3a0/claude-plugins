@@ -119,15 +119,14 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
    - 6: a write was sent and what it did is not known, such as a push or a comment that got no
      answer and may still land.
 
-   A rerun pushes only while the live body still matches `before.md`, and once the body matches
-   `after.md` it only posts the comment, unless the comment is already among the newest 20 by
-   the same login. A push or a post that got no answer can still land after the script stops,
-   so after exit 6, or a run that ended with no exit code, a rerun waits until such a write
-   would have landed, or a late push can overwrite a newer body and a comment can post twice.
-   A rerun keeps the same `after.md` and `comment.md`, and runs as the same `gh` login. Of the
-   recovery steps a pass needs, the script carries three as code: comparing a fetched body with
-   a saved one, telling whether a push landed, and not posting a comment again while it is
-   among the newest 20 by the same login.
+   After exit 6, or a run that ended with no exit code, wait before a rerun. The line exit 6
+   prints names the write that may still land. A rerun keeps the same `after.md` and
+   `comment.md` and runs as the same `gh` login. It pushes only while the live body still
+   matches `before.md`, and once the body matches `after.md` it only posts the comment, unless
+   the comment is already among the newest 20 by the same login. Of the recovery steps a pass
+   needs, the script carries three as code: comparing a fetched body with a saved one, telling
+   whether a push landed, and not posting a comment again while it is among the newest 20 by the
+   same login.
 7. Stop and tell the owner after two failed tries at any step, or before a sixth run of
    `compaction_diff.py` in one pass. A run that exits 1 with its list is a result, not a failed
    try.

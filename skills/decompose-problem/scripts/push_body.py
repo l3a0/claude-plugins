@@ -63,12 +63,12 @@ standard output, starting with the word before the colon below.
   not yet among the comments read back, or the script failed after it sent a
   write.
 
-A rerun is safe after any exit, once a write that may still land has had time
-to land, as long as it runs with the same `after.md` and `comment.md` and as
-the same `gh` login. It pushes only while the live body still matches
-`before.md`, and once the body matches `after.md` it only posts the comment,
-unless the comment is already among the newest 20 by that login. So after
-exit 6, or a run that ended with no exit code, wait before running it again.
+After exit 6, or a run that ended with no exit code, wait before running it
+again. The line exit 6 prints names the write that may still land. A rerun
+keeps the same `after.md` and `comment.md` and runs as the same `gh` login. It
+pushes only while the live body still matches `before.md`, and once the body
+matches `after.md` it only posts the comment, unless the comment is already
+among the newest 20 by that login.
 
 No body or comment text reaches a command line. The script reads each file
 once and sends the text it checked to `gh` on standard input, and it runs
