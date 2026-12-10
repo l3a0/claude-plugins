@@ -2,8 +2,9 @@
 """Check hlmap.py, locmap.py, notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
 
 Every input is made up here, so no book text enters the repository. The JavaScript checks run the scripts
-against a small DOM mock under macOS's built-in JavaScriptCore shell, `jsc`, and skip where it is missing,
-unless `REQUIRE_JSC=1`, which makes a missing `jsc` fail.
+against a small DOM mock under JavaScriptCore's shell, `jsc`. They use macOS's built-in `jsc` unless the `JSC`
+environment variable names another, such as WebKitGTK's `/usr/bin/jsc` on Linux, which CI uses. They skip
+where that `jsc` is missing, unless `REQUIRE_JSC=1`, which makes a missing `jsc` fail.
 
     python3 skills/kindle-highlights/tests/test_scripts.py
 
