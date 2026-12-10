@@ -538,16 +538,25 @@ def mutate(spec, out, *args):
     return done.returncode, done.stdout + done.stderr, rows
 
 
-# The bash block's commands with each backslash-newline joined, so a check reads one command at a time and a setting
-# moved onto a line of its own, outside env -i, no longer counts.
-TOFU_LINES = [line.strip() for line in TOFU_BASH.replace('\\\n', ' ').splitlines()]
-RUN_LINES = [line for line in TOFU_LINES if 'scripts/mutate.py' in line]
+# The bash block's lines with each backslash-newline joined, so a check reads one command at a time and a setting
+# moved onto a line of its own, outside env -i, no longer counts. Comments go first, because bash ends a comment at its
+# line even when the line ends in a backslash, so a joined comment would hide the command after it.
+TOFU_LINES = [line.strip() for line in
+              '\n'.join(l for l in TOFU_BASH.splitlines() if not l.strip().startswith('#')).replace('\\\n', ' ').splitlines()]
+RUN_LINES = [line for line in TOFU_LINES if 'mutate.py' in line]
 INIT_LINES = [line for line in TOFU_LINES if 'tofu ' in line and ' init ' in line]
-# Every command in the block that starts tofu or mutate.py, whatever else it does.
-# A line that starts `tofu` or `mutate.py` anywhere on it, such as by its full path or inside `$( )`, is a command. A comment is not.
-TOFU_WORD = re.compile(r'(?<![\w.-])tofu(?![\w.-])')
-COMMAND_LINES = [line for line in TOFU_LINES
-                 if not line.startswith('#') and (TOFU_WORD.search(line) or 'scripts/mutate.py' in line)]
+
+
+def setup_line(line):
+    """A line that only prepares the copy: it starts with one of four programs and can start nothing else."""
+    return (line.split()[:1] in (['mkdir'], ['git'], ['for'], ['done'])
+            and not any(c in line for c in ('$', '`', '(')) and not re.search(r'tofu|mutate\.py', line))
+
+
+# Every other line of the block is a command, and each must start with env -i. Finding commands by the words on a line
+# missed a program started through a variable or by another spelling, so the block lists what is not a command instead.
+# The price is that a harmless line, such as `command -v tofu`, fails until it runs under env -i too.
+COMMAND_LINES = [line for line in TOFU_LINES if line and not setup_line(line)]
 # The settings the bash block passes through env -i: nothing else from the shell, such as AWS_PROFILE or SSH_AUTH_SOCK,
 # reaches the run. Setting 5's provider cache, TF_PLUGIN_CACHE_DIR, is the one other setting a reader may add.
 SAFE_ENV = {'PATH="$PATH"', 'HOME=/path/to/scratch/home', 'AWS_EC2_METADATA_DISABLED=true', 'AWS_CONFIG_FILE=/dev/null',
@@ -558,9 +567,10 @@ def env_words(line, program):
     """The words between `env -i` and the program it starts, or None when the line does not start with `env -i`."""
     words = line.split()
     names = [os.path.basename(w) for w in words]
-    # A second command on the same line, chained, piped, backgrounded or substituted, would run with the shell's own
-    # environment. So the block keeps every such form off a command line, even a harmless one such as a pipe into tee.
-    if words[:2] != ['env', '-i'] or program not in names or any(c in line for c in ('&', ';', '|', '`', '$(')):
+    # A second command on the same line, chained, piped, backgrounded or substituted, including a process substitution,
+    # would run with the shell's own environment. So the block keeps every such form off a command line, even a harmless
+    # one such as a pipe into tee or a redirect such as 2>&1.
+    if words[:2] != ['env', '-i'] or program not in names or any(c in line for c in ('&', ';', '|', '`', '(')):
         return None
     return {w for w in words[2:names.index(program)] if not w.startswith('TF_PLUGIN_CACHE_DIR=')}
 
@@ -573,7 +583,7 @@ AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks 
 check("the OpenTofu section runs mutate.py under env -i with only the scratch settings",
       len(RUN_LINES) == 1 and env_words(RUN_LINES[0], 'python3') == SAFE_ENV)
 check("the OpenTofu section runs every tofu and mutate.py command in its bash block under env -i",
-      len(COMMAND_LINES) >= 2 and all(env_words(line, 'tofu' if TOFU_WORD.search(line) and 'scripts/mutate.py' not in line else 'python3') == SAFE_ENV
+      len(COMMAND_LINES) >= 2 and all(env_words(line, 'python3' if 'mutate.py' in line else 'tofu') == SAFE_ENV
                                       for line in COMMAND_LINES))
 check("the OpenTofu section initialises each module without its backend, under env -i with only the scratch settings",
       len(INIT_LINES) == 1 and env_words(INIT_LINES[0], 'tofu') == SAFE_ENV
@@ -588,33 +598,41 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'Read every test file the module runs to confirm it, the `.tftest.json` and `.tofutest.json` kinds included, since `tofu test` runs those too.',
           '2. **Every provider in the lock file is named by the module under test and mocked by that name.** A plan still reads '
           'every data source, and a data source through a real provider can write or run a program',
-          "rg -o '^provider \"[^\"]+\"' <module folder>/.terraform.lock.hcl` lists by source address every provider the module "
-          'and its child modules use',
+          "rg -o '^provider \"[^\"]+\"' <module folder>/.terraform.lock.hcl` lists the full source address of every provider "
+          'the module and its child modules use, including one no block declares, such as `registry.opentofu.org/hashicorp/http`.',
+          'A `source` that leaves out the host means `registry.opentofu.org`, so `hashicorp/http` names that address and not '
+          '`registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own.',
           'A `mock_provider` replaces a provider by the name the module under test gives it in its own `required_providers` block, '
           'and a child module takes that mock whatever name the child gives the same source address.',
-          "So mutate the suite only when the module under test's own `required_providers` block names every source address the "
-          'lock file lists, and every test file declares a `mock_provider` with each of those names, with each alias the module '
+          "So mutate the suite only when the module under test's own `required_providers` block names every address the lock "
+          'file lists, compared in full, and every test file declares a `mock_provider` with each of those names, with each alias the module '
           'uses, and no `provider` block of its own.',
           'A module that declares `web = { source = "hashicorp/http" }` needs `mock_provider "web"`, and a mock named `http` '
           'leaves that provider real.',
           'A provider the lock file lists and the module under test does not name, such as one only a child module uses, can stay '
           'real under every mock, so such a suite is not mutated this way.',
           'Nor is a suite with a `run` block that names a setup module in a `module` block',
-          'so such a module also needs `mock_provider "terraform" {}`',
+          'So where any module a run reaches reads a `terraform_remote_state` data source, every test file also declares '
+          '`mock_provider "terraform" {}`.',
           '`init` writes no lock file for a module that uses no other provider',
           'A child module that declares a provider block of its own cannot be mocked from a test file',
           'each test file replaces it with `override_module { target = module.<name> }`',
           "read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.",
           "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
           "Where `init` wrote no such file, read the module's own folder.",
-          "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>",
+          "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers|terraform_remote_state' <folder>",
+          'the module itself and its children, with a registry module under the hidden `.terraform/modules` folder',
           '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder',
           "so read it, or search its decoded keys with `jq -r '[paths|.[]|strings]|unique[]' <file> | rg -w "
-          "'provider|alias|required_providers'`",
+          "'provider|alias|required_providers|terraform_remote_state'`",
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `provider` block, `provider` argument or '
           '`command` line.',
-          'and each lock file lists `hashicorp/aws` alone.',
+          'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
+          'No module reads a `terraform_remote_state` data source, and the copy holds no symbolic link outside its `.terraform` folders.',
+          "Run them only on a copy that holds no symbolic link outside its `.terraform` folders, which `find /path/to/scratch/copy "
+          "-type l -not -path '*/.terraform/*'` lists, because `tofu` reads the file a link points at, even outside the copy, and "
+          'can print its lines in an error.',
           'Every `required_providers` block of the modules those runs reach names it `aws`, and each test file mocks `aws`.',
           'No child module declares a provider block, no module declares an alias or has a JSON configuration file, and no '
           'test file declares a `provider` block or a setup module.',
@@ -627,7 +645,8 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
 check("each role agent mutates a tofu test suite only as the section allows, with every command under env -i",
       len(TEAM) == ROLE_COUNT > 0 and all(AGENT_TOFU in open(f, encoding='utf-8').read() for f in TEAM))
 check("the Safety section limits a tofu test suite to plans with mocked providers, every command under env -i",
-      'safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings' in SAFETY)
+      'safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings '
+      'on a copy with no symbolic link' in SAFETY)
 
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
