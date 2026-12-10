@@ -119,7 +119,10 @@ exact access). Reports of particular interest:
   provider can reach a cloud API with whatever credentials that environment
   holds. In scope too is any guidance in the skill that would let a mutation
   run act with the owner's cloud credentials, write to an outside system or
-  run a program through a provider the guidance leaves real.
+  run a program through a provider the guidance leaves real. Out of scope is
+  what a repository's own tests read with the runner's file access, such as a
+  `file()` call in an OpenTofu module, since the skill drives only tests the
+  owner would run as they stand.
 - `rewrite-calls` rewrites Python files in place. `rewrite_calls.py` and
   `reflow_strings.py` write only the files named on their command line, and
   `reflow_strings.py` and `check_strings.py` run only `git diff`, `git

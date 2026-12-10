@@ -539,23 +539,29 @@ def mutate(spec, out, *args):
 
 
 # The bash block's lines with each backslash-newline joined, so a check reads one command at a time and a setting
-# moved onto a line of its own, outside env -i, no longer counts. Comments go first, because bash ends a comment at its
-# line even when the line ends in a backslash, so a joined comment would hide the command after it.
-TOFU_LINES = [line.strip() for line in
-              '\n'.join(l for l in TOFU_BASH.splitlines() if not l.strip().startswith('#')).replace('\\\n', ' ').splitlines()]
+# moved onto a line of its own, outside env -i, no longer counts. The block holds no comment, because bash ends a
+# continued command at a comment line, so the line after it would run as a command of its own, outside env -i.
+TOFU_LINES = [line.strip() for line in TOFU_BASH.replace('\\\n', ' ').splitlines()]
 RUN_LINES = [line for line in TOFU_LINES if 'mutate.py' in line]
 INIT_LINES = [line for line in TOFU_LINES if 'tofu ' in line and ' init ' in line]
+# A word of a setup line: no quote, backslash, glob, variable or other character the shell would read as more than text.
+WORD = r'(?:<\w+>|[\w./@:-])+'
+# Words in a list are joined by one required space. With the space optional, a line that nearly matches can be split
+# into words in so many ways that the match runs for hours, so a bad edit hung the test instead of failing it.
+WORDS = r'%s(?: %s)*' % (WORD, WORD)
+SETUP_FORMS = [re.compile(r'mkdir -p %s' % WORDS), re.compile(r'git -C (%s) archive (%s) \| tar -x -C (%s)' % (WORD, WORD, WORD)),
+               re.compile(r'for \w+ in %s; do' % WORDS), re.compile(r'done')]
 
 
 def setup_line(line):
-    """A line that only prepares the copy: it starts with one of four programs and can start nothing else."""
-    return (line.split()[:1] in (['mkdir'], ['git'], ['for'], ['done'])
-            and not any(c in line for c in ('$', '`', '(')) and not re.search(r'tofu|mutate\.py', line))
+    """A line that only prepares the copy: one of four forms, matched in full, whose words the shell reads as plain text."""
+    return any(form.fullmatch(line) for form in SETUP_FORMS) and not re.search(r'tofu|mutate\.py', line)
 
 
-# Every other line of the block is a command, and each must start with env -i. Finding commands by the words on a line
-# missed a program started through a variable or by another spelling, so the block lists what is not a command instead.
-# The price is that a harmless line, such as `command -v tofu`, fails until it runs under env -i too.
+# Every other line of the block is a command, and each must start with env -i and run tofu or python3 with only the
+# scratch settings. Finding commands by the words on a line missed a program started through a variable or by another
+# spelling, so the block lists what is not a command instead. The price is that any other line fails, even a harmless
+# one such as `command -v tofu` or check 3's searches, so those stay in the prose.
 COMMAND_LINES = [line for line in TOFU_LINES if line and not setup_line(line)]
 # The settings the bash block passes through env -i: nothing else from the shell, such as AWS_PROFILE or SSH_AUTH_SOCK,
 # reaches the run. Setting 5's provider cache, TF_PLUGIN_CACHE_DIR, is the one other setting a reader may add.
@@ -583,8 +589,21 @@ AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks 
 check("the OpenTofu section runs mutate.py under env -i with only the scratch settings",
       len(RUN_LINES) == 1 and env_words(RUN_LINES[0], 'python3') == SAFE_ENV)
 check("the OpenTofu section runs every tofu and mutate.py command in its bash block under env -i",
-      len(COMMAND_LINES) >= 2 and all(env_words(line, 'python3' if 'mutate.py' in line else 'tofu') == SAFE_ENV
+      '#' not in TOFU_BASH and len(COMMAND_LINES) >= 2 and all(env_words(line, 'python3' if 'mutate.py' in line else 'tofu') == SAFE_ENV
                                       for line in COMMAND_LINES))
+# A line close to a setup form must be refused in seconds rather than hang the run. The patterns run in a child process
+# with a time limit, because a regex match cannot be interrupted from inside its own process.
+NEAR_MISS = ['mkdir -p ' + 'a' * 60 + ' && terraform test', 'for d in ' + 'a' * 60 + ' && terraform test; do']
+try:
+    probe = subprocess.run(
+        [sys.executable, '-I', '-c',
+         'import json, re, sys; forms, lines = json.load(sys.stdin); '
+         'print(sum(bool(re.fullmatch(f, l)) for f in forms for l in lines))'],
+        input=json.dumps([[form.pattern for form in SETUP_FORMS], NEAR_MISS]), capture_output=True, text=True, timeout=20)
+    refused_in_time = probe.returncode == 0 and probe.stdout.strip() == '0'
+except subprocess.TimeoutExpired:
+    refused_in_time = False
+check("a line close to a setup form of the OpenTofu bash block is refused within 20 seconds", refused_in_time)
 check("the OpenTofu section initialises each module without its backend, under env -i with only the scratch settings",
       len(INIT_LINES) == 1 and env_words(INIT_LINES[0], 'tofu') == SAFE_ENV
       and all(s in INIT_LINES[0].split() for s in ('-backend=false', '-input=false')))
@@ -613,7 +632,12 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'real under every mock, so such a suite is not mutated this way.',
           'Nor is a suite with a `run` block that names a setup module in a `module` block',
           'So where any module a run reaches reads a `terraform_remote_state` data source, every test file also declares '
-          '`mock_provider "terraform" {}`.',
+          '`mock_provider "terraform" {}`, with a `mock_data "terraform_remote_state"` block that gives the `outputs` a run reads',
+          'A call to a provider-defined function, such as `provider::aws::arn_parse`, starts the real provider under any mock, so '
+          'a suite whose modules call one is not mutated this way.',
+          "To find the module's own `required_providers` block, a `terraform_remote_state` data source, a call to a "
+          "provider-defined function, and a child's `provider` block or an alias, read",
+          'prints every such line of a `.tf` or `.tofu` file, a `provider::` call included,',
           '`init` writes no lock file for a module that uses no other provider',
           'A child module that declares a provider block of its own cannot be mocked from a test file',
           'each test file replaces it with `override_module { target = module.<name> }`',
@@ -623,16 +647,19 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers|terraform_remote_state' <folder>",
           'the module itself and its children, with a registry module under the hidden `.terraform/modules` folder',
           '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder',
-          "so read it, or search its decoded keys with `jq -r '[paths|.[]|strings]|unique[]' <file> | rg -w "
+          "so read it, or search its decoded keys and values with `jq -r '[paths|.[]|strings] + [..|strings] | unique[]' <file> | rg -w "
           "'provider|alias|required_providers|terraform_remote_state'`",
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `provider` block, `provider` argument or '
           '`command` line.',
+          'For the drift module and both callers, every `run` block in the four test files says `command = plan`, '
           'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
-          'No module reads a `terraform_remote_state` data source, and the copy holds no symbolic link outside its `.terraform` folders.',
-          "Run them only on a copy that holds no symbolic link outside its `.terraform` folders, which `find /path/to/scratch/copy "
-          "-type l -not -path '*/.terraform/*'` lists, because `tofu` reads the file a link points at, even outside the copy, and "
-          'can print its lines in an error.',
+          'No module reads a `terraform_remote_state` data source or calls a provider-defined function.',
+          "No check stops the module's own code from reading a file.",
+          'The `env -i` settings keep credentials out of the environment, not out of reach, and `tofu test`, like every suite '
+          "this skill drives, runs with the reader's own file access.",
+          'No search bounds this, since a path built from `path.module` and `..` reaches the same files.',
+          'So mutate only a module whose tests the reader would run as they stand.',
           'Every `required_providers` block of the modules those runs reach names it `aws`, and each test file mocks `aws`.',
           'No child module declares a provider block, no module declares an alias or has a JSON configuration file, and no '
           'test file declares a `provider` block or a setup module.',
@@ -645,8 +672,9 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
 check("each role agent mutates a tofu test suite only as the section allows, with every command under env -i",
       len(TEAM) == ROLE_COUNT > 0 and all(AGENT_TOFU in open(f, encoding='utf-8').read() for f in TEAM))
 check("the Safety section limits a tofu test suite to plans with mocked providers, every command under env -i",
-      'safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings '
-      'on a copy with no symbolic link' in SAFETY)
+      'safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings, '
+      "as `## An OpenTofu module's tests` says. Like any suite the runner drives, it reads files with the reader's own access, so "
+      'mutate only a module whose tests the reader would run as they stand.' in SAFETY)
 
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
