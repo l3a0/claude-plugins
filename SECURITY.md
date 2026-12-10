@@ -132,13 +132,15 @@ exact access). Reports of particular interest:
   docstring's list of escaped characters names, and any input of up to
   262,144 characters a side that makes it run for minutes.
 - `push_body.py`, in `decompose-problem`, reads the issue folder's
-  `before.md`, `after.md` and `comment.md`, refusing any of them that is a
-  link, and writes to one issue through `gh`: an edit of its body and one
+  `before.md`, `after.md` and `comment.md`, refusing a folder that is a link
+  and any file that is a link, has a second hard link or is not a plain
+  file, and writes to one issue through `gh`: an edit of its body and one
   comment. It writes no file, runs no program other than `gh`, with an
-  argument list and no shell, and sends every body and comment by
-  `--body-file`. In scope is any way text from a body, a comment or the
-  folder's path reaches a command line or an option, any way it writes to an
-  issue or repository other than the ones it is given, pushes while the live
-  body does not match `before.md`, posts a comment before the new body reads
-  back, counts a comment by another login as its own, exits 0 when the body or
-  the comment did not land, or exits 2 after it sent a write.
+  argument list and no shell, and sends every body and comment it checked on
+  `gh`'s standard input, through `--body-file -`. In scope is any way text
+  from a body, a comment or the folder's path reaches a command line or an
+  option, any way it writes to an issue or repository other than the ones it
+  is given, pushes while the live body does not match `before.md`, posts a
+  comment before the new body reads back, counts a comment by another login
+  as its own, exits 0 when the body or the comment did not land, exits 4 for
+  a push that may still land, or exits 2 after it sent a write.

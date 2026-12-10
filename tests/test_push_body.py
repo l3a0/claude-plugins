@@ -38,6 +38,8 @@ def text_of():
     # The real gh takes the text by --body too, so the stand-in records that as a push or a post.
     if opt('--body') is not None:
         return opt('--body')
+    if opt('--body-file') == '-':
+        return sys.stdin.buffer.read().decode('utf-8')
     with open(opt('--body-file'), encoding='utf-8', newline='') as f:
         return f.read()
 
@@ -104,12 +106,14 @@ def check(name, cond):
 
 
 def run(live=BEFORE, before=BEFORE, after=AFTER, comment=None, comments=(), args=None, isolated=True, links=(),
-        folder_name='7', wait=0, **stub):
+        hardlinks=(), pipes=(), folder_link=False, folder_name='7', wait=0, **stub):
     """Write the folder, run the script against the stand-in, and return (exit code, stdout, stderr, state).
 
     `comments` holds bare texts, which count as the running login's, or [login, text] pairs. `links` names files of the
-    folder to write as links to a file outside it. With `wait`, the state is read again that many seconds after the
-    script ends, so a write that lands late shows.
+    folder to write as symbolic links to a file outside it, `hardlinks` files to write as a second name of a file
+    outside it, and `pipes` files to make as named pipes. With `folder_link` the folder itself is a link to a folder
+    holding the files. With `wait`, the state is read again that many seconds after the script ends, so a write that
+    lands late shows.
     """
     state = {'body': live, 'comments': [c if isinstance(c, list) else [ME, c] for c in comments], 'calls': [],
              'views': 0, 'fail_views': [], 'raw_views': {}, 'pushed': [], 'posted': [], 'edit_lands': True,
@@ -119,7 +123,13 @@ def run(live=BEFORE, before=BEFORE, after=AFTER, comment=None, comments=(), args
     with tempfile.TemporaryDirectory() as root:
         bin_dir, folder = os.path.join(root, 'bin'), os.path.join(root, 'o', 'r', folder_name)
         os.makedirs(bin_dir)
-        os.makedirs(folder)
+        if folder_link:
+            real = os.path.join(root, 'real-folder')
+            os.makedirs(real)
+            os.makedirs(os.path.dirname(folder))
+            os.symlink(real, folder)
+        else:
+            os.makedirs(folder)
         gh = os.path.join(bin_dir, 'gh')
         with open(gh, 'w') as f:
             f.write(GH)
@@ -128,18 +138,24 @@ def run(live=BEFORE, before=BEFORE, after=AFTER, comment=None, comments=(), args
             if text is None:
                 continue
             target = os.path.join(folder, name)
-            if name in links:
+            if name in pipes:
+                os.mkfifo(target)
+                continue
+            if name in links or name in hardlinks:
                 target = os.path.join(root, 'elsewhere-' + name)
-                os.symlink(target, os.path.join(folder, name))
             with open(target, 'w', encoding='utf-8', newline='') as f:
                 f.write(text)
+            if name in links:
+                os.symlink(target, os.path.join(folder, name))
+            elif name in hardlinks:
+                os.link(target, os.path.join(folder, name))
         state_path = os.path.join(root, 'state.json')
         with open(state_path, 'w', encoding='utf-8') as f:
             json.dump(state, f)
         env = {**os.environ, 'PATH': bin_dir + os.pathsep + os.environ['PATH'], 'STUB_STATE': state_path}
         argv = [sys.executable, *(['-I'] if isolated else []), SCRIPT,
                 *(args(folder) if callable(args) else args if args is not None else ['7', folder, '--repo', 'o/r'])]
-        done = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=root)
+        done = subprocess.run(argv, capture_output=True, text=True, env=env, cwd=root, timeout=120)
         if wait:
             subprocess.run([sys.executable, '-c', 'import time; time.sleep(%r)' % wait])
         with open(state_path, encoding='utf-8') as f:
@@ -209,14 +225,19 @@ check('no comment is posted for it', not st['posted'])
 code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_to='Someone else wrote this.\n')
 check('a push overtaken by another edit exits 4', code == 4 and one_line(out, 'not landed') and not st['posted'])
 code, out, err, st = run(comment=COMMENT, fail_views=[2])
-check('a read-back that fails exits 4', code == 4 and one_line(out, 'not landed') and 'could not be read back' in out)
+check('a read-back that fails exits 6, since the push may have landed',
+      code == 6 and one_line(out, 'unknown') and 'could not be read back' in out)
 check('no comment is posted when the read-back fails', not st['posted'])
 code, out, err, st = run(comment=COMMENT, raw_views={'2': '{"body": null}'})
-check('a read-back with no body text exits 4 and posts nothing', code == 4 and one_line(out, 'not landed')
+check('a read-back with no body text exits 6 and posts nothing', code == 6 and one_line(out, 'unknown')
       and not st['posted'])
-code, out, err, st = run(comment=COMMENT, edit_hangs=3, args=lambda f: ['7', f, '--repo', 'o/r', '--timeout', '1'])
-check('a push that gets no answer and has not landed exits 4', code == 4 and one_line(out, 'not landed'))
+# The write hangs 8 seconds against a limit of 3, so each read before it has 3 seconds and each read after it about 5,
+# which a busy runner still meets. The state is read again after the write has landed.
+SLOW = dict(args=lambda f: ['7', f, '--repo', 'o/r', '--timeout', '3'], wait=9)
+code, out, err, st = run(comment=COMMENT, edit_hangs=8, **SLOW)
+check('a push that gets no answer exits 6, not 4, because it may still land', code == 6 and one_line(out, 'unknown'))
 check('no comment is posted for a push that got no answer', not st['posted'])
+check('the push that got no answer landed later', st['body'] == AFTER)
 
 # 5. A push gh reports as failed that landed.
 code, out, err, st = run(comment=COMMENT, edit_exit=1)
@@ -245,8 +266,7 @@ check('a post gh reports as failed that landed counts as posted', code == 0 and 
       and texts(st) == [COMMENT])
 
 # 7. A post that gets no answer and lands late is never posted twice by a rerun.
-late = dict(comment=COMMENT, comment_hangs=3, args=lambda f: ['7', f, '--repo', 'o/r', '--timeout', '1'])
-code, out, err, st = run(wait=4, **late)
+code, out, err, st = run(comment=COMMENT, comment_hangs=8, **SLOW)
 check('a post that gets no answer exits 6, not 5', code == 6 and one_line(out, 'unknown'))
 check('the post that got no answer landed later', texts(st) == [COMMENT])
 code, out, err, st = run(live=AFTER, comments=[COMMENT], comment=COMMENT)
@@ -268,9 +288,16 @@ code, out, err, st = run(comment=COMMENT, comments=[['someone-else', COMMENT]], 
 check("another login's copy does not count as the post landing", code == 6 and one_line(out, 'unknown'))
 code, out, err, st = run(comment=COMMENT, comments=['Before. ' + COMMENT])
 check('a longer comment that holds the text does not count as posted', code == 0 and st['posted'] == [COMMENT])
+unmarked = json.dumps({'comments': [{'author': {'login': ME}, 'body': COMMENT}]})
+code, out, err, st = run(comment=COMMENT, raw_views={'3': unmarked})
+check('a comment gh gives with no viewerDidAuthor mark exits 5 and posts nothing',
+      code == 5 and one_line(out, 'comment not posted') and not st['posted'])
+code, out, err, st = run(comment=COMMENT, raw_views={'4': unmarked})
+check('a comment with no viewerDidAuthor mark after the post exits 6', code == 6 and one_line(out, 'unknown')
+      and st['posted'] == [COMMENT])
 code, out, err, st = run(comment=COMMENT, raw_views={'3': json.dumps({'comments': [
-    {'author': None, 'body': COMMENT}, {'author': {'login': ME}, 'body': COMMENT}]})})
-check('a comment gh does not mark as written by this login is skipped', code == 0 and st['posted'] == [COMMENT])
+    {'author': {'login': 'someone'}, 'body': COMMENT, 'viewerDidAuthor': False}]})})
+check('a comment gh marks as not written by this login is skipped', code == 0 and st['posted'] == [COMMENT])
 
 # 9. A rerun after the push landed.
 code, out, err, st = run(live=AFTER, comment=COMMENT)
@@ -309,8 +336,9 @@ pieces = [line for line in (NASTY + 'Comment tail.\nMore.').splitlines() if line
 check('no line of a body or comment reaches a command line',
       not any(piece in arg for call in st['calls'] for arg in call for piece in pieces))
 check('nothing in the body, the comment or the path ran', not st['canary'])
-check('the body and the comment go to gh by --body-file and never --body',
-      all('--body-file' in call and '--body' not in call for call in st['calls'] if call[1] in ('edit', 'comment')))
+check('the body and the comment go to gh on standard input by --body-file - and never --body',
+      all(call[call.index('--body-file') + 1] == '-' and '--body' not in call
+          for call in st['calls'] if call[1] in ('edit', 'comment')))
 
 # 12. Errors before anything is written.
 code, out, err, st = run(before=None)
@@ -325,6 +353,20 @@ for name in ('before.md', 'after.md', 'comment.md'):
     code, out, err, st = run(comment=COMMENT, links=(name,))
     check('a %s that is a link exits 2 and calls no gh' % name, code == 2 and one_line(out, 'error')
           and not st['calls'])
+    code, out, err, st = run(comment=COMMENT, hardlinks=(name,))
+    check('a %s with a second hard link exits 2 and calls no gh' % name, code == 2 and one_line(out, 'error')
+          and not st['calls'])
+    code, out, err, st = run(comment=COMMENT, pipes=(name,))
+    check('a %s that is a named pipe exits 2 at once and calls no gh' % name, code == 2 and one_line(out, 'error')
+          and not st['calls'])
+code, out, err, st = run(comment=COMMENT, folder_link=True)
+check("an issue's folder that is a link exits 2 and calls no gh", code == 2 and one_line(out, 'error')
+      and not st['calls'])
+code, out, err, st = run(args=lambda f: ['7', f, '--repo', 'o/r', '--timeout', '0'])
+check('a timeout of 0 is refused as an argument, with exit 2 and no gh call',
+      code == 2 and one_line(out, 'error') and 'positive number of seconds' in out and not st['calls'])
+code, out, err, st = run(args=['--help'])
+check('the help says a gh call may run 60 seconds by default', code == 0 and '60 by default' in out)
 code, out, err, st = run(fail_views=[1])
 check('a first fetch that fails exits 2 and writes nothing', code == 2 and one_line(out, 'error')
       and kinds(st) == ['view body'])

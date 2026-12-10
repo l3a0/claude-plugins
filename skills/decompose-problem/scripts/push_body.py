@@ -17,19 +17,23 @@ One run takes five steps, and stops at the first one that fails.
    matches `after.md` instead, an earlier run's push has landed, so go on to
    step 4 without pushing again. When it matches neither, stop with exit 3,
    having written nothing.
-2. Push `after.md` with `gh issue edit N --repo OWNER/NAME --body-file`.
+2. Push `after.md` with `gh issue edit N --repo OWNER/NAME --body-file -`.
 3. Read the body back, whatever `gh` said about the push, and go on only when
    it matches `after.md`. A push that `gh` reports as failed but that reads
-   back as `after.md` has landed. A push that `gh` reports as done but that
-   does not read back has not, and the run stops with exit 4.
+   back as `after.md` has landed. When `gh` answered the push and the body
+   reads back as something else, the run stops with exit 4. When `gh` gave no
+   answer, or the body cannot be read back, the push may still land, and the
+   run stops with exit 6.
 4. With no `comment.md`, stop with exit 0. Otherwise read the issue's
    comments, keep the newest 20 that `gh` marks with `viewerDidAuthor`, those
    written by the login `gh` writes as, and stop with exit 0 without posting
-   when one of them holds the text of `comment.md`. A comment by any other
-   login never counts, because anyone can comment on a public issue.
-5. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file`,
+   when the text of one of them matches `comment.md`. A comment by any other
+   login never counts, because anyone can comment on a public issue. A comment
+   that `gh` gives without that mark makes the comments unreadable, so the
+   run posts nothing rather than guess whose it is.
+5. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file -`,
    then read those comments again, whatever `gh` said about the post. Exit 0
-   when one holds the text of `comment.md`, and 6 when none does or they
+   when the text of one matches `comment.md`, and 6 when none does or they
    cannot be read, because a post that got no answer, or that GitHub has not
    yet shown, may still land.
 
@@ -45,32 +49,38 @@ standard output, starting with the word before the colon below.
 
 - 0, `landed:` the new body is live, and `comment.md` is posted, was already
   among the newest 20 comments by the same login, or does not exist.
-- 2, `error:` nothing was written, because an argument or a file was wrong, a
-  file is a link, the first fetch of the live body could not be read, or the
-  script failed before it sent any write.
+- 2, `error:` nothing was written, because an argument or a file was wrong,
+  the folder or a file is a link, the first fetch of the live body could not
+  be read, or the script failed before it sent any write.
 - 3, `changed:` the live body matches neither `before.md` nor `after.md`, so
   nothing was written.
-- 4, `not landed:` the body read back after the push does not match
-  `after.md`, or could not be read, so no comment was posted.
+- 4, `not landed:` `gh` answered the push, and the body read back after it
+  does not match `after.md`, so no comment was posted.
 - 5, `comment not posted:` the new body is live, and the comments could not be
   read before posting, so nothing was posted.
-- 6, `unknown:` a write was sent and what it did is not known. Either the
-  comment was sent and is not yet among the comments read back, or the script
-  failed after it sent a write.
+- 6, `unknown:` a write was sent and what it did is not known. The push got
+  no answer or its body could not be read back, the comment was sent and is
+  not yet among the comments read back, or the script failed after it sent a
+  write.
 
-A rerun is safe after any exit, once a post that may still land has had time
-to land. It pushes only while the live body still matches `before.md`, and
-once the body matches `after.md` it only posts the comment, unless the
-comment is already among the newest 20 by the same login. So after exit 6, or
-a run that ended with no exit code, wait before running it again.
+A rerun is safe after any exit, once a write that may still land has had time
+to land, as long as it runs with the same `after.md` and `comment.md` and as
+the same `gh` login. It pushes only while the live body still matches
+`before.md`, and once the body matches `after.md` it only posts the comment,
+unless the comment is already among the newest 20 by that login. So after
+exit 6, or a run that ended with no exit code, wait before running it again.
 
-No body or comment text reaches a command line. Each one goes to `gh` by
-file, and the script runs `gh` with an argument list and no shell. The issue
-number must be a positive integer and the repository a plain OWNER/NAME, so
-neither can pass for an option. A blank `after.md` or `comment.md`, and any of
-the three files that is a link, stops the run with exit 2, so a run never
-empties an issue's body, posts an empty comment, or sends a file the pass did
-not write.
+No body or comment text reaches a command line. The script reads each file
+once and sends the text it checked to `gh` on standard input, and it runs
+`gh` with an argument list and no shell. The issue number must be a positive
+integer and the repository a plain OWNER/NAME, so neither can pass for an
+option. A blank `after.md` or `comment.md` stops the run with exit 2, so a
+run never empties an issue's body or posts an empty comment. Exit 2 also
+stops a run whose folder is a link, or one of whose files is a link, has a
+second hard link or is not a plain file, such as a pipe. The folders above
+the issue's folder are not checked. No check can tell a plain file the pass
+wrote from one something else wrote there, so keeping other writers out of
+the folder is left to the skill's rule that only the pass writes it.
 
 Each `gh` call runs once, with a limit of 60 seconds unless `--timeout` says
 otherwise. A run that posts makes six calls, so the shell that runs it needs a
@@ -89,9 +99,6 @@ What it does not do:
 4. It reads only the newest 20 comments by the same login. A comment with the
    same text further back is posted again, and one among the newest 20 that an
    earlier pass posted with the same text stops this one from being posted.
-5. It sends `after.md` and `comment.md` by path, so `gh` reads each file again
-   after the script checked it. The pass writes the folder and nothing else
-   does, as the skill's rules say.
 
 It uses the standard library only, writes no file, and makes no network call
 of its own. Every read and write of the issue goes through `gh`, found on
@@ -102,6 +109,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 
@@ -138,25 +146,33 @@ def finish(code, line):
     return code
 
 
-def gh(*args):
-    """Run gh with the arguments, and return its standard output, or None when it fails or gives no answer."""
+def call(args, text=None):
+    """Run gh with the arguments and any text on its standard input. Return whether gh answered, that is ran to its
+    end, and its standard output, which is None when it fails or gives no answer."""
+    feed = {"input": text} if text is not None else {"stdin": subprocess.DEVNULL}
     try:
         done = subprocess.run(("gh",) + args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", stdin=subprocess.DEVNULL, timeout=Run.timeout)
+                              errors="replace", timeout=Run.timeout, **feed)
     except (OSError, subprocess.TimeoutExpired) as error:
         note(f"gh {args[0]} {args[1]} did not run to the end: {error}")
-        return None
+        return False, None
     if done.returncode:
         first = (done.stderr.strip().splitlines() or [""])[0]
         note(f"gh {args[0]} {args[1]} exited {done.returncode}: {first}")
-        return None
-    return done.stdout
+        return True, None
+    return True, done.stdout
 
 
-def write(*args):
-    """Send one write through gh. Its exit status is not returned, because a read-back decides what landed."""
+def gh(*args):
+    """Run gh with the arguments, and return its standard output, or None when it fails or gives no answer."""
+    return call(args)[1]
+
+
+def write(text, *args):
+    """Send one write through gh, with the text on its standard input, and return whether gh answered. Its exit status
+    is not returned, because a read-back decides what landed."""
     Run.sent = True
-    gh(*args)
+    return call(args, text)[0]
 
 
 def view(number, repo, field):
@@ -193,8 +209,13 @@ def newest_comments(number, repo):
         if not isinstance(item, dict):
             note("gh issue view gave a comment that is not an object")
             return None
-        # gh marks each comment the login it writes as wrote. Any other comment is never this pass's comment.
-        if item.get("viewerDidAuthor") is not True:
+        # gh marks each comment the login it writes as wrote. Any other comment is never this pass's comment, and a
+        # comment with no mark could be either, so the comments count as unreadable.
+        mine = item.get("viewerDidAuthor")
+        if not isinstance(mine, bool):
+            note("gh issue view gave a comment with no viewerDidAuthor mark")
+            return None
+        if not mine:
             continue
         if not isinstance(item.get("body"), str):
             note("gh issue view gave a comment that is not text")
@@ -203,19 +224,30 @@ def newest_comments(number, repo):
     return texts[-RECENT:]
 
 
-def read(path, required):
-    """Return the file's text, None for a missing file that is not required, or False on an error."""
-    if os.path.islink(path):
-        note(f"{path} is a link, and only a file the pass wrote is pushed or posted")
-        return False
-    if not required and not os.path.lexists(path):
-        return None
+def read(folder, name, required):
+    """Return the text of the file in the folder, given as an open descriptor, None for a missing file that is not
+    required, or False on an error. A link, a file with a second hard link, or anything but a plain file is an error,
+    and a pipe is refused before a read could wait on it."""
     try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            return handle.read()
-    except (OSError, UnicodeDecodeError) as error:
-        note(f"cannot read {path}: {error}")
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    except FileNotFoundError:
+        if not required:
+            return None
+        note(f"{name} is missing")
         return False
+    except OSError as error:
+        note(f"cannot open {name}, or it is a link: {error}")
+        return False
+    with os.fdopen(fd, encoding="utf-8", newline="") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            note(f"{name} is not a plain file with one name, and only a file the pass wrote is pushed or posted")
+            return False
+        try:
+            return handle.read()
+        except (OSError, UnicodeDecodeError) as error:
+            note(f"cannot read {name}: {error}")
+            return False
 
 
 def positive(text):
@@ -251,28 +283,36 @@ def main(argv=None):
     args = parser.parse_args(argv)
     number, repo, Run.timeout = args.number, args.repo, args.timeout
 
-    folder = os.path.abspath(args.folder)
-    before_path, after_path, comment_path = (os.path.join(folder, name)
-                                             for name in ("before.md", "after.md", "comment.md"))
-    before, after, comment = read(before_path, True), read(after_path, True), read(comment_path, False)
+    try:
+        folder = os.open(os.path.abspath(args.folder), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as error:
+        note(f"cannot open the issue's folder, or it is a link: {error}")
+        return finish(ERROR, "error: the issue's folder could not be opened or is a link, so nothing was written")
+    try:
+        before, after, comment = (read(folder, "before.md", True), read(folder, "after.md", True),
+                                  read(folder, "comment.md", False))
+    finally:
+        os.close(folder)
     if before is False or after is False or comment is False:
-        return finish(ERROR, "error: a file in the issue's folder could not be read or is a link, so nothing was written")
+        return finish(ERROR, "error: a file in the issue's folder could not be read, or is a link or not a plain file, so nothing was written")
     if not normal(after):
         return finish(ERROR, "error: after.md is blank, and a run never empties an issue's body, so nothing was written")
     if comment is not None and not normal(comment):
-        return finish(ERROR, "error: comment.md is blank, so nothing was written. Remove it when the pass has no comment")
+        return finish(ERROR, "error: comment.md is blank, so nothing was written")
 
     live = live_body(number, repo)
     if live is None:
         return finish(ERROR, "error: the live body could not be read, so nothing was written")
     if same(live, before):
         if not same(live, after):
-            write("issue", "edit", str(number), "--repo", repo, "--body-file", after_path)
+            answered = write(after, "issue", "edit", str(number), "--repo", repo, "--body-file", "-")
             live = live_body(number, repo)
             if live is None:
-                return finish(NOT_LANDED, "not landed: the body could not be read back after the push, so comment.md was not posted")
+                return finish(UNKNOWN, "unknown: the push was sent and the body could not be read back, so it may still land, and comment.md was not posted")
             if not same(live, after):
-                return finish(NOT_LANDED, "not landed: the body read back after the push does not match after.md, so comment.md was not posted")
+                if not answered:
+                    return finish(UNKNOWN, "unknown: the push got no answer and the body read back does not match after.md, so it may still land, and comment.md was not posted")
+                return finish(NOT_LANDED, "not landed: gh answered the push, and the body read back after it does not match after.md, so comment.md was not posted")
     elif not same(live, after):
         return finish(CHANGED, "changed: the live body matches neither before.md nor after.md, so nothing was written")
 
@@ -283,7 +323,7 @@ def main(argv=None):
         return finish(COMMENT_NOT_POSTED, f"comment not posted: the new body is live, and the comments could not be read, so comment.md was not posted")
     if any(same(text, comment) for text in recent):
         return finish(LANDED, f"landed: the new body is live, and comment.md is already among the newest {RECENT} comments by this login, so it was not posted again")
-    write("issue", "comment", str(number), "--repo", repo, "--body-file", comment_path)
+    write(comment, "issue", "comment", str(number), "--repo", repo, "--body-file", "-")
     recent = newest_comments(number, repo)
     if recent is None:
         return finish(UNKNOWN, "unknown: the new body is live, comment.md was sent, and the comments could not be read back, so whether it landed is unknown")
