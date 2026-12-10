@@ -120,9 +120,10 @@ exact access). Reports of particular interest:
   holds. In scope too is any guidance in the skill that would let a mutation
   run act with the owner's cloud credentials, write to an outside system or
   run a program through a provider the guidance leaves real. Out of scope is
-  what a repository's own tests read with the runner's file access, such as a
-  `file()` call in an OpenTofu module, since the skill drives only tests the
-  owner would run as they stand.
+  what a repository's own tests read or start with the runner's file access,
+  such as a `file()` call in an OpenTofu module or a provider the repository
+  ships, since the skill drives only tests the owner would run as they stand,
+  with mutants that change no path a module reads.
 - `rewrite-calls` rewrites Python files in place. `rewrite_calls.py` and
   `reflow_strings.py` write only the files named on their command line, and
   `reflow_strings.py` and `check_strings.py` run only `git diff`, `git
