@@ -114,8 +114,10 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
      link, the first fetch failed, or the script failed before any write.
    - 3: the live body matches neither `before.md` nor `after.md`, so nothing was written.
    - 4: `gh` reported the push as done and the body reads back as neither `before.md` nor
-     `after.md`, so another edit came after it and no comment was posted.
-   - 5: the new body is live, and the comments could not be read, so nothing was posted.
+     `after.md`, so another edit came after it or GitHub has not shown the push yet, and no
+     comment was posted.
+   - 5: the new body is live, and the comments could not be read or the script failed before the
+     post, so nothing was posted.
    - 6: a write was sent and what it did is not known, such as a push or a comment that got an
      error or no answer and may still land. The line it prints names that write.
 

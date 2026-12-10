@@ -21,11 +21,12 @@ One run takes five steps, and stops at the first one that fails.
 3. Read the body back, whatever `gh` said about the push, and go on only when
    it matches `after.md`. A push that `gh` reports as failed but that reads
    back as `after.md` has landed. When `gh` reported the push as done and the
-   body reads back as neither `before.md` nor `after.md`, another edit came
-   after it, and the run stops with exit 4. When `gh` reported an error or gave
-   no answer, or the body cannot be read back or still reads as `before.md`,
-   the push may still land, because GitHub can make an edit whose answer was
-   lost and can show an edit late, and the run stops with exit 6.
+   body reads back as neither `before.md` nor `after.md`, either another edit
+   came after it or GitHub has not shown it yet, and the run stops with exit 4.
+   When `gh` reported an error or gave no answer, or the body cannot be read
+   back or still reads as `before.md`, the push may still land, because GitHub
+   can make an edit whose answer was lost and can show an edit late, and the
+   run stops with exit 6.
 4. With no `comment.md`, stop with exit 0. Otherwise read the issue's
    comments, keep the newest 20 that `gh` marks with `viewerDidAuthor`, those
    written by the login `gh` writes as, and stop with exit 0 without posting
@@ -33,7 +34,8 @@ One run takes five steps, and stops at the first one that fails.
    login never counts, because anyone can comment on a public issue. A comment
    that `gh` gives without that mark makes the comments unreadable, so the
    run posts nothing rather than guess whose it is. `gh` gives the mark from
-   version 2.18.0, so with an older `gh` a run with a comment exits 5.
+   version 2.18.0, so with an older `gh` a run with a comment exits 5, or 6
+   once it has posted to an issue that had no comments.
 5. Post `comment.md` with `gh issue comment N --repo OWNER/NAME --body-file -`,
    then read those comments again, whatever `gh` said about the post. Exit 0
    when the text of one matches `comment.md`, and 6 when none does or they
@@ -59,9 +61,10 @@ standard output, starting with the word before the colon below.
   nothing was written.
 - 4, `not landed:` `gh` reported the push as done, and the body read back
   after it matches neither `before.md` nor `after.md`, so another edit came
-  after it and no comment was posted.
+  after it or GitHub has not shown the push yet, and no comment was posted.
 - 5, `comment not posted:` the new body is live, and the comments could not be
-  read before posting, so nothing was posted.
+  read before posting, or the script failed before the post, so nothing was
+  posted.
 - 6, `unknown:` a write was sent and what it did is not known. The push got an
   error or no answer, or the body does not read back as `after.md` or anything
   newer, the comment was sent and is not yet among the comments read back, or
@@ -133,8 +136,9 @@ LANDED, ERROR, CHANGED, NOT_LANDED, COMMENT_NOT_POSTED, UNKNOWN = 0, 2, 3, 4, 5,
 
 
 class Run:
-    """What one run has sent, so a failure inside the script can name the write that may have landed."""
+    """What one run has sent and seen land, so a failure inside the script can name the write that may have landed."""
     sent = None
+    live = False
     timeout = TIMEOUT
 
 
@@ -328,9 +332,10 @@ def main(argv=None):
             if not same(live, after):
                 if not done or same(live, before):
                     return finish(UNKNOWN, "unknown: the push got an error or no answer, or the body still reads back as before.md, so it may still land, and comment.md was not posted")
-                return finish(NOT_LANDED, "not landed: gh reported the push as done, and the body read back matches neither before.md nor after.md, so another edit came after it and comment.md was not posted")
+                return finish(NOT_LANDED, "not landed: gh reported the push as done, and the body read back matches neither before.md nor after.md, so another edit came after it or GitHub has not shown the push yet, and comment.md was not posted")
     elif not same(live, after):
         return finish(CHANGED, "changed: the live body matches neither before.md nor after.md, so nothing was written")
+    Run.sent, Run.live = None, True
 
     if comment is None:
         return finish(LANDED, "landed: the new body is live, and there is no comment.md to post")
@@ -354,6 +359,8 @@ def run(argv=None):
     except Exception as error:  # Every exit carries one of the codes above, with its line.
         if Run.sent:
             return finish(UNKNOWN, f"unknown: the script failed after {Run.sent} was sent, so it may still land: {error!r}")
+        if Run.live:
+            return finish(COMMENT_NOT_POSTED, f"comment not posted: the new body is live, and the script failed before the post: {error!r}, so comment.md was not posted")
         return finish(ERROR, f"error: the script failed before any write: {error!r}, so nothing was written")
 
 

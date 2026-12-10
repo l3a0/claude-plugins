@@ -245,9 +245,15 @@ check('a push gh answers with an error that GitHub makes later exits 6', code ==
 check('that push landed after the run', st['body'] == AFTER)
 code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_to='Someone else wrote this.\n')
 check('a push overtaken by another edit exits 4', code == 4 and one_line(out, 'not landed') and not st['posted'])
+code, out, err, st = run(comment=COMMENT, edit_lands=False, edit_exit=1, edit_to='Someone else wrote this.\n')
+check('a push gh reports as failed whose body reads back as a third text exits 6, as it may still land',
+      code == 6 and one_line(out, 'unknown') and 'the push got an error' in out and not st['posted'])
+code, out, err, st = run(comment=COMMENT, raw_views={'2': json.dumps({'body': 'Someone else wrote this.\n'})})
+check('a push gh reports as done whose read-back lags behind another edit exits 4 and says it may not be shown yet',
+      code == 4 and one_line(out, 'not landed') and 'has not shown the push yet' in out and not st['posted'])
 code, out, err, st = run(comment=COMMENT, fail_views=[2])
 check('a read-back that fails exits 6, since the push may have landed',
-      code == 6 and one_line(out, 'unknown') and 'could not be read back' in out)
+      code == 6 and one_line(out, 'unknown') and 'could not be read back' in out and 'the push was sent' in out)
 check('no comment is posted when the read-back fails', not st['posted'])
 code, out, err, st = run(comment=COMMENT, raw_views={'2': '{"body": null}'})
 check('a read-back with no body text exits 6 and posts nothing', code == 6 and one_line(out, 'unknown')
@@ -281,10 +287,11 @@ check('a comment by the login with no text exits 5 and posts nothing',
 code, out, err, st = run(comment=COMMENT, comment_lands=False, comment_exit=1)
 check('a post that does not land exits 6', code == 6 and one_line(out, 'unknown'))
 code, out, err, st = run(comment=COMMENT, comment_lands=False, comment_exit=0)
-check('a post gh reports as done that is not seen exits 6', code == 6 and one_line(out, 'unknown'))
+check('a post gh reports as done that is not seen exits 6 and names comment.md', code == 6
+      and one_line(out, 'unknown') and 'comment.md was sent' in out)
 code, out, err, st = run(comment=COMMENT, fail_views=[4])
-check('comments that cannot be read after the post exit 6', code == 6 and one_line(out, 'unknown')
-      and st['posted'] == [COMMENT])
+check('comments that cannot be read after the post exit 6 and name comment.md', code == 6
+      and one_line(out, 'unknown') and 'comment.md was sent' in out and st['posted'] == [COMMENT])
 code, out, err, st = run(comment=COMMENT, comment_exit=1)
 check('a post gh reports as failed that landed counts as posted', code == 0 and one_line(out, 'landed')
       and texts(st) == [COMMENT])
@@ -419,10 +426,13 @@ for label, bad in (('0', '0'), ('-7', '-7'), ('7a', '7a')):
 
 # 13. A failure inside the script says whether a write was sent.
 deep = '[' * 200000
-code, out, err, st = run(comment=COMMENT, raw_views={'3': deep})
+code, out, err, st = run(comment=COMMENT, raw_views={'2': deep})
 check('a failure inside the script after the push exits 6, not 2', code == 6 and one_line(out, 'unknown'))
 check('it names the push as the write that may still land', 'after the push was sent' in out
       and st['pushed'] == [AFTER])
+code, out, err, st = run(comment=COMMENT, raw_views={'3': deep})
+check('a failure inside the script once the push read back as after.md exits 5, as only the comment is left',
+      code == 5 and one_line(out, 'comment not posted') and 'failed before the post' in out and not st['posted'])
 code, out, err, st = run(comment=COMMENT, raw_views={'4': deep})
 check('a failure inside the script after the post exits 6 and names comment.md',
       code == 6 and one_line(out, 'unknown') and 'after comment.md was sent' in out and st['posted'] == [COMMENT])
