@@ -1,6 +1,6 @@
 ---
 name: fast-mutation
-description: Run a mutation review fast, by scripting every mutant into one call scoped to the tests that reach it, instead of one tool round trip per edit. Drives pytest, or a suite of plain test scripts that exit non-zero on a failure. Use for a mutation lens on a pull request, for confirming that a new test catches the bug it claims to, or whenever a mutation run is taking far longer than its tests do.
+description: Run a mutation review fast, by scripting every mutant into one call scoped to the tests that reach it, instead of one tool round trip per edit. Drives pytest, a suite of plain test scripts that exit non-zero on a failure, or another program that exits non-zero when a test fails, such as an OpenTofu module's tofu test. Use for a mutation lens on a pull request, for confirming that a new test catches the bug it claims to, or whenever a mutation run is taking far longer than its tests do.
 ---
 
 # Fast mutation
@@ -70,6 +70,77 @@ The baseline and each mutant run the same way as with pytest, including the byte
   ]
 }
 ```
+
+## An OpenTofu module's tests
+
+The script runner drives any test tool that exits non-zero on a failure, because the spec's `python` key names the program every command runs under, and nothing requires that program to be Python. Over twenty review rounds of [l3a0/ithildin-runtime PR #671](https://github.com/l3a0/ithildin-runtime/pull/671), the test engineer in at least seven wrote its own loop to mutate `infra/modules/drift/main.tf`, run `tofu test` in the module's folder and restore the file. The spec below does that loop in one call.
+
+```json
+{
+  "runner": "script",
+  "root": "/path/to/scratch/copy",
+  "python": "/path/to/tofu",
+  "fail_pattern": "^\\s*run \"[^\"]+\"\\.\\.\\. fail$|^Error: .*",
+  "baseline": [["-chdir=infra/modules/drift", "test", "-no-color"],
+               ["-chdir=infra/modules/bootstrap", "test", "-no-color"],
+               ["-chdir=infra/test/bootstrap", "test", "-no-color"]],
+  "select": ["-chdir=infra/modules/drift", "test", "-no-color"],
+  "escalate": [["-chdir=infra/modules/bootstrap", "test", "-no-color"],
+               ["-chdir=infra/test/bootstrap", "test", "-no-color"]],
+  "mutants": [
+    {"name": "the role trusts any audience", "file": "infra/modules/drift/main.tf",
+     "edits": [["= \"sts.amazonaws.com\"", "= \"sts.example.com\""]]},
+    {"name": "the dead-letter queue keeps a page one day", "file": "infra/modules/drift/main.tf",
+     "edits": [["message_retention_seconds = 1209600", "message_retention_seconds = 86400"]]}
+  ]
+}
+```
+
+Five settings make it work, and each was found by running it.
+
+1. **`python` holds the absolute path of `tofu`**, as `command -v tofu` prints it. The runner reads a relative value from `root`, so `"python": "tofu"` sends it looking for `<root>/tofu`, and the baseline stops on a `FileNotFoundError` traceback before any mutant is written. [#162](https://github.com/l3a0/claude-plugins/issues/162) tracks replacing that traceback with a line.
+2. **Each command starts with `-chdir=<module folder>`.** Every command runs from `root`, and `-chdir` moves `tofu` into the module's folder for that one command. The mutated `file` stays relative to `root`, so a mutant can also change a file the module reads, such as `infra/drift.json`.
+3. **Each command passes `-no-color`.** `tofu test` colours `pass` and `fail` even when its output goes to a pipe, and the colour codes stop `fail_pattern` from matching.
+4. **The exit code decides each verdict, and `fail_pattern` only names the failure.** `tofu test` prints no line starting `FAIL`, so without the pattern a caught mutant is named by the last line of its output. The runner reads stderr after stdout, and `tofu test` writes each failed assertion to stderr, so that line is the end of the last failing assertion's `error_message` as `tofu` wraps it, such as `environment alone.` for the drift role. The pattern above names the failing `run` block instead, and also the `Error:` line of a mutant that breaks the module so it no longer parses. Its `Error:` branch also matches the `Error: Test assertion failed` line of each failed assertion, so a failed `run` block counts once in the summary, plus once for each of its failed assertions.
+5. **Each module the spec runs is initialised first.** An archive copy holds no `.terraform` folder, and `tofu test` then exits 1 with `there is no package for registry.opentofu.org/hashicorp/aws 6.73.0 cached in .terraform/providers`. The baseline reads red and the run stops with exit code 2. Pointing `TF_PLUGIN_CACHE_DIR` at a provider cache, where one exists, saves the download, and under `env -i` the setting goes on the same line.
+
+```bash
+mkdir -p /path/to/scratch/copy /path/to/scratch/home
+git -C <checkout> archive <head> | tar -x -C /path/to/scratch/copy
+for m in infra/modules/drift infra/modules/bootstrap infra/test/bootstrap; do
+  env -i PATH="$PATH" HOME=/path/to/scratch/home AWS_EC2_METADATA_DISABLED=true \
+    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    tofu -chdir=/path/to/scratch/copy/$m init -backend=false -input=false
+done
+env -i PATH="$PATH" HOME=/path/to/scratch/home AWS_EC2_METADATA_DISABLED=true \
+  AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+  python3 <this skill>/scripts/mutate.py spec.json --out /path/to/scratch/run1
+```
+
+Between the `init` loop and `mutate.py`, add `mock_provider "terraform" {}` to each test file in the copy that lacks one, as the second check below says.
+
+**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.** A mutation run repeats every test once for each mutant and again for each escalation, so whatever a test does outside the copy, it does many times. Check three things first, for every module the spec's baseline and `escalate` commands run.
+
+1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. A plan creates no resource and runs no provisioner, and an apply can do both. Read every test file the module runs to confirm it, the `.tftest.json` and `.tofutest.json` kinds included, since `tofu test` runs those too. A suite whose blocks apply, even against mocks, is not mutated this way.
+2. **Every provider in the lock file is named by the module under test and mocked by that name.** A plan still reads every data source, and a data source through a real provider can write or run a program, such as an `http` one that posts or an `external` one. After `init`, `rg -o '^provider "[^"]+"' <module folder>/.terraform.lock.hcl` lists the full source address of every provider the module and its child modules use, including one no block declares, such as `registry.opentofu.org/hashicorp/http`. A `source` that leaves out the host means `registry.opentofu.org`, so `hashicorp/http` names that address and not `registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own. A `mock_provider` replaces a provider by the name the module under test gives it in its own `required_providers` block, and a child module takes that mock whatever name the child gives the same source address. So mutate the suite only when the module under test's own `required_providers` block names every address the lock file lists, compared in full, and every test file declares a `mock_provider` with each of those names, with each alias the module uses, and no `provider` block of its own. A module that declares `web = { source = "hashicorp/http" }` needs `mock_provider "web"`, and a mock named `http` leaves that provider real. A provider the lock file lists and the module under test does not name, such as one only a child module uses, can stay real under every mock, so such a suite is not mutated this way. Nor is a suite with a `run` block that names a setup module in a `module` block, because a setup module's providers take their mocks by the setup module's own names, which this check does not read. The lock file also leaves out the built-in `terraform` provider, which a `terraform_remote_state` data source reads through, and no search finds every way to spell such a read. So every test file in the copy declares `mock_provider "terraform" {}` with no alias, added in the copy where the repository's file lacks one. The mock replaces whatever the module under test names `terraform`, so no `required_providers` block of any module a run reaches gives the name `terraform` another source, or gives `terraform.io/builtin/terraform` another name, since the read then stays real. The mock is harmless where no module reads remote state. It gives a read no `outputs`, so a run that reads them fails until a `mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant. A read wrapped in `try()` or a null check takes its fallback instead, and the baseline stays green against code the module does not run for real, so where a module reads remote state, give each read its outputs with `mock_data` before the baseline. A child module that declares a provider block of its own cannot be mocked from a test file, so each test file replaces it with `override_module { target = module.<name> }`, at the price that no test then plans it. To find each module's `required_providers` block, and a child's `provider` block or an alias, read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included. After `init`, `jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json` lists those modules' folders relative to the module folder: the module itself and its children, with a registry module under the hidden `.terraform/modules` folder. Where `init` wrote no such file, read the module's own folder. In each of those folders, `rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>` prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name, and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder. A `.tf.json` or `.tofu.json` file can write a key or a value with escape characters that no search of its text matches, so read it, or search its decoded keys and values with `jq -r '[paths|.[]|strings] + [..|strings] | unique[]' <file> | rg -w 'provider|alias|required_providers'`.
+3. **Every `tofu` and `mutate.py` command runs under the `env -i` settings in the bash block**, `init` and a baseline rerun by hand included.
+
+The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source. It also adds or changes no `required_providers` block, module `source`, `provider` block, `provider` argument, call to a provider-defined function or `command` line, and changes no path that a function such as `file()` reads.
+
+No check stops the code of a module or its tests from reading a file, or a provider's program from running. The `env -i` settings keep credentials out of the environment, not out of reach, and `tofu test`, like every suite this skill drives, runs with the reader's own file access. A `file()` or `fileset()` call, a symbolic link or a module `source` that climbs out of the copy can read any file the reader can, a credentials file included, and a failed assertion or an error prints what it read. No search bounds this, since a path built from `path.module` and `..` reaches the same files. A mock does not stop a provider's program from starting. `tofu test` starts every provider the lock file lists on every run, and a mock only keeps it from being configured, so it is given no credentials. A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code as well. A provider the repository ships starts the same way, whether from a `terraform.d/plugins` folder, which `init` marks `(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, which `init` reuses with no mark, and either can be a symbolic link. `git -C <checkout> ls-tree -r --name-only <head> | rg '(^|/)(\.terraform|terraform\.d)(/|$)'` lists every such path in the commit the copy is taken from, a link included. So mutate only a module whose tests the reader would run as they stand.
+
+A run that times out is killed outright. That run, or one that crashes `tofu`, such as a test that reaches an `import` block, can leave provider processes running, which `pgrep -fl terraform-provider` lists. For the drift module and both callers, every `run` block in the four test files says `command = plan`, and each lock file lists `registry.opentofu.org/hashicorp/aws` alone. Every `required_providers` block of the modules those runs reach names it `aws`, and each test file mocks `aws`. No child module declares a provider block, no module declares an alias or has a JSON configuration file, and no test file declares a `provider` block or a setup module. No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider, and each suite stays green with `mock_provider "terraform" {}` added to its test files.
+
+`env -i` starts each command from an empty environment, so no credential the shell holds, such as `AWS_ACCESS_KEY_ID` or `AWS_PROFILE`, reaches `tofu`. The scratch `HOME` hides `~/.aws` from the AWS provider. `AWS_EC2_METADATA_DISABLED=true` stops the AWS provider from asking a cloud host's metadata service for the machine's own role. The settings cover AWS alone. Another cloud's provider still asks its own host's metadata service, `git` still asks the macOS keychain, and `ssh` still reads the account's own `~/.ssh`, so `init` can still fetch a private module source. A provider block that names its own credentials, such as a literal `access_key`, wins over the environment.
+
+**Escalation runs the modules that call the mutated one.** The coverage map is a pytest plugin, so a survivor re-runs against every command in `escalate`. The tests that can notice a change to a module beside its own are its callers' tests. Find them by searching for the module's folder name in `source` lines, such as `rg -l 'source *= *".*drift"' infra`, and repeat the search for each caller's own folder, because a module two levels up reaches the mutated one too. Where no caller has tests, pass `--no-escalate`. `tofu test` has no filter by `run` block. `-filter=tests/<file>.tftest.hcl` narrows a selection to one test file, which is the closest match to pytest's `-k`.
+
+Measured on [l3a0/ithildin-runtime PR #671](https://github.com/l3a0/ithildin-runtime/pull/671) at commit 433c3ba, with OpenTofu v1.13.1, in 81 s end to end.
+
+1. The baseline ran the drift module's 12 `run` blocks and its callers' 53 and 7, green in 37.57 s.
+2. `the role trusts any audience` was caught in 6.34 s, named as the drift module's `run` block that pins the role's trust policy.
+3. `the dead-letter queue keeps a page one day` survived the drift module's tests in 6.34 s and both callers' tests in 30.78 s, so it reads `SURVIVED-ALL`. No test pins how long a page waits in the dead-letter queue.
+4. `main.tf` matched its original byte for byte afterwards.
 
 ## A sentence a test pins in a document
 
@@ -294,7 +365,7 @@ which a signal can skip a restore, and cannot close it. After any exit code othe
 `kill -9`, after which `backup/` holds the copy. The runner also refuses a file with
 a second hard link, because the root check cannot see where the other link sits.
 
-The runner executes code only through pytest, or through the commands a script spec names, in the given worktree. A repository whose
+The runner executes code only through pytest, or through the commands a script spec names, in the given worktree. A `tofu test` suite is safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings, as `## An OpenTofu module's tests` says. Like any suite the runner drives, it reads files and starts programs with the reader's own access, so mutate only a module whose tests the reader would run as they stand. A repository whose
 default paths point at live configuration must redirect them in its test setup. Marketlake's
 conftest redirects the config directory. A standalone probe that imports the package before
 redirecting can write to live configuration, which happened on 2026-10-06. Keep every

@@ -7,7 +7,7 @@
 The spec is JSON:
 
     {
-      "root": "/path/to/worktree",            # the checkout to mutate; must be a git worktree
+      "root": "/path/to/worktree",            # the worktree or archive copy to mutate
       "python": ".venv/bin/python",           # relative to root, or absolute
       "baseline": ["tests/a.py", "tests/b.py"],     # pytest args run once, unmutated
       "select": ["tests/a.py", "-k", "entitlement"],  # default pytest args per mutant
@@ -73,7 +73,8 @@ all the commands of a selection, and a run that has already failed when the budg
 reads red, not timeout. The baseline and escalation run the whole suite, so they run under
 ``escalate_timeout``, which defaults to twice ``timeout``. Escalation runs the full ``escalate``
 selection, because the coverage map is a pytest plugin.
-Workers are not used.
+Workers are not used. The interpreter can be any program that exits non-zero when a test fails,
+such as ``tofu``, named by its absolute path, as the skill's ``## An OpenTofu module's tests`` says.
 
 Every mutated ``file`` must be a plain path relative to ``root``, with no ``..`` part,
 that resolves inside ``root`` and has no second hard link, or the run stops before it writes

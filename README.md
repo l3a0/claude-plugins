@@ -205,7 +205,7 @@ Works out how much cash in a linked brokerage account is free to spend without m
 
 ### fast-mutation
 
-Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits, to code or to any UTF-8 text file, such as a runbook whose sentences a test pins. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, or a suite of plain test scripts such as this repository's own.
+Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits, to code or to any UTF-8 text file, such as a runbook whose sentences a test pins. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, a suite of plain test scripts such as this repository's own, or another program that exits non-zero when a test fails, such as an OpenTofu module's `tofu test`.
 
 ### rewrite-calls
 
