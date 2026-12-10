@@ -157,6 +157,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   - The checks in `tests/test_compaction_diff.py` that hold the `ok:` line, whole or in part.
 
   `tests/test_compaction_diff.py` holds what the script compares, and no test holds the six descriptions together, so that check is by hand.
+- **What each exit code of `push_body.py` means, and when a rerun may follow,** are stated in three places besides the code in `skills/decompose-problem/scripts/push_body.py`. So a change to what an exit means, to which outcome gets which code, or to when a rerun may run is checked against all three. Every round of the review of [PR #159](https://github.com/l3a0/claude-plugins/pull/159) asked for this entry, after rounds 4 and 5 each changed the exits or the wait in all three places, and the owner approved it on 2026-12-10.
+  1. That script's docstring, in steps 3 to 5 of its numbered list, the list that starts "It exits with one code per outcome", and the paragraph that starts "After exit 4 or 6".
+  2. Rule 6 of `## Compacting` in `skills/decompose-problem/SKILL.md`, in its list of exit codes and the paragraph that starts "After exit 4 or 6". The paragraph after rule 7 says [#147](https://github.com/l3a0/claude-plugins/issues/147) tracks how long a rerun waits, so the change that settles the wait changes it too.
+  3. The `push_body.py` item of [SECURITY.md](SECURITY.md)'s scope list, in the sentence that starts "In scope is", which names exits 0, 2 and 6.
+
+  `tests/test_push_body.py` holds the code each outcome exits with and the line it prints, and no test holds the three descriptions together, so that check is by hand. [README.md](README.md)'s `### decompose-problem` section says what the script does and names no exit code, so a change to an exit leaves it alone.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
