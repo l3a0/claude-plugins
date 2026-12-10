@@ -111,7 +111,8 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
    exits with one code per outcome.
    - 0: the new body is live, and `comment.md` is posted, was already there, or does not exist.
    - 2: nothing was written, because an argument or a file was wrong, the folder or a file is a
-     link, the first fetch failed, or the script failed before any write.
+     link, the first fetch failed, or the script failed before any write and before the body read
+     as `after.md`.
    - 3: the live body matches neither `before.md` nor `after.md`, so nothing was written.
    - 4: `gh` reported the push as done and the body reads back as neither `before.md` nor
      `after.md`, so another edit came after it or GitHub has not shown the push yet, and no
@@ -121,8 +122,8 @@ the same time, in this repository or another, cannot overwrite them. Seven rules
    - 6: a write was sent and what it did is not known, such as a push or a comment that got an
      error or no answer and may still land. The line it prints names that write.
 
-   After exit 6, or a run that ended with no exit code, wait until the write that line names, or
-   any write that run sent, would have landed, before a rerun. A rerun before then can post the
+   After exit 4 or 6, or a run that printed no outcome line, wait until the write that line names,
+   or any write that run sent, would have landed, before a rerun. A rerun before then can post the
    comment twice, or be overwritten by a push that lands late. A rerun keeps the same `after.md`
    and `comment.md` and runs as the same `gh` login. It pushes only while the live body still
    matches `before.md`, and once the body matches `after.md` it only posts the comment, unless

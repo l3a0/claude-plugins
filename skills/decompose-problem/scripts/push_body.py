@@ -56,7 +56,8 @@ standard output, starting with the word before the colon below.
   among the newest 20 comments by the same login, or does not exist.
 - 2, `error:` nothing was written, because an argument or a file was wrong,
   the folder or a file is a link, the first fetch of the live body could not
-  be read, or the script failed before it sent any write.
+  be read, or the script failed before it sent any write and before the body
+  read as `after.md`.
 - 3, `changed:` the live body matches neither `before.md` nor `after.md`, so
   nothing was written.
 - 4, `not landed:` `gh` reported the push as done, and the body read back
@@ -68,15 +69,14 @@ standard output, starting with the word before the colon below.
 - 6, `unknown:` a write was sent and what it did is not known. The push got an
   error or no answer, or the body does not read back as `after.md` or anything
   newer, the comment was sent and is not yet among the comments read back, or
-  the script failed after it sent a write. The line names the write that may
-  still land.
+  the script failed after it sent a write and before it saw that write land.
+  The line names the write that may still land.
 
-After exit 6, or a run that ended with no exit code, wait until the write the
-line names, or any write that run sent, would have landed, before running it
-again. A rerun before then can post the comment twice, or be overwritten by a
-push that lands late. A rerun keeps the same `after.md` and `comment.md` and
-runs as the same `gh` login. It
-pushes only while the live body still matches `before.md`, and once the body
+After exit 4 or 6, or a run that printed no outcome line, wait until the write
+the line names, or any write that run sent, would have landed, before running
+it again. A rerun before then can post the comment twice, or be overwritten by
+a push that lands late. A rerun keeps the same `after.md` and `comment.md` and
+runs as the same `gh` login. It pushes only while the live body still matches `before.md`, and once the body
 matches `after.md` it only posts the comment, unless the comment is already
 among the newest 20 by that login.
 

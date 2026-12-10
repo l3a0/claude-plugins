@@ -250,7 +250,8 @@ check('a push gh reports as failed whose body reads back as a third text exits 6
       code == 6 and one_line(out, 'unknown') and 'the push got an error' in out and not st['posted'])
 code, out, err, st = run(comment=COMMENT, raw_views={'2': json.dumps({'body': 'Someone else wrote this.\n'})})
 check('a push gh reports as done whose read-back lags behind another edit exits 4 and says it may not be shown yet',
-      code == 4 and one_line(out, 'not landed') and 'has not shown the push yet' in out and not st['posted'])
+      code == 4 and one_line(out, 'not landed') and 'has not shown the push yet' in out and not st['posted']
+      and st['body'] == AFTER)
 code, out, err, st = run(comment=COMMENT, fail_views=[2])
 check('a read-back that fails exits 6, since the push may have landed',
       code == 6 and one_line(out, 'unknown') and 'could not be read back' in out and 'the push was sent' in out)
@@ -433,6 +434,9 @@ check('it names the push as the write that may still land', 'after the push was 
 code, out, err, st = run(comment=COMMENT, raw_views={'3': deep})
 check('a failure inside the script once the push read back as after.md exits 5, as only the comment is left',
       code == 5 and one_line(out, 'comment not posted') and 'failed before the post' in out and not st['posted'])
+code, out, err, st = run(live=AFTER, comment=COMMENT, raw_views={'2': deep})
+check('a failure inside a rerun whose body already read as after.md exits 5 and writes nothing',
+      code == 5 and one_line(out, 'comment not posted') and not st['pushed'] and not st['posted'])
 code, out, err, st = run(comment=COMMENT, raw_views={'4': deep})
 check('a failure inside the script after the post exits 6 and names comment.md',
       code == 6 and one_line(out, 'unknown') and 'after comment.md was sent' in out and st['posted'] == [COMMENT])
