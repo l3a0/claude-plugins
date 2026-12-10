@@ -24,7 +24,13 @@ The spec is JSON:
     }
 
 Each edit is an exact [old, new] string pair. ``old`` must occur exactly once in the file,
-or the mutant is reported NOT-APPLIED and nothing is written. Every mutated file is restored
+or the mutant is reported NOT-APPLIED and nothing is written. Any UTF-8 text file can be
+mutated, such as a Markdown runbook whose sentences a test pins. The file is read and
+written as bytes with no newline translation, so a file with CR or CRLF line endings keeps
+them. An edit that spans lines names ``\\r\\n`` where the file has it. One with a bare
+``\\n`` after other text there reads NOT-APPLIED, while one whose only ``\\n`` is its
+first character still matches, at the ``\\n`` of a ``\\r\\n``. A file that is not UTF-8 reads NOT-APPLIED, and the
+spec is read as UTF-8. Every mutated file is restored
 from a byte copy taken before the run, never from git, and the restore is checked byte for
 byte. ``__pycache__`` is cleared after every write, because a same-length edit can keep a
 stale bytecode file and fake a survivor.
@@ -302,9 +308,16 @@ def resolve_workers(spec: dict, root: Path, opts) -> int:
 
 
 def apply(root: Path, mutant: dict) -> str | None:
-    """Write the mutant, or return why it cannot apply. Writes nothing unless all edits fit."""
+    """Write the mutant, or return why it cannot apply. Writes nothing unless all edits fit.
+
+    The file is read and written as UTF-8 bytes with no newline translation, so a mutant changes only what its
+    edits name. Text mode would turn every CRLF into LF, and a test that reads the file's bytes would then catch a
+    change no edit made."""
     path = root / mutant["file"]
-    text = path.read_text()
+    try:
+        text = path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as e:
+        return f"the file is not UTF-8 ({e.reason} at byte {e.start})"
     for old, new in mutant["edits"]:
         count = text.count(old)
         if count != 1:
@@ -312,7 +325,7 @@ def apply(root: Path, mutant: dict) -> str | None:
         text = text.replace(old, new)
     if _clean_marker is not None:
         _clean_marker.unlink(missing_ok=True)
-    path.write_text(text)
+    path.write_bytes(text.encode("utf-8"))
     return None
 
 
@@ -549,7 +562,7 @@ def main() -> int:
     parser.add_argument("--out", default=None)
     opts = parser.parse_args()
 
-    spec = json.loads(Path(opts.spec).read_text())
+    spec = json.loads(Path(opts.spec).read_text(encoding="utf-8"))
     root = Path(spec["root"]).resolve()
     # A folder only this user can reach, fixed per root, so a rerun finds the earlier backups.
     default = Path.home() / ".cache" / "fast-mutation" / hashlib.sha1(str(root).encode()).hexdigest()[:12]

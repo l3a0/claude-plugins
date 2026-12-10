@@ -179,7 +179,7 @@ Some books will not open in the Kindle Cloud Reader, so `kindle-highlights` cann
 
 ### loop-cost
 
-Prices a finished plan, build or review loop in tokens and dollars, measured from the transcripts of every agent the loop ran. A figure read off an agent's completion notice is the size of its last context, not what it spent. One decompose loop reported that way as about 242k tokens had processed 18.3M tokens, for at least 5.29 US dollars. The script `skills/loop-cost/scripts/agent-cost.py` takes agent ids, a file of ids, or a pattern matched against each agent's spawn description, and prices groups such as a review's lenses and its verifiers apart and together. Output tokens are a lower bound, and the dollars are list prices. At every handover the skill also asks the session to name the costliest step and say whether any procedure it worked out qualifies to become a skill.
+Prices a finished plan, build or review loop in tokens and dollars, measured from the transcripts of every agent the loop ran. A figure read off an agent's completion notice is the size of its last context, not what it spent. One decompose loop reported that way as about 242k tokens had processed 18.3M tokens, for at least 5.29 US dollars. The script `skills/loop-cost/scripts/agent-cost.py` takes agent ids, a file of ids, a pattern matched against each agent's spawn description, or the word `session` for the running session's own transcript, and prices groups such as a review's lenses and its verifiers apart and together. Output tokens are a lower bound, and the dollars are list prices. At every handover the skill also asks the session to name the costliest step and say whether any procedure it worked out qualifies to become a skill.
 
 ### book-to-rules
 
@@ -205,11 +205,15 @@ Works out how much cash in a linked brokerage account is free to spend without m
 
 ### fast-mutation
 
-Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, or a suite of plain test scripts such as this repository's own.
+Runs a batch of hand-written mutants in one call, so a mutation review costs about as long as its tests take rather than four tool calls per mutant. `skills/fast-mutation/scripts/mutate.py` takes a JSON spec of exact string edits, to code or to any UTF-8 text file, such as a runbook whose sentences a test pins. For each one it applies the edit, runs the tests that reach it, restores the file from a byte copy and records whether the tests noticed. It drives pytest, where it scopes each survivor's wider run to the tests that start the mutated function, or a suite of plain test scripts such as this repository's own.
 
 ### rewrite-calls
 
 Rewrites every call of one Python function in one pass, for a signature change that forces dozens of call sites to change the same way. `skills/rewrite-calls/scripts/rewrite_calls.py` finds each call with `ast` and replaces it with a template filled from the call's own argument text, or with a per-call template from a JSON spec. After `ruff format`, `reflow_strings.py` splits the string lines a formatter leaves too long and rewraps ragged ones, keeping a change only when the parse tree stays the same. `check_strings.py` then compares every string with git's copy, so a message whose text changed fails the check.
+
+### decompose-problem
+
+Plans one tracked issue to completion. Each pass audits the plan against the real code and writes what it found into the issue body, and the loop stops at the first pass that asks new questions and changes nothing a builder would do differently. When the body grows past the size of recently finished issues, the pass compacts it, and `skills/decompose-problem/scripts/compaction_diff.py` checks that the compacted body lost no code span, issue or pull request reference, link, heading or word holding a digit. It exits 1 when one is gone, and the loop then pushes nothing until each lost item is restored or accounted for in a comment, posted once the new body is live. The script reads only those five kinds, so the two bodies are still read side by side, every fenced block included. `skills/decompose-problem/scripts/push_body.py` does the push and the post. It pushes only while the live body still matches the one saved before the rewrite, reads the body back rather than trusting `gh`'s exit status, and posts the comment only once the new body reads back, and not again while the same text is among the newest 20 comments by the same login. A unit still large when the loop stops is split only where a piece can be built, verified and merged on its own.
 
 ## License
 

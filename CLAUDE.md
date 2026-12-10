@@ -137,9 +137,37 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 - **What `brief_anchors.py --next` changes in a brief** is stated in three places. So a change to which lines it moves, what its options write, or which bullet `--left` reads is checked against all three. Round 1 of the review of [PR #142](https://github.com/l3a0/claude-plugins/pull/142) found the three describing the follow-up bullet differently from the code.
   1. The numbered list in the docstring of `skills/ask-team/scripts/brief_anchors.py`.
   2. The numbered list of changes in step 1 of `skills/ask-team/review-round.md`, with the paragraph after it.
-  3. The anchors paragraph, the paragraph on what the round reads and the follow-up line under `## Out of scope` in `skills/ask-team/templates/review-brief.md`.
+  3. The anchors paragraph, the paragraph on what the round reads, the line on CI passed under `## Facts not to re-derive`, and the follow-up line under `## Out of scope`, all in `skills/ask-team/templates/review-brief.md`. The CI line joined the list with `--ci-passed` in [PR #149](https://github.com/l3a0/claude-plugins/pull/149).
 
   `tests/test_brief_anchors.py` holds what the script does, and no test holds the three descriptions together, so that check is by hand.
+- **The five kinds of item `compaction_diff.py` compares** are stated in six places. So a change to what the script compares, or to what counts as one of the kinds, is checked against all six. The review of [PR #144](https://github.com/l3a0/claude-plugins/pull/144) asked for this entry in round 1, and the owner approved it on 2026-12-06.
+  1. The numbered list of kinds in the docstring of `skills/decompose-problem/scripts/compaction_diff.py`.
+  2. The list that follows "The script compares the two bodies as sets of five kinds of item" in `skills/decompose-problem/SKILL.md`.
+  3. The sentence in [README.md](README.md)'s `### decompose-problem` section that names what the script checks a compacted body lost.
+  4. The description in `.claude-plugin/plugin.json`.
+  5. The plugin entry's description in `.claude-plugin/marketplace.json`.
+  6. The `compaction_diff.py` item in [SECURITY.md](SECURITY.md)'s scope list.
+
+  The script, `SKILL.md`, the README and `SECURITY.md` describe the fifth kind as a word that holds a digit, and the script also names it `numbers` in its docstring and its output. The two manifests call it a number, which a summary's shorter wording allows.
+
+  The count "five" also sits outside the six passages, so a change to how many kinds there are reaches these as well.
+  - The sentences in `skills/decompose-problem/SKILL.md` that start "`scripts/compaction_diff.py` in this skill checks", "The script compares the two bodies as sets of five kinds of item" and "The script reads only these".
+  - The README sentence that starts "The script reads only those five kinds".
+  - In the script, its docstring's first line, its docstring's sentence that starts "The script collects five kinds", the docstring of `collect`, and its `ok:` line.
+  - The checks in `tests/test_compaction_diff.py` that hold the `ok:` line, whole or in part.
+
+  `tests/test_compaction_diff.py` holds what the script compares, and no test holds the six descriptions together, so that check is by hand.
+- **What each exit code of `push_body.py` means, and when a rerun may follow,** are stated in three places besides the code in `skills/decompose-problem/scripts/push_body.py`. So a change to what an exit means, to which outcome gets which code, or to when a rerun may run is checked against all three. Every round of the review of [PR #159](https://github.com/l3a0/claude-plugins/pull/159) asked for this entry, and the owner approved it on 2026-12-10.
+  1. That script's docstring, in five passages.
+     1. Steps 1 and 3 to 5 of its numbered list.
+     2. The list that starts "It exits with one code per outcome".
+     3. The paragraph that starts "After exit 4 or 6".
+     4. The paragraph that starts "No body or comment text reaches a command line", which names more cases that exit 2.
+     5. Item 3 of its list of what it does not do, which says the pass decides whether to run it again, and when.
+  2. Rule 6 of `## Compacting` in `skills/decompose-problem/SKILL.md`, in its list of exit codes and the paragraph that starts "After exit 4 or 6". The paragraph after rule 7 says [#147](https://github.com/l3a0/claude-plugins/issues/147) tracks how long a rerun waits, so the change that settles the wait changes it too.
+  3. The `push_body.py` item of [SECURITY.md](SECURITY.md)'s scope list, in the sentence that starts "In scope is", which names exits 0, 2 and 6.
+
+  `tests/test_push_body.py` holds the code each outcome exits with and the word its line starts with, and no test holds the three descriptions together, so that check is by hand. [README.md](README.md)'s `### decompose-problem` section says what the script does and names no exit code, so a change to an exit leaves it alone.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.

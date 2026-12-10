@@ -71,6 +71,46 @@ The baseline and each mutant run the same way as with pytest, including the byte
 }
 ```
 
+## A sentence a test pins in a document
+
+A runbook or design doc whose sentences a test asserts is mutated the same way as code. The
+`file` can be any UTF-8 text file, such as `docs/what-a-person-runs.md`, and each edit swaps
+the pinned sentence for a false one. The runner reads and writes the file as bytes with no
+newline translation, so a file with CR or CRLF line endings keeps them, and a test that compares
+the file's bytes fails only on the edit. An edit that spans lines names `\r\n` in its `old` where the
+file has it, because the runner matches bytes. An `old` with a bare `\n` after other text, where the file has
+`\r\n`, reads NOT-APPLIED. One whose only `\n` is its first character still matches, at the `\n` of a `\r\n`. A file that is not
+UTF-8 reads NOT-APPLIED too.
+
+In 16 review rounds of [l3a0/ithildin-runtime PR #493](https://github.com/l3a0/ithildin-runtime/pull/493),
+a lens mutated pinned runbook sentences with `sed -i` and restored them by copying a backup
+back. When a run moved to the background, the runbook stayed mutated for minutes. The runner
+restores the file on Ctrl-C, SIGTERM and SIGHUP, and on any failure inside the loop, before it
+exits. While a mutant's tests run, though, the mutant sits in the file under `root`. So point
+`root` at an archive copy, `git -C <checkout> archive <head> | tar -x -C <scratch>/copy`, never
+at a checkout someone reads, and pass `--no-escalate`. The coverage map records Python
+functions, so a mutant of a text file would otherwise escalate against the whole `escalate`
+selection. `python` stays an absolute path into the checkout, because an archive copy holds
+no untracked `.venv`, and a relative path is read from `root`. A setting the tests need, such as `AWS_CONFIG_FILE=/dev/null`, goes before the
+command, because every run inherits the runner's environment.
+
+```json
+{
+  "root": "/path/to/scratch/copy",
+  "python": "/path/to/checkout/.venv/bin/python",
+  "baseline": ["tests/test_vm_rollout.py"],
+  "select": ["tests/test_vm_rollout.py", "-k", "refusal"],
+  "mutants": [
+    {"name": "stops at the wrong step", "file": "docs/what-a-person-runs.md",
+     "edits": [["its job stops at `Refuse a plan`", "its job stops at `Read what the plan does`"]]}
+  ]
+}
+```
+
+```bash
+AWS_CONFIG_FILE=/dev/null python3 <this skill>/scripts/mutate.py spec.json --no-escalate --out /path/to/scratch/run1
+```
+
 ## Escalation scoped by coverage
 
 The wide run exists to catch a test far from the mutated code that still reaches it. Running

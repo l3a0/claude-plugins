@@ -86,7 +86,8 @@ exact access). Reports of particular interest:
   folder inside a git repository. In scope is any way its scripts send that
   text off the machine, or write it outside the folders they are given.
 - `loop-cost` reads Claude Code session transcripts under
-  `~/.claude/projects`, which hold anything a session read or wrote, and
+  `~/.claude/projects`, or under `projects` in `CLAUDE_CONFIG_DIR` where
+  that is set, which hold anything a session read or wrote, and
   prints only token counts and dollars. Its skill then posts those figures as
   a `## Cost` comment through the user's `gh` login, with a skill proposal in
   the session's own words. In scope is any path that puts transcript content,
@@ -121,3 +122,28 @@ exact access). Reports of particular interest:
   In scope is any way a script writes outside the files it is given, runs a
   program other than git, or reports a rewrite as unchanged when it changed
   the program or a string.
+- `compaction_diff.py`, in `decompose-problem`, reads the two issue bodies it
+  is given, from files or standard input, and prints what one lost against the
+  other. It writes no file, runs no program and makes no network call. In
+  scope is any way it reports nothing lost when the after side lost a code
+  span, a reference, a link, a heading or a word holding a digit, in a form its
+  docstring does not list as unread or a case it does not name as passing, any way it exits 1 without listing what
+  was lost, any character it sends to the terminal unescaped that its
+  docstring's list of escaped characters names, and any input of up to
+  262,144 characters a side that makes it run for minutes.
+- `push_body.py`, in `decompose-problem`, reads the issue folder's
+  `before.md`, `after.md` and `comment.md`, refusing a folder that is a link
+  and any file that is a link, has a second hard link or is not a plain
+  file, and writes to one issue through `gh`: an edit of its body and one
+  comment. It writes no file, runs no program other than `gh`, with an
+  argument list and no shell, and sends every body and comment it checked on
+  `gh`'s standard input, through `--body-file -`. It does not check the
+  folders above the issue's folder, and no check can tell a plain file the
+  pass wrote from one something else wrote there. In scope is any way text
+  from a body, a comment or the folder's path reaches a command line or an
+  option, any way it writes to an issue or repository other than the ones it
+  is given, pushes while the live body does not match `before.md`, posts a
+  comment before the new body reads back, counts a comment by another login
+  as its own, exits 0 when the body or the comment did not land, exits
+  anything but 6 for a write that may still land, or exits 2 after it sent a
+  write.

@@ -42,6 +42,19 @@ FAILED = 'import sys\nprint("ok   first")\nprint("FAILED the second check")\nsys
 ERRORS = 'import sys\nprint("ERROR: test_lookup (t.T)")\nsys.exit(1)\n'
 SLOW = 'import sys, time\ntime.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 3)\n'
 READS = 'import sys\nsys.stdin.read()\n'
+DOC = (b'# Roll back a bad apply\r\n\r\nA revert is no rollback. Its job stops before it applies anything.\r\n\r\n'
+       b'Until the owner clears the refusal, every apply stops.\r\n')
+DOC_TEST = '''import sys
+with open('run.md', 'rb') as f:
+    text = f.read()
+bad = 0
+for name, ok in (('every line ends in CRLF', text.count(b'\\n') == text.count(b'\\r\\n')),
+                 ('the stop is pinned', b'Its job stops before it applies anything.' in text),
+                 ('the paragraphs stay apart', b'anything.\\r\\n\\r\\nUntil' in text)):
+    print(('ok   ' if ok else 'FAIL ') + name)
+    bad += not ok
+sys.exit(bad)
+'''
 
 with tempfile.TemporaryDirectory() as root:
     repo = os.path.join(root, 'repo')
@@ -388,6 +401,69 @@ with tempfile.TemporaryDirectory() as root:
         proc.wait(timeout=60)
         with open(os.path.join(repo, 'mod.py')) as f:
             check(f'{sig.name} during a mutant restores the file', seen and f.read() == MOD and proc.returncode == 128 + sig)
+
+    # A Markdown runbook with CRLF line endings, whose sentence a plain test script pins by reading the file's bytes.
+    with open(os.path.join(repo, 'run.md'), 'wb') as f:
+        f.write(DOC)
+    with open(os.path.join(repo, 'tests', 'doc.py'), 'w') as f:
+        f.write(DOC_TEST)
+    doc = dict(spec, baseline=[['tests/doc.py']], select=[['tests/doc.py']], escalate=None, mutants=[
+        {'name': 'drop the pinned stop', 'file': 'run.md', 'edits': [['stops before it applies', 'stops after it applies']]},
+        {'name': 'reword the title', 'file': 'run.md', 'edits': [['# Roll back', '# Undo']]},
+        {'name': 'span two lines', 'file': 'run.md', 'edits': [['anything.\r\n\r\nUntil', 'anything. Until']]},
+        {'name': 'lf where the file has crlf', 'file': 'run.md', 'edits': [['anything.\n\nUntil', 'x']]},
+    ])
+    code, out, rows = run(doc, '--no-escalate')
+    by = {r['name']: r for r in rows}
+    check('a Markdown mutant of a pinned sentence is caught', by['drop the pinned stop']['status'] == 'red'
+          and by['drop the pinned stop']['failed'] == ['FAIL the stop is pinned'])
+    check('a Markdown mutant no test pins survives, because its line endings stay CRLF',
+          by['reword the title']['status'] == 'green' and 'SURVIVED' in out)
+    check('an edit that spans lines matches the file\'s CRLF', by['span two lines']['status'] == 'red')
+    check('an edit written with LF does not match a CRLF file', by['lf where the file has crlf']['status'] == 'not-applied')
+    with open(os.path.join(repo, 'run.md'), 'rb') as f:
+        check('the Markdown file is restored byte for byte after a caught and a surviving mutant', f.read() == DOC)
+    with open(os.path.join(repo, 'latin.md'), 'wb') as f:
+        f.write(b'caf\xe9\n')
+    code, out, rows = run(dict(doc, mutants=[{'name': 'latin', 'file': 'latin.md', 'edits': [['caf', 'x']]}]),
+                          '--no-escalate')
+    with open(os.path.join(repo, 'latin.md'), 'rb') as f:
+        check('a file that is not UTF-8 reads NOT-APPLIED and is left as it was',
+              rows[1]['status'] == 'not-applied' and 'not UTF-8' in rows[1]['why'] and f.read() == b'caf\xe9\n')
+    # A spec holding a non-ASCII edit, written as UTF-8 bytes, read under a locale whose encoding is not UTF-8.
+    with open(os.path.join(repo, 'cafe.md'), 'wb') as f:
+        f.write('caf\u00e9 au lait\n'.encode('utf-8'))
+    path = os.path.join(root, 'spec-utf8.json')
+    with open(path, 'w', encoding='utf-8') as f:
+        json.dump(dict(doc, baseline=[['tests/near.py']], select=[['tests/near.py']], mutants=[
+            {'name': 'accent', 'file': 'cafe.md', 'edits': [['caf\u00e9', 'cafe']]}]), f, ensure_ascii=False)
+    latin = dict(os.environ, LC_ALL='en_US.ISO8859-1', LANG='en_US.ISO8859-1', PYTHONUTF8='0')
+    done = subprocess.run([sys.executable, SCRIPT, path, '--out', os.path.join(root, 'out-utf8'), '--no-escalate'],
+                          capture_output=True, text=True, env=latin, stdin=subprocess.DEVNULL, timeout=120)
+    check('a spec is read as UTF-8 whatever the locale, so a non-ASCII edit applies',
+          'SURVIVED' in done.stdout and 'accent' in done.stdout and 'NOT-APPLIED' not in done.stdout)
+    crashing_doc = dict(doc['mutants'][1], select=[['tests/crash.py']])
+    code, out, rows = run(dict(doc, mutants=[crashing_doc]), '--no-escalate')
+    with open(os.path.join(repo, 'run.md'), 'rb') as f:
+        check('the Markdown file is restored byte for byte after a run that crashed', rows[1]['status'] == 'red'
+              and f.read() == DOC)
+    path = os.path.join(root, 'spec-doc-int.json')
+    with open(path, 'w') as f:
+        json.dump(dict(doc, mutants=[dict(doc['mutants'][1], select=[['tests/slow.py', '120']])], timeout=300), f)
+    proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', os.path.join(root, 'out-doc'), '--no-escalate'],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    seen, deadline = False, time.monotonic() + 90
+    while time.monotonic() < deadline:
+        with open(os.path.join(repo, 'run.md'), 'rb') as f:
+            if b'# Undo' in f.read():
+                seen = True
+                break
+        time.sleep(0.05)
+    proc.send_signal(signal.SIGINT)
+    proc.wait(timeout=60)
+    with open(os.path.join(repo, 'run.md'), 'rb') as f:
+        check('Ctrl-C during a Markdown mutant restores the file byte for byte', seen and f.read() == DOC
+              and proc.returncode == 128 + signal.SIGINT)
 
     code, out, rows = run(dict(spec, fail_pattern=r'add$'), '--only', 'add subtracts', '--no-escalate')
     check('reads failures with the spec\'s fail_pattern', rows[1]['status'] == 'red' and rows[1]['failed'] == ['add'])
