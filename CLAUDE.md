@@ -7,12 +7,15 @@ claude-plugins is the owner's personal collection of Claude Code skills, publish
 
 **Every gotcha in `kindle-highlights` was earned on a real run.** `skills/kindle-highlights/SKILL.md` names the five books it has run against and what each run recovered. [PR #2](https://github.com/l3a0/claude-plugins/pull/2), [PR #3](https://github.com/l3a0/claude-plugins/pull/3) and [PR #13](https://github.com/l3a0/claude-plugins/pull/13) each folded one run's lessons into the skill. [PR #5](https://github.com/l3a0/claude-plugins/pull/5) and [PR #18](https://github.com/l3a0/claude-plugins/pull/18) are the skill changes that did not come from a run. Both hardened the capture receiver. [PR #5](https://github.com/l3a0/claude-plugins/pull/5) followed a CodeQL alert, and [PR #18](https://github.com/l3a0/claude-plugins/pull/18) followed a review of [PR #17](https://github.com/l3a0/claude-plugins/pull/17) that found any web page open in the browser could write into the receiver's pages folder. The skill also runs against the user's own logged-in browser session and local app data, and is designed to keep that data on the user's machine. [SECURITY.md](SECURITY.md) states that scope. The capture receiver binds `127.0.0.1`. It refuses a write outside its pages folder, the guard [PR #5](https://github.com/l3a0/claude-plugins/pull/5) added, and any request whose `Origin` is not `https://read.amazon.com`, the guard [PR #18](https://github.com/l3a0/claude-plugins/pull/18) added.
 
-Status: the repo has no test suite, no design doc, no build plan and no milestones. [README.md](README.md) and each `SKILL.md` carry the reasoning. Two kinds of check run on every pull request:
+Status: the repo has no design doc, no build plan and no milestones. [README.md](README.md) and each `SKILL.md` carry the reasoning. The tests are plain scripts, run with no test runner such as pytest. Most sit in `tests/`, and the `kindle-highlights` skill keeps its own in `skills/kindle-highlights/tests/`. Each CI step runs one script. Five kinds of check run on every pull request:
 
-1. The Plugin Security Scan workflow in `.github/workflows/plugin-security-scan.yml`, which also runs on every push.
-2. CodeQL, through GitHub's default code-scanning setup.
+1. The Board checks workflow in `.github/workflows/board-guard-test.yml`. Its `test` job runs the guard hook's tests, checks that the seat and team files match their generators, and runs the other scripts in `tests/`. Its `removed-tests-on-python-3-9` job runs two of them again on Python 3.9, whose parser reports some errors and warnings in a form a newer Python never shows.
+2. The book-text checks workflow in `.github/workflows/book-text-test.yml`, which runs `tests/test_book_text.py` with `pdftotext` installed.
+3. The kindle-highlights JavaScript checks workflow in `.github/workflows/kindle-highlights-js.yml`, which runs the skill's tests under WebKitGTK's JavaScript shell, `jsc`, on Linux.
+4. The Plugin Security Scan workflow in `.github/workflows/plugin-security-scan.yml`.
+5. CodeQL, through GitHub's default code-scanning setup.
 
-Dependabot bumps the workflow's pinned actions weekly, per `.github/dependabot.yml`.
+The four workflows also run on every push. Dependabot bumps their pinned actions weekly, per `.github/dependabot.yml`.
 
 ## Writing style
 
@@ -209,7 +212,7 @@ Review by fanning out independent lenses, then verifying each finding adversaria
 1. Fixing the instance rather than the class, such as a false claim corrected in one file while it still stands in three more.
 2. Fixing past the class, such as generalising a change into places it does not belong.
 
-Verify by executing, not by reading. Break the code and confirm a check notices. A check that still passes on broken code does not cover what it claims to cover. With no test suite here, that means a fixture the changed script fails on before the fix and passes on after it, the way [PR #13](https://github.com/l3a0/claude-plugins/pull/13) reproduced a `finalize.py` bug on a fixture before fixing it.
+Verify by executing, not by reading. Break the code and confirm a check notices. A check that still passes on broken code does not cover what it claims to cover. Here that means a test or a fixture the changed script fails on before the fix and passes on after it, the way [PR #13](https://github.com/l3a0/claude-plugins/pull/13) reproduced a `finalize.py` bug on a fixture before fixing it.
 
 **Watch the checks and fix what they find.** A pull request is not handed over until its checks have run and settled. Pushing is not the end of the work, because the branch that passes locally is not the branch CI builds. CI builds the merge of the branch and its base, and the base moves.
 
@@ -217,7 +220,7 @@ So watch the run rather than assume it. `gh pr checks <n> --watch` blocks until 
 
 Three behaviours make the rule sharper than "look for a green tick". The first two were measured on pull requests in the sibling `marketlake` repo, and the third on the template this file was seeded from.
 
-1. **A conflicting pull request gets no run at all.** A `pull_request` workflow builds the merge ref, and a branch that conflicts has none, so no run is created. [PR #414](https://github.com/l3a0/marketlake/pull/414) there showed three green CodeQL entries and no `test` run whatsoever. An absent check reads as a short rollup rather than as a failure, so count what ran instead of scanning for red. Here the security scan also runs on every push, so a conflicting branch still shows one green `scan` entry from the push run.
+1. **A conflicting pull request gets no run at all.** A `pull_request` workflow builds the merge ref, and a branch that conflicts has none, so no run is created. [PR #414](https://github.com/l3a0/marketlake/pull/414) there showed three green CodeQL entries and no `test` run whatsoever. An absent check reads as a short rollup rather than as a failure, so count what ran instead of scanning for red. Here all four workflows also run on every push, so a conflicting branch still shows green `test` and `scan` entries from the push runs.
 2. **Green goes stale.** A run is computed against one merge ref, and a later merge to the base replaces it. [PR #433](https://github.com/l3a0/marketlake/pull/433) there read green after the branch had already conflicted underneath it. Re-read the rollup whenever the base has moved.
 3. **Red goes stale the same way, and costs more.** A failure inherited from the base survives in the rollup after the base has been fixed. The template's [PR #3](https://github.com/l3a0/repo-template/pull/3) carried a red `test` check from a run computed 25 seconds before the pull request that fixed its base merged. Rebasing made it green, and a monitor reading the older snapshot reported the failure again afterwards. A red check is a claim about one merge ref at one moment, so re-read it before acting, and check whether the pull request has already merged before fixing anything.
 
