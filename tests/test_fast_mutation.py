@@ -544,7 +544,7 @@ TOFU_LINES = [line.strip() for line in TOFU_BASH.replace('\\\n', ' ').splitlines
 RUN_LINES = [line for line in TOFU_LINES if 'scripts/mutate.py' in line]
 INIT_LINES = [line for line in TOFU_LINES if 'tofu ' in line and ' init ' in line]
 # Every command in the block that starts tofu or mutate.py, whatever else it does.
-COMMAND_LINES = [line for line in TOFU_LINES if 'tofu' in line.split() or 'scripts/mutate.py' in line]
+COMMAND_LINES = [line for line in TOFU_LINES if 'tofu' in map(os.path.basename, line.split()) or 'scripts/mutate.py' in line]
 # The settings the bash block passes through env -i: nothing else from the shell, such as AWS_PROFILE or SSH_AUTH_SOCK,
 # reaches the run. Setting 5's provider cache, TF_PLUGIN_CACHE_DIR, is the one other setting a reader may add.
 SAFE_ENV = {'PATH="$PATH"', 'HOME=/path/to/scratch/home', 'AWS_EC2_METADATA_DISABLED=true', 'AWS_CONFIG_FILE=/dev/null',
@@ -554,20 +554,22 @@ SAFE_ENV = {'PATH="$PATH"', 'HOME=/path/to/scratch/home', 'AWS_EC2_METADATA_DISA
 def env_words(line, program):
     """The words between `env -i` and the program it starts, or None when the line does not start with `env -i`."""
     words = line.split()
-    if words[:2] != ['env', '-i'] or program not in words:
+    names = [os.path.basename(w) for w in words]
+    # A second command chained on the same line would run with the shell's own environment.
+    if words[:2] != ['env', '-i'] or program not in names or any(w in ('&&', '||', ';', '|') or w.endswith(';') for w in words):
         return None
-    return {w for w in words[2:words.index(program)] if not w.startswith('TF_PLUGIN_CACHE_DIR=')}
+    return {w for w in words[2:names.index(program)] if not w.startswith('TF_PLUGIN_CACHE_DIR=')}
 
 
 TEAM = sorted(glob.glob(os.path.join(HERE, '..', 'agents', 'team-*.md')))
-ROLE_COUNT = len(re.findall(r'^        "slug": ', open(os.path.join(HERE, '..', 'scripts', 'gen_team.py'), encoding='utf-8').read(),
+ROLE_COUNT = len(re.findall(r'^\s*"slug":\s*"', open(os.path.join(HERE, '..', 'scripts', 'gen_team.py'), encoding='utf-8').read(),
                             re.M))
 AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks allow, and run every `tofu` and `mutate.py` "
               "command, a baseline rerun by hand included, under the `env -i` settings it gives rather than the command above.")
 check("the OpenTofu section runs mutate.py under env -i with only the scratch settings",
       len(RUN_LINES) == 1 and env_words(RUN_LINES[0], 'python3') == SAFE_ENV)
 check("the OpenTofu section runs every tofu and mutate.py command in its bash block under env -i",
-      len(COMMAND_LINES) == 2 and all(env_words(line, 'tofu' if 'tofu' in line.split() else 'python3') == SAFE_ENV
+      len(COMMAND_LINES) >= 2 and all(env_words(line, 'tofu' if 'tofu' in map(os.path.basename, line.split()) else 'python3') == SAFE_ENV
                                       for line in COMMAND_LINES))
 check("the OpenTofu section initialises each module without its backend, under env -i with only the scratch settings",
       len(INIT_LINES) == 1 and env_words(INIT_LINES[0], 'tofu') == SAFE_ENV
@@ -599,7 +601,7 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'private module source.')))
 check("each role agent mutates a tofu test suite only as the section allows, with every command under env -i",
       len(TEAM) == ROLE_COUNT > 0 and all(AGENT_TOFU in open(f, encoding='utf-8').read() for f in TEAM))
-check("the Safety section limits a tofu test suite to plans with mocked providers",
+check("the Safety section limits a tofu test suite to plans with mocked providers, every command under env -i",
       'safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings' in SAFETY)
 
 with tempfile.TemporaryDirectory() as root:

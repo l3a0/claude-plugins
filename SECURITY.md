@@ -118,7 +118,8 @@ exact access). Reports of particular interest:
   runner's whole environment, so a command such as `tofu test` against a real
   provider can reach a cloud API with whatever credentials that environment
   holds. In scope too is any guidance in the skill that would let a mutation
-  run act with the owner's cloud credentials.
+  run act with the owner's cloud credentials, write to an outside system or
+  run a program through a provider the guidance leaves real.
 - `rewrite-calls` rewrites Python files in place. `rewrite_calls.py` and
   `reflow_strings.py` write only the files named on their command line, and
   `reflow_strings.py` and `check_strings.py` run only `git diff`, `git
