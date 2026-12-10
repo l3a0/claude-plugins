@@ -482,11 +482,16 @@ with tempfile.TemporaryDirectory() as root:
 # stand-in that takes the same arguments and prints tofu test's output shape runs it everywhere, and the real tofu
 # runs the spec's runner and fail_pattern on a module with no providers wherever tofu is on PATH.
 SKILL = os.path.join(HERE, '..', 'skills', 'fast-mutation', 'SKILL.md')
-with open(SKILL, encoding='utf-8') as f:
+# newline='' keeps a CR as it stands, so a block with CRLF endings, which bash reads as part of the line it ends,
+# fails the pin below rather than reading as the pinned block.
+with open(SKILL, encoding='utf-8', newline='') as f:
     skill_text = f.read()
 TOFU_SPEC = json.loads(next(b.split('```')[0] for b in skill_text.split('```json\n')[1:] if '-chdir=' in b))
 TOFU_SECTION = skill_text.split("## An OpenTofu module's tests\n")[1].split('\n## ')[0]
-TOFU_BASH = next(b.split('```')[0] for b in TOFU_SECTION.split('```bash\n')[1:] if 'mutate.py' in b)
+# Every fenced block in the OpenTofu section, whatever its tag or indent, as (tag, body) pairs.
+TOFU_BLOCKS = [(m.group(2).strip(), m.group(3)) for m in
+               re.finditer(r'^[ \t]*(`{3,}|~{3,})([^\n]*)\n(.*?)^[ \t]*\1[ \t]*$', TOFU_SECTION, re.M | re.S)]
+TOFU_BASH = next(b for tag, b in TOFU_BLOCKS if tag == 'bash' and 'mutate.py' in b)
 SAFETY = skill_text.split('\n## Safety\n')[1].split('\n## ')[0]
 TRUST = 'the_role_trusts_drift_yml_on_main_in_its_drift_environment_alone_and_holds_one_policy'
 TRUST_MESSAGE = 'The drift role does not trust drift.yml on main in the shadow-drift environment alone.'
@@ -561,7 +566,12 @@ ROLE_COUNT = len(re.findall(r'^\s*"slug":\s*"', open(os.path.join(HERE, '..', 's
                             re.M))
 AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks allow and whose tests you would run as they stand, and run every `tofu` and `mutate.py` "
               "command, a baseline rerun by hand included, under the `env -i` settings it gives rather than the command above.")
-check("the OpenTofu section's bash block is the one this test pins, every command under env -i", TOFU_BASH == TOFU_BASH_PINNED)
+# The JSON spec holds the commands mutate.py runs, under the pinned block's env -i. Any other block that names tofu or
+# mutate.py would be a second set of commands this pin does not read.
+check("the OpenTofu section's only shell block is the one this test pins, every command under env -i; "
+      "change TOFU_BASH_PINNED in tests/test_fast_mutation.py with the block, so review reads the new one",
+      TOFU_BASH == TOFU_BASH_PINNED and '\r' not in TOFU_SECTION
+      and [b for tag, b in TOFU_BLOCKS if tag != 'json' and re.search(r'tofu|mutate\.py', b)] == [TOFU_BASH_PINNED])
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       all(s in TOFU_SECTION for s in (
           '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
@@ -588,11 +598,19 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'Nor is a suite with a `run` block that names a setup module in a `module` block',
           'The lock file also leaves out the built-in `terraform` provider, which a `terraform_remote_state` data source reads '
           'through, and no search finds every way to spell such a read.',
-          'So every test file in the copy declares `mock_provider "terraform" {}`, added in the copy where the repository\'s '
-          'file lacks it.',
+          'So every test file in the copy declares `mock_provider "terraform" {}` with no alias, added in the copy where the '
+          "repository's file lacks one.",
+          'The mock replaces whatever the module under test names `terraform`, so no `required_providers` block of any module '
+          'a run reaches gives the name `terraform` another source, or gives `terraform.io/builtin/terraform` another name, '
+          'since the read then stays real.',
+          'A read wrapped in `try()` or a null check takes its fallback instead, and the baseline stays green against code the '
+          'module does not run for real, so where a module reads remote state, give each read its outputs with `mock_data` '
+          'before the baseline.',
+          'Between the `init` loop and `mutate.py`, add `mock_provider "terraform" {}` to each test file in the copy that lacks '
+          'one, as the second check below says.',
           'The mock is harmless where no module reads remote state. It gives a read no `outputs`, so a run that reads them '
           'fails until a `mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant.',
-          "To find the module's own `required_providers` block, and a child's `provider` block or an alias, read every "
+          "To find each module's `required_providers` block, and a child's `provider` block or an alias, read every "
           'configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.',
           'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name, '
           'and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder.',
@@ -608,7 +626,7 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           "'provider|alias|required_providers'`",
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `provider` block, `provider` argument, '
-          'call to a provider-defined function or `command` line, and makes no path that a function such as `file()` reads point outside the copy.',
+          'call to a provider-defined function or `command` line, and changes no path that a function such as `file()` reads.',
           'For the drift module and both callers, every `run` block in the four test files says `command = plan`, '
           'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
           'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider, and '
@@ -618,8 +636,12 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'every run, and a mock only keeps it from being configured, so it is given no credentials.',
           "A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code as well.",
           'A provider the repository ships starts the same way, whether from a `terraform.d/plugins` folder, which `init` marks '
-          '`(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, which `init` reuses with no mark.',
-          "`git -C <checkout> ls-files | rg '(^|/)(\\.terraform|terraform\\.d)/'` lists both.",
+          '`(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, which `init` reuses with no '
+          'mark, and either can be a symbolic link.',
+          "`git -C <checkout> ls-tree -r --name-only <head> | rg '(^|/)(\\.terraform|terraform\\.d)(/|$)'` lists every such "
+          'path in the commit the copy is taken from, a link included.',
+          'A run that times out is killed outright. That run, or one that crashes `tofu`, such as a test that reaches an '
+          '`import` block, can leave provider processes running, which `pgrep -fl terraform-provider` lists.',
           'A `file()` or `fileset()` call, a symbolic link or a module `source` that climbs out of the copy can read any file '
           'the reader can, a credentials file included, and a failed assertion or an error prints what it read.',
 
@@ -645,8 +667,9 @@ check("the Safety section limits a tofu test suite to plans with mocked provider
 SECURITY = ' '.join(open(os.path.join(HERE, '..', 'SECURITY.md'), encoding='utf-8').read().split())
 check("SECURITY.md puts what a repository's own tests read or start out of scope, and says why",
       "Out of scope is what a repository's own tests read or start with the runner's file access, such as a `file()` call "
-      'in an OpenTofu module or a provider the repository ships, since the skill drives only tests the owner would run as '
-      'they stand, with mutants that point no path a module reads outside the copy.' in SECURITY)
+      "in an OpenTofu module, a mocked provider's program and the provider-defined functions it runs, or a provider the "
+      'repository ships, since the skill drives only tests the owner would run as they stand, with mutants that change no '
+      'path a module reads.' in SECURITY)
 
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
