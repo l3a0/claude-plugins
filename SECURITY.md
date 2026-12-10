@@ -123,7 +123,7 @@ exact access). Reports of particular interest:
   what a repository's own tests read or start with the runner's file access,
   such as a `file()` call in an OpenTofu module or a provider the repository
   ships, since the skill drives only tests the owner would run as they stand,
-  with mutants that change no path a module reads.
+  with mutants that point no path a module reads outside the copy.
 - `rewrite-calls` rewrites Python files in place. `rewrite_calls.py` and
   `reflow_strings.py` write only the files named on their command line, and
   `reflow_strings.py` and `check_strings.py` run only `git diff`, `git

@@ -538,55 +538,22 @@ def mutate(spec, out, *args):
     return done.returncode, done.stdout + done.stderr, rows
 
 
-# The bash block's lines with each backslash-newline joined and each run of spaces made one, so a check reads one
-# command at a time and a setting moved onto a line of its own, outside env -i, no longer counts. The block holds no
-# comment and no doubled backslash, because bash ends a continued command at a comment line, and reads a doubled
-# backslash as a backslash of text rather than a continuation, so the next line would run as a command of its own,
-# outside env -i, while this join still read one command.
-TOFU_LINES = [' '.join(line.split()) for line in TOFU_BASH.replace('\\\n', ' ').splitlines()]
-RUN_LINES = [line for line in TOFU_LINES if 'mutate.py' in line]
-INIT_LINES = [line for line in TOFU_LINES if 'tofu ' in line and ' init ' in line]
-# A word of a setup line: no quote, backslash, glob, variable, redirect or other character the shell would read as more
-# than text. A placeholder such as <checkout> is a redirect to bash, so only the git line, whose two placeholders the
-# reader replaces, may hold one.
-WORD = r'[\w./@:-]+'
-PLACEHOLDER = r'(?:<\w+>|%s)' % WORD
-# Words in a list are joined by one required space. With the space optional, a line that nearly matches can be split
-# into words in so many ways that the match runs for hours, so a bad edit hung the test instead of failing it.
-WORDS = r'%s(?: %s)*' % (WORD, WORD)
-# The loop variable is m, so a loop cannot rebind PATH, and the archive unpacks into the scratch copy alone.
-SETUP_FORMS = [re.compile(r'mkdir -p %s' % WORDS),
-               re.compile(r'git -C %s archive %s \| tar -x -C /path/to/scratch/copy' % (PLACEHOLDER, PLACEHOLDER)),
-               re.compile(r'for m in %s; do' % WORDS), re.compile(r'done')]
-
-
-def setup_line(line):
-    """A line that only prepares the copy: one of four forms, matched in full, whose words the shell reads as plain text."""
-    return any(form.fullmatch(line) for form in SETUP_FORMS) and not re.search(r'tofu|mutate\.py', line)
-
-
-# Every other line of the block is a command, and each must start with env -i and run tofu or python3 with only the
-# scratch settings. Finding commands by the words on a line missed a program started through a variable or by another
-# spelling, so the block lists what is not a command instead. The price is that any other line fails, even a harmless
-# one such as `command -v tofu` or check 3's searches, so those stay in the prose.
-COMMAND_LINES = [line for line in TOFU_LINES if line and not setup_line(line)]
-# The settings the bash block passes through env -i: nothing else from the shell, such as AWS_PROFILE or SSH_AUTH_SOCK,
-# reaches the run. Setting 5's provider cache, TF_PLUGIN_CACHE_DIR, is the one other setting a reader may add. The
-# placeholder values, such as /path/to/scratch/home, are fixed, so renaming the scratch folder fails this check.
-SAFE_ENV = {'PATH="$PATH"', 'HOME=/path/to/scratch/home', 'AWS_EC2_METADATA_DISABLED=true', 'AWS_CONFIG_FILE=/dev/null',
-            'AWS_SHARED_CREDENTIALS_FILE=/dev/null'}
-
-
-def env_words(line, program):
-    """The words between `env -i` and the program it starts, or None when the line does not start with `env -i`."""
-    words = line.split()
-    # A second command on the same line, chained, piped, backgrounded or substituted, including a process substitution,
-    # would run with the shell's own environment. So the block keeps every such form off a command line, even a harmless
-    # one such as a pipe into tee or a redirect such as 2>&1.
-    # The program is named by its bare word, as the block writes it, so a path to another tofu does not pass.
-    if words[:2] != ['env', '-i'] or program not in words or any(c in line for c in ('&', ';', '|', '`', '(')):
-        return None
-    return {w for w in words[2:words.index(program)] if not w.startswith('TF_PLUGIN_CACHE_DIR=')}
+# The bash block, pinned byte for byte. Every tofu and mutate.py command in it runs under env -i with only the scratch
+# settings, init runs without the backend, and nothing it runs writes outside /path/to/scratch. Four rounds of review
+# each found a shell form that a check parsing the block misread, such as a comment or a doubled backslash that ends a
+# continued command, a redirect, an argument after the program, or a loop that rebinds PATH. So any edit to the
+# block, safe or not, fails here until this copy changes with it, and whoever reviews that change reads the new block.
+TOFU_BASH_PINNED = (
+    'mkdir -p /path/to/scratch/copy /path/to/scratch/home\n'
+    'git -C <checkout> archive <head> | tar -x -C /path/to/scratch/copy\n'
+    'for m in infra/modules/drift infra/modules/bootstrap infra/test/bootstrap; do\n'
+    '  env -i PATH="$PATH" HOME=/path/to/scratch/home AWS_EC2_METADATA_DISABLED=true \\\n'
+    '    AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \\\n'
+    '    tofu -chdir=/path/to/scratch/copy/$m init -backend=false -input=false\n'
+    'done\n'
+    'env -i PATH="$PATH" HOME=/path/to/scratch/home AWS_EC2_METADATA_DISABLED=true \\\n'
+    '  AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \\\n'
+    '  python3 <this skill>/scripts/mutate.py spec.json --out /path/to/scratch/run1\n')
 
 
 TEAM = sorted(glob.glob(os.path.join(HERE, '..', 'agents', 'team-*.md')))
@@ -594,28 +561,7 @@ ROLE_COUNT = len(re.findall(r'^\s*"slug":\s*"', open(os.path.join(HERE, '..', 's
                             re.M))
 AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks allow and whose tests you would run as they stand, and run every `tofu` and `mutate.py` "
               "command, a baseline rerun by hand included, under the `env -i` settings it gives rather than the command above.")
-check("the OpenTofu section runs mutate.py under env -i with only the scratch settings",
-      len(RUN_LINES) == 1 and env_words(RUN_LINES[0], 'python3') == SAFE_ENV)
-check("the OpenTofu section runs every tofu and mutate.py command in its bash block under env -i",
-      '#' not in TOFU_BASH and '\\\\' not in TOFU_BASH and len(COMMAND_LINES) >= 2 and all(env_words(line, 'python3' if 'mutate.py' in line else 'tofu') == SAFE_ENV
-                                      for line in COMMAND_LINES))
-# A line close to a setup form must be refused in seconds rather than hang the run. The patterns run in a child process
-# with a time limit, because a regex match cannot be interrupted from inside its own process.
-NEAR_MISS = ['mkdir -p ' + 'a' * 60 + ' && terraform test', 'for m in ' + 'a' * 60 + ' && terraform test; do',
-             'git -C ' + 'a' * 60 + ' && terraform test']
-try:
-    probe = subprocess.run(
-        [sys.executable, '-I', '-c',
-         'import json, re, sys; forms, lines = json.load(sys.stdin); '
-         'print(sum(bool(re.fullmatch(f, l)) for f in forms for l in lines))'],
-        input=json.dumps([[form.pattern for form in SETUP_FORMS], NEAR_MISS]), capture_output=True, text=True, timeout=20)
-    refused_in_time = probe.returncode == 0 and probe.stdout.strip() == '0'
-except subprocess.TimeoutExpired:
-    refused_in_time = False
-check("a line close to a setup form of the OpenTofu bash block is refused within 20 seconds", refused_in_time)
-check("the OpenTofu section initialises each module without its backend, under env -i with only the scratch settings",
-      len(INIT_LINES) == 1 and env_words(INIT_LINES[0], 'tofu') == SAFE_ENV
-      and all(s in INIT_LINES[0].split() for s in ('-backend=false', '-input=false')))
+check("the OpenTofu section's bash block is the one this test pins, every command under env -i", TOFU_BASH == TOFU_BASH_PINNED)
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       all(s in TOFU_SECTION for s in (
           '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
@@ -640,44 +586,43 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'A provider the lock file lists and the module under test does not name, such as one only a child module uses, can stay '
           'real under every mock, so such a suite is not mutated this way.',
           'Nor is a suite with a `run` block that names a setup module in a `module` block',
-          'So where any module a run reaches reads a `terraform_remote_state` data source, every test file also declares '
-          '`mock_provider "terraform" {}`. That mock gives the read no `outputs`, so a run that reads them fails until a '
-          '`mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant.',
-          "A mock does not stop a provider's program from starting. `tofu test` starts every provider the lock file lists on "
-          'every run, and a mock only keeps it from being configured, so it is given no credentials.',
-          "A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code under any "
-          'mock, and the reader cannot vouch that the code acts on nothing outside the machine, so a suite whose modules call '
-          'one is not mutated this way.',
-          "To find the module's own `required_providers` block, a `terraform_remote_state` data source, a call to a "
-          "provider-defined function, and a child's `provider` block or an alias, read every configuration file of every module "
-          'a run reaches, its `.tf.json` and `.tofu.json` files included.',
-          'prints every such line of a `.tf` or `.tofu` file, a `provider::` call included, since HCL has no escape for a block '
-          'type or an argument name, and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder.',
-          "A data source's type is a quoted label, which can spell `terraform_remote_state` with an escape such as `\\u0074`, "
-          "so `rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' '^\\s*data\\s+\"[^\"]*\\\\' <folder>` prints each `data` line "
-          'whose type holds a backslash, for the reader to read.',
-          '`init` writes no lock file for a module that uses no other provider',
+          'The lock file also leaves out the built-in `terraform` provider, which a `terraform_remote_state` data source reads '
+          'through, and no search finds every way to spell such a read.',
+          'So every test file in the copy declares `mock_provider "terraform" {}`, added in the copy where the repository\'s '
+          'file lacks it.',
+          'The mock is harmless where no module reads remote state. It gives a read no `outputs`, so a run that reads them '
+          'fails until a `mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant.',
+          "To find the module's own `required_providers` block, and a child's `provider` block or an alias, read every "
+          'configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.',
+          'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name, '
+          'and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder.',
           'A child module that declares a provider block of its own cannot be mocked from a test file',
           'each test file replaces it with `override_module { target = module.<name> }`',
           "read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.",
           "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
           "Where `init` wrote no such file, read the module's own folder.",
-          "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers|terraform_remote_state' <folder>",
+          "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>",
           'the module itself and its children, with a registry module under the hidden `.terraform/modules` folder',
           '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder',
           "so read it, or search its decoded keys and values with `jq -r '[paths|.[]|strings] + [..|strings] | unique[]' <file> | rg -w "
-          "'provider|alias|required_providers|terraform_remote_state'`",
+          "'provider|alias|required_providers'`",
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `provider` block, `provider` argument, '
-          '`command` line, or path that a function such as `file()` reads.',
+          'call to a provider-defined function or `command` line, and makes no path that a function such as `file()` reads point outside the copy.',
           'For the drift module and both callers, every `run` block in the four test files says `command = plan`, '
           'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
-          'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider.',
-          'No check stops the code of a module or its tests from reading a file, or a provider the repository ships from running.',
+          'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider, and '
+          'each suite stays green with `mock_provider "terraform" {}` added to its test files.',
+          "No check stops the code of a module or its tests from reading a file, or a provider's program from running.",
+          "A mock does not stop a provider's program from starting. `tofu test` starts every provider the lock file lists on "
+          'every run, and a mock only keeps it from being configured, so it is given no credentials.',
+          "A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code as well.",
+          'A provider the repository ships starts the same way, whether from a `terraform.d/plugins` folder, which `init` marks '
+          '`(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, which `init` reuses with no mark.',
+          "`git -C <checkout> ls-files | rg '(^|/)(\\.terraform|terraform\\.d)/'` lists both.",
           'A `file()` or `fileset()` call, a symbolic link or a module `source` that climbs out of the copy can read any file '
           'the reader can, a credentials file included, and a failed assertion or an error prints what it read.',
-          'A provider the repository ships in a `terraform.d/plugins` folder installs at `init`, which marks it '
-          '`(unauthenticated)`, and `tofu test` starts its program under any mock.',
+
           'The `env -i` settings keep credentials out of the environment, not out of reach, and `tofu test`, like every suite '
           "this skill drives, runs with the reader's own file access.",
           'No search bounds this, since a path built from `path.module` and `..` reaches the same files.',
@@ -701,7 +646,7 @@ SECURITY = ' '.join(open(os.path.join(HERE, '..', 'SECURITY.md'), encoding='utf-
 check("SECURITY.md puts what a repository's own tests read or start out of scope, and says why",
       "Out of scope is what a repository's own tests read or start with the runner's file access, such as a `file()` call "
       'in an OpenTofu module or a provider the repository ships, since the skill drives only tests the owner would run as '
-      'they stand, with mutants that change no path a module reads.' in SECURITY)
+      'they stand, with mutants that point no path a module reads outside the copy.' in SECURITY)
 
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
