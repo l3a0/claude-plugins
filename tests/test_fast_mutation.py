@@ -570,7 +570,7 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           "for every module the spec's baseline and `escalate` commands run",
           '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. '
           'A plan creates no resource and runs no provisioner, and an apply can do both.',
-          'Read each `.tftest.hcl` and `.tofutest.hcl` file the module runs to confirm it.',
+          'Read every test file the module runs to confirm it, the `.tftest.json` and `.tofutest.json` kinds included, since `tofu test` runs those too.',
           '2. **Every provider a run reaches is mocked.** A plan still reads every data source, and a data source through '
           'a real provider can write or run a program',
           'with each alias the module uses, and declares no `provider` block of its own.',
