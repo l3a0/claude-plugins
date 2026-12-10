@@ -555,6 +555,7 @@ with tempfile.TemporaryDirectory() as root:
     check("the OpenTofu spec's survivor re-runs against the callers' tests and survives them",
           by['the dead-letter queue keeps a page one day']['status'] == 'green'
           and wide['the dead-letter queue keeps a page one day']['status'] == 'green'
+          and wide['the dead-letter queue keeps a page one day']['summary'] == '2 command(s), 0 failure(s)'
           and 'SURVIVED-ALL' in out and 'scope=full (script runner, no coverage map)' in out)
     with open(os.path.join(copy, 'infra/modules/drift/main.tf')) as f:
         check("the OpenTofu spec's module file is restored", f.read() == DRIFT)
