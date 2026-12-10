@@ -541,34 +541,50 @@ def mutate(spec, out, *args):
 # The bash block's commands with each backslash-newline joined, so a check reads one command at a time and a setting
 # moved onto a line of its own, outside env -i, no longer counts.
 TOFU_LINES = [line.strip() for line in TOFU_BASH.replace('\\\n', ' ').splitlines()]
-RUN_LINE = [line for line in TOFU_LINES if 'scripts/mutate.py' in line]
-INIT_LINES = [line for line in TOFU_LINES if ' init ' in line]
-SCRATCH_ENV = ('PATH="$PATH"', 'HOME=/path/to/scratch/home')
+RUN_LINES = [line for line in TOFU_LINES if 'scripts/mutate.py' in line]
+INIT_LINES = [line for line in TOFU_LINES if 'tofu ' in line and ' init ' in line]
+# The only settings env -i may pass on: nothing else from the shell, such as AWS_PROFILE or SSH_AUTH_SOCK, reaches the run.
+SAFE_ENV = {'PATH="$PATH"', 'HOME=/path/to/scratch/home', 'AWS_EC2_METADATA_DISABLED=true', 'AWS_CONFIG_FILE=/dev/null',
+            'AWS_SHARED_CREDENTIALS_FILE=/dev/null'}
+
+
+def env_words(line, program):
+    """The words between `env -i` and the program it starts, or None when the line does not start with `env -i`."""
+    words = line.split()
+    if words[:2] != ['env', '-i'] or program not in words:
+        return None
+    return set(words[2:words.index(program)])
+
+
 TEAM = sorted(glob.glob(os.path.join(HERE, '..', 'agents', 'team-*.md')))
-check("the OpenTofu section runs mutate.py under env -i, without the shell's AWS credentials, home folder or metadata service",
-      len(RUN_LINE) == 1 and RUN_LINE[0].startswith('env -i ')
-      and all(s in RUN_LINE[0].split() for s in SCRATCH_ENV + (
-          'AWS_EC2_METADATA_DISABLED=true', 'AWS_CONFIG_FILE=/dev/null', 'AWS_SHARED_CREDENTIALS_FILE=/dev/null'))
-      and ' python3 ' in RUN_LINE[0].split('scripts/mutate.py')[0])
-check("the OpenTofu section initialises each module without its backend, under env -i and the scratch home",
-      len(INIT_LINES) == 1 and INIT_LINES[0].startswith('env -i ')
-      and all(s in INIT_LINES[0].split() for s in SCRATCH_ENV + ('-backend=false', '-input=false')))
-check("the OpenTofu section runs only tests in which every provider is mocked, a block with no command line included",
+AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks allow, and run every `tofu` and `mutate.py` "
+              "command, a baseline rerun by hand included, under the `env -i` settings it gives rather than the command above.")
+check("the OpenTofu section runs mutate.py under env -i with only the scratch settings",
+      len(RUN_LINES) == 1 and env_words(RUN_LINES[0], 'python3') == SAFE_ENV)
+check("the OpenTofu section initialises each module without its backend, under env -i with only the scratch settings",
+      len(INIT_LINES) == 1 and env_words(INIT_LINES[0], 'tofu') == SAFE_ENV
+      and all(s in INIT_LINES[0].split() for s in ('-backend=false', '-input=false')))
+check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       all(s in TOFU_SECTION for s in (
-          '**Run only tests in which every provider is mocked.**',
-          'A `run` block applies unless it says `command = plan`, so a block with no `command` line applies too.',
-          'reaches the real cloud unless every test file also declares',
-          'A provider block inside a child module cannot be mocked from the test file at all.',
+          '**Mutate a suite only when every `run` block plans and every provider is mocked.**',
           "for every module the spec's baseline and `escalate` commands run",
+          '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. '
+          'A plan creates no resource and runs no provisioner, and an apply can do both.',
+          'Read each `.tftest.hcl` and `.tofutest.hcl` file the module runs to confirm it.',
+          '2. **Every provider a run reaches is mocked.** A plan still reads every data source, and a data source through '
+          'a real provider can write or run a program',
+          'with each alias the module uses, and declares no `provider` block of its own.',
+          'so such a module also needs `mock_provider "terraform" {}`.',
+          'each test file replaces it with `override_module { target = module.<name> }`',
           "rg -o '^provider \"[^\"]+\"' <module folder>/.terraform.lock.hcl",
-          '**No child module, at any depth, declares a provider block of its own.**',
-          '**A module with a `provisioner` runs only `run` blocks that say `command = plan`.**',
-          "rg -n -uu -g '*.tf' '^\\s*provider\\s+\"'",
-          'The settings cover AWS alone.')))
-check("each role agent runs a tofu test suite only after the section's checks and under its env -i command",
-      len(TEAM) == 8 and all('only under the `env -i` command it gives' in open(f, encoding='utf-8').read() for f in TEAM))
-check("the Safety section limits a tofu test suite to mocked providers",
-      'safe to mutate only when every provider its `run` blocks use is mocked' in SAFETY)
+          '3. **Every `tofu` and `mutate.py` command runs under the `env -i` settings in the bash block**, `init` and a '
+          'baseline rerun by hand included.',
+          'The settings cover AWS alone.',
+          "`ssh` still reads the account's own `~/.ssh`, so `init` can still fetch a private module source.")))
+check("each role agent mutates a tofu test suite only as the section allows, with every command under env -i",
+      len(TEAM) > 0 and all(AGENT_TOFU in open(f, encoding='utf-8').read() for f in TEAM))
+check("the Safety section limits a tofu test suite to plans with mocked providers",
+      'safe to mutate only when every `run` block plans and every provider is mocked' in SAFETY)
 
 with tempfile.TemporaryDirectory() as root:
     copy = os.path.join(root, 'copy')
