@@ -13,12 +13,13 @@ section per check, and a closing `## not checked` section:
 
 1. `tree`: whether the merge's tree is the tree `git merge-tree --write-tree` builds from the two parents. A match
    with no file git could not merge means nothing was resolved or edited by hand. Each file git could not merge is
-   named as `conflict markers committed` where it holds a line that opens a conflict as git writes it, seven or
-   more `<` and a space at the start of the line, as `resolved by hand` where the merge differs from git's result in it, and as `git's result kept`
-   otherwise, such as a file one side changed and the other deleted. A file that already held such a line on
-   purpose, such as Markdown that quotes a conflict, reads as `conflict markers committed` too. Each other file the
-   merge commit changed is named as `changed in the merge`, such as a list renumbered by hand. Each needs reading
-   against both parents.
+   named as `conflict markers committed` where it holds a line that starts with seven or more `<` and a space, as
+   git opens a conflict at its default marker size or larger, as `resolved by hand` where the merge differs from
+   git's result in it, and as `git's result kept` otherwise, such as a file one side changed and the other deleted.
+   A marker size set below seven with the `conflict-marker-size` attribute is not read as a marker. A file that
+   already held such a line on purpose, such as Markdown that quotes a conflict, reads as `conflict markers
+   committed` too. Each other file the merge commit changed is named as `changed in the merge`, such as a list
+   renumbered by hand. Each needs reading against both parents.
 2. `removed tests`: what `removed_tests.py`, beside this script, prints for the range from the first parent to the
    merge, with each `--path` and `--calls` passed on to it. A name the base removed shows there too, so each one
    needs reading as that script's docstring says.
@@ -124,7 +125,7 @@ def tree_check(checkout, merge, ours, theirs):
 
 
 def markers(checkout, merge, path):
-    """Say whether the file at the merge holds a line that opens a conflict, as git writes it."""
+    """Say whether the file at the merge holds a line that opens a conflict at git's default marker size or larger."""
     code, text = git(checkout, "show", f"{merge}:{path}", ok=(0, 128))
     return not code and any(re.match(r"<{7,} ", line) for line in text.split("\n"))
 

@@ -385,6 +385,9 @@ with tempfile.TemporaryDirectory() as root:
     k_merged = git(kept, 'commit-tree', k_built, '-p', k_ours, '-p', k_theirs, '-m', 'm')
     code, out = run(kept, '--merge', k_merged)
     check('a modify and delete conflict kept as git keeps it is named', "- git's result kept: a.txt" in section(out, 'tree'))
+    check('a matching tree with a conflict names the count',
+          'matches git merge-tree of the two parents, which could not merge 1 file(s)' in section(out, 'tree')
+          and 'differs' not in section(out, 'tree'))
     check('a modify and delete conflict holds no markers, so it exits 0', code == 0 and 'markers committed' not in out)
 
     # A merge with a content conflict left marked, one resolved, and a modify and delete conflict kept.
@@ -400,7 +403,7 @@ with tempfile.TemporaryDirectory() as root:
     commit(mixed, {'a.txt': 'main\n', 'b.txt': 'main\n', 'c.txt': None, 'd.txt': None, 'e.txt': 'main\n'})
     git(mixed, 'checkout', '-q', 'topic')
     git(mixed, 'merge', '-q', '--no-edit', 'main', ok=True)
-    write(mixed, {'b.txt': 'both\n  <<<<<<< indented, not a marker\n<<<<<<<<no space, not a marker\n'})
+    write(mixed, {'b.txt': 'both\n  <<<<<<< indented, not a marker\n<<<<<<<<no space, not a marker\n<<<<<< six, not a marker\n'})
     os.remove(os.path.join(mixed, 'd.txt'))
     git(mixed, 'add', '-A')
     git(mixed, 'commit', '-q', '--no-edit')
