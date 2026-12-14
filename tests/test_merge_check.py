@@ -155,11 +155,12 @@ def numbers(text):
 
 # The list reader, on strings, for each Markdown form its docstring names.
 check('a ) delimiter is read', numbers('1) a\n3) b\n') == [[1, 3]])
-check('a tilde fence hides a list', numbers('~~~\n2. x\n~~~\n') == [])
+check('a tilde fence hides a list', numbers('~~~\n1. a\n3. b\n~~~\n') == [])
 check('a fence closes only on a fence as long', numbers('````\n```\n2. x\n````\n') == [])
 check('a heading inside an item does not end the list', numbers('1. a\n\n   ## inner\n2. b\n') == [[1, 2]])
 check('a bullet at the list\'s indent ends it', numbers('1. a\n- b\n2. c\n') == [[1], [2]])
 check('a line indented four past a paragraph is not an item', numbers('para\n\n    5. x\n') == [])
+check('a list of ones is fine', mc.bad_numbers([(1, 0, 1), (2, 0, 1), (3, 0, 1)]) is None)
 check('a list starting at 0 is fine', mc.bad_numbers([(1, 0, 0), (2, 0, 1), (3, 0, 2)]) is None)
 check('a list starting at 2 starts at 2', mc.bad_numbers([(1, 0, 2), (2, 0, 3)]) == 'starts at 2')
 check('extra spaces after a marker move the content column',
@@ -227,6 +228,10 @@ with tempfile.TemporaryDirectory() as root:
                           resolve={'a.txt': 'both\n'}, merge_edit={'b.txt': 'edited in the merge\n'})
     code, out = run(conflict)
     tree = section(out, 'tree')
+    escaped = repository(root, 'escaped', {'c\x1bd.txt': 'one\n', 'tests/test_a.py': TESTS}, {'c\x1bd.txt': 'branch\n'},
+                         {'c\x1bd.txt': 'main\n'}, resolve={'c\x1bd.txt': 'both\n'})
+    code2, out2 = run(escaped)
+    check('a conflicted file name is escaped', '- resolved by hand: c\\x1bd.txt' in out2 and '\x1b' not in out2)
     check('a conflict exits 0', code == 0)
     check('a hand resolution differs from merge-tree', 'differs from git merge-tree' in tree and '2 file(s)' in tree)
     check('a conflicted file is resolved by hand', '- resolved by hand: a.txt' in tree)
@@ -325,6 +330,16 @@ with tempfile.TemporaryDirectory() as root:
     check('diff prefixes set in config change nothing', '3 list(s) flagged in 4 Markdown file(s)' in lists)
     code, out = run(odd, '--base', 'topic^1')
     check('a --base that is not the second parent stops', code == 1 and 'is not the merge\'s second parent' in out)
+
+    # A split between one-item lists, and a bad list the branch added in a section the base did not touch.
+    side_base = '# S\n\n## D\n\n1. a\n\nmid\n\n\n\nend\n\n## B\n\nb\n'
+    sides = repository(root, 'sides', {'s.md': side_base, 'tests/test_a.py': TESTS},
+                       {'s.md': side_base.replace('1. a\n', '1. a branch\n').replace('b\n', 'b\n\n1. x\n3. y\n')},
+                       {'s.md': side_base.replace('end\n', 'end\n\n1. m\n')})
+    code, out = run(sides)
+    lists = section(out, 'numbered lists')
+    check('a split names a one-item list by its line', '- split s.md:5 under ## D: 2 numbered lists, at line 5, line 13' in lists)
+    check('a bad list in a section the base did not touch is not read', '## B' not in lists)
 
     # A merge that committed git's conflict markers as merge-tree writes them.
     marked = os.path.join(root, 'marked')
