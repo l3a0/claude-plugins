@@ -65,16 +65,40 @@ The runner does two things about it.
    a script that ends in `sys.exit(main())` would never reach a raise at its end. When the baseline
    still passes, the tests import that file from somewhere other than root, or never import it,
    and every mutant of it would read as survived. So the runner restores the file, prints a
-   `SETUP` line and a message, and stops with exit code 4 before any mutant runs. The message names
-   where the interpreter finds the module when that is outside root, which it works out without
-   importing the module, so no repository code runs outside the tests.
+   `SETUP` line and a message, and stops with exit code 4 before any mutant runs. `results.txt`
+   in `--out` holds the same lines. A setup run that times out or collects no tests stops with
+   that reason instead.
 
-The first covers a `src` layout and a package at root. A package elsewhere, such as under `lib/`,
-still imports from the checkout, and the setup mutant is what stops that run. Add the copy's
-folder to `PYTHONPATH` before the command, as in `PYTHONPATH=<copy>/lib`, since the runner keeps
-an inherited `PYTHONPATH` after its own entries. A baseline that legitimately never imports a
-mutated Python file, such as one whose tests only read it as text, takes `--no-setup`, at the
-price of this check. The setup mutants cost one baseline run per mutated Python file.
+When the interpreter finds the module outside root, the message names where, and says to put the
+copy's folder that holds its top package first on `PYTHONPATH`. That happens for a package outside `src` and
+root, such as one under `lib/`: run the command as `PYTHONPATH=<copy>/lib python3 ...`, since the
+runner keeps an inherited `PYTHONPATH` after its own entries. Passing `--no-setup` there would only
+hide the trap. The runner finds the module with the import system's finders and never imports
+it. It runs that search from `--out`, so a module in root or its `src` named like a standard library
+module cannot run in its place. A module in `--out` itself, or a `.pth` file or a `sitecustomize`
+on the interpreter's own path or on an inherited `PYTHONPATH`, still runs, as it does in the
+tests. The advice works for an editable install whose finder setuptools appends to
+`sys.meta_path`, behind `PYTHONPATH`. A finder put at the front would still win.
+
+When the module is not found outside root, the baseline never imports root's copy of the file.
+A baseline whose tests only read a mutated Python file as text takes `--no-setup`, at the price
+of this check for every file in the run, so such a file is best mutated in a spec of its own.
+
+The check has two limits.
+
+1. **It can pass when the tests still miss the copy.** A baseline that reads the file as text
+   fails on the raise line without importing anything. A test that starts a child process with
+   an emptied environment drops `PYTHONPATH`, so the child imports the checkout again while the
+   test's own import caught the raise.
+2. **It checks the baseline, not each mutant's selection.** A selection narrower than the
+   baseline can still miss the mutated function, which a hand-written mutant that must fail, such
+   as a `raise` at the top of the changed function, still shows.
+
+Putting root on `PYTHONPATH` has a price too. A module at root named like a library, such as a
+`secrets.py`, now shadows that library in every plain script test and in every Python process a
+test starts. Before, a script test saw only its own folder. A run this breaks fails safe: its
+baseline goes red and it stops with exit code 2. The setup mutants cost one baseline run per
+mutated Python file.
 
 ## Plain test scripts
 

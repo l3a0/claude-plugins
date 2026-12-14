@@ -45,8 +45,11 @@ A red baseline stops the run, because a baseline that already fails makes every 
 as caught. After a green baseline, each mutated ``.py`` file gets a setup mutant, a ``raise``
 on its first line, and the baseline must fail on it. When it does not, the tests import that
 file from outside root, or never import it, so the run stops with exit code 4 before any
-mutant runs, and names where the interpreter finds the module when that is outside root. It
-finds the module without importing it. ``--no-setup`` skips this. Survivors are re-run one at a time against ``escalate``. Mutants cannot share a
+mutant runs. When the interpreter finds the module outside root, the message names where and
+says to put the copy's folder first on ``PYTHONPATH``. It finds the module without importing
+it, from --out, so no module in root or its src runs, though one in --out or on an inherited
+``PYTHONPATH`` still can. A setup run that times out or collects no
+tests stops with its own reason. ``--no-setup`` skips this. Survivors are re-run one at a time against ``escalate``. Mutants cannot share a
 run, since two survivors applied together can mask each other and a failure cannot be
 attributed.
 
@@ -100,7 +103,8 @@ the baseline runs.
 Output: one line per mutant on stdout, ``results.jsonl`` and ``results.txt`` in --out, and
 ``cover_map.json`` when escalation was scoped. A red baseline stops the run with exit code 2 and
 writes only ``results.txt``. A setup mutant the baseline does not catch stops the run with
-exit code 4 and also writes only ``results.txt``. A map run that is not green exits with code 3.
+exit code 4 and writes only ``results.txt``, which then holds the BASE and SETUP lines and the reason.
+Each run first deletes a ``results.jsonl`` an earlier run left in --out. A map run that is not green exits with code 3.
 """
 
 from __future__ import annotations
@@ -374,11 +378,15 @@ def child_env(root: Path, **extra: str) -> dict:
 # import it is a SyntaxError, which fails the import all the same.
 SETUP_RAISE = "raise RuntimeError('fast-mutation setup mutant: this file was imported')\n"
 
-# Finds where the target interpreter would import a file's module from, without importing it,
-# so no code of the repository runs outside the tests. Prints [[name, origin], ...] for each
-# dotted name the file's path could carry, from the longest to the shortest.
+# Finds where the target interpreter would import a file's module from, without importing it.
+# It runs from --out with the inherited environment, so its own imports come before root and
+# root's src join the path, and a module there named like json cannot replace them. A module in
+# --out itself, or a .pth file or a sitecustomize on the interpreter's own path or an inherited
+# PYTHONPATH, still runs, as it does in the tests. argv: the file's path relative to root, then the folders the tests put first.
+# Prints [[name, origin], ...] for each dotted name the path could carry, longest first.
 FIND_ORIGIN = """
 import importlib.machinery, json, sys
+sys.path[0:0] = sys.argv[2:]
 parts = sys.argv[1][:-3].split('/')
 if parts[-1] == '__init__':
     parts = parts[:-1]
@@ -401,34 +409,37 @@ print(json.dumps(found))
 """
 
 
-def found_elsewhere(spec: dict, root: Path, rel: str) -> str:
-    """Where the tests' interpreter finds the module of ``rel`` outside root, or ''."""
+def found_elsewhere(spec: dict, root: Path, out: Path, rel: str) -> tuple[str, str] | None:
+    """The dotted name and origin where the tests' interpreter finds ``rel`` outside root."""
+    first = [str(p) for p in (root / "src", root) if p.is_dir()]
     try:
-        done = subprocess.run([interpreter(spec, root), "-c", FIND_ORIGIN, rel], cwd=root,
-                              capture_output=True, text=True, env=test_env(root), timeout=60)
+        done = subprocess.run([interpreter(spec, root), "-c", FIND_ORIGIN, rel, *first], cwd=out,
+                              capture_output=True, text=True, timeout=60)
         found = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return ""
+        return None
     for name, origin in found:
-        tail = os.sep + os.path.join(*name.split(".")) + ".py"
+        stem = os.sep + os.path.join(*name.split("."))
+        tails = (stem + ".py", stem + os.sep + "__init__.py")
         here = os.path.realpath(origin)
-        if not Path(here).is_relative_to(root) and (here.endswith(tail) or origin.endswith(tail)):
-            return f"Python finds {name} at {origin}, outside root. "
-    return ""
+        if not Path(here).is_relative_to(root) and (here.endswith(tails) or origin.endswith(tails)):
+            return name, origin
+    return None
 
 
-def setup_mutants(spec: dict, root: Path, files: list[str], restore) -> int:
-    """Check that the baseline imports root's copy of each mutated Python file. Returns 0 or 4.
+def setup_mutants(spec: dict, root: Path, out: Path, files: list[str], restore) -> list[str]:
+    """Check that the baseline imports root's copy of each mutated Python file.
 
     Each file gets one mutant that raises on its first line, and the baseline must fail on it. When it
     does not, the tests import that module from somewhere else, such as a checkout's editable
-    install, or never import it, and every mutant of the file would read as survived.
+    install, or never import it, and every mutant of the file would read as survived. Returns the
+    lines that say why the run stops, or an empty list when every file passed.
     """
     limit = spec.get("escalate_timeout", 2 * spec.get("timeout", 300)) if is_script(spec) else None
     for f in files:
         if not f.endswith(".py"):
             continue
-        setup = {"name": f"setup mutant of {f}", "file": f, "edits": []}
+        name = f"setup mutant of {f}"
         path = root / f
         text = path.read_bytes()
         if _clean_marker is not None:
@@ -438,16 +449,32 @@ def setup_mutants(spec: dict, root: Path, files: list[str], restore) -> int:
         result = run_tests(spec, root, spec["baseline"], timeout=limit)
         restore()
         if result["status"] == "red":
-            print(f"SETUP ok     {result['secs']!s:>7}  {setup['name']}", flush=True)
+            print(f"SETUP ok     {result['secs']!s:>7}  {name}", flush=True)
             continue
-        print(f"SETUP {result['status'].upper():6} {result['secs']!s:>7}  {setup['name']}", flush=True)
-        print(f"the baseline did not fail when {f} raised on its first line, so the tests do not run root's"
-              f" copy of it. {found_elsewhere(spec, root, f)}A checkout's editable install, run"
-              f" from an archive copy, does this. Every mutant of {f} would read as survived."
-              f" Point the baseline at tests that import {f} from root, or pass --no-setup."
-              f" Stopping.", flush=True)
-        return 4
-    return 0
+        line = f"SETUP {result['status'].upper():6} {result['secs']!s:>7}  {name}"
+        if result["status"] == "timeout":
+            why = (f"the baseline timed out with {f} raising on its first line, so the run cannot tell"
+                   f" whether the tests import root's copy of it. Raise the spec's timeout, or its"
+                   f" escalate_timeout where the script runner sets one, or pass --no-setup. Stopping.")
+        elif result["status"] == "no-tests":
+            why = f"the baseline collected no tests with {f} raising on its first line. Stopping."
+        elif (where := found_elsewhere(spec, root, out, f)):
+            module, origin = where
+            why = (f"the baseline did not fail when {f} raised on its first line, because Python"
+                   f" finds {module} at {origin}, outside root. A checkout's editable install, run"
+                   f" from an archive copy, does this. Put the copy's folder that holds the package"
+                   f" {module.split('.')[0]} first on PYTHONPATH before the command. --no-setup would only hide this, and"
+                   f" every mutant of {f} would read as survived. Stopping.")
+        else:
+            why = (f"the baseline did not fail when {f} raised on its first line, so no test it runs"
+                   f" imports root's copy of {f}. The tests may never import it, read it only as"
+                   f" text, or import it from outside root where the runner cannot find it. Point"
+                   f" the baseline at tests that import {f} from root, or pass --no-setup if the"
+                   f" tests only read it as text. Stopping.")
+        print(line, flush=True)
+        print(why, flush=True)
+        return [line, why]
+    return []
 
 
 _SPANS: dict = {}
@@ -737,6 +764,8 @@ def main() -> int:
         signal.signal(sig, exit_on_signal)
 
     print(f"out {out}", flush=True)
+    # A results.jsonl from an earlier run would sit beside the results.txt of a run that stops early.
+    (out / "results.jsonl").unlink(missing_ok=True)
     clear_pycache(root)
     base = run_tests(spec, root, spec["baseline"],
                      timeout=spec.get("escalate_timeout", 2 * spec.get("timeout", 300))
@@ -751,8 +780,9 @@ def main() -> int:
 
     survivors = []
     try:
-        if not opts.no_setup and setup_mutants(spec, root, files, restore):
-            (out / "results.txt").write_text(line + "\n")
+        stop = [] if opts.no_setup else setup_mutants(spec, root, out, files, restore)
+        if stop:
+            (out / "results.txt").write_text("\n".join([line, *stop]) + "\n")
             return 4
         for m in mutants:
             why = apply(root, m)
