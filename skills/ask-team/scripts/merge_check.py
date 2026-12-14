@@ -12,11 +12,13 @@ reads the commits rather than the working tree and changes nothing. It prints a 
 section per check, and a closing `## not checked` section:
 
 1. `tree`: whether the merge's tree is the tree `git merge-tree --write-tree` builds from the two parents. A match
-   means git resolved every file and nothing was edited by hand, unless git could not merge a file. Then each such
-   file is named, as `conflict markers committed` where it holds a line that opens a conflict, as git writes it,
-   and as `git's result kept` otherwise, such as a file one side changed and the other deleted. Otherwise it names each file git
-   could not merge, as `resolved by hand`, and each other file the merge commit changed, as `changed in the
-   merge`, such as a list renumbered by hand. Both need reading against each parent.
+   with no file git could not merge means nothing was resolved or edited by hand. Each file git could not merge is
+   named as `conflict markers committed` where it holds a line that opens a conflict as git writes it, seven or
+   more `<` and a space at the start of the line, as `resolved by hand` where the merge differs from git's result in it, and as `git's result kept`
+   otherwise, such as a file one side changed and the other deleted. A file that already held such a line on
+   purpose, such as Markdown that quotes a conflict, reads as `conflict markers committed` too. Each other file the
+   merge commit changed is named as `changed in the merge`, such as a list renumbered by hand. Each needs reading
+   against both parents.
 2. `removed tests`: what `removed_tests.py`, beside this script, prints for the range from the first parent to the
    merge, with each `--path` and `--calls` passed on to it. A name the base removed shows there too, so each one
    needs reading as that script's docstring says.
@@ -92,37 +94,39 @@ def rev(checkout, name):
 
 
 def tree_check(checkout, merge, ours, theirs):
+    """Print the `tree` section, and return False when the merge holds git's conflict markers."""
     print("## tree")
     code, out = git(checkout, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", ours, theirs,
                     ok=(0, 1))
     parts = names(out)
     built, conflicted = parts[0], sorted(set(parts[1:]))
     actual = git(checkout, "rev-parse", f"{merge}^{{tree}}")[1].strip()
-    if built == actual and code:
-        marked = [path for path in conflicted if markers(checkout, merge, path)]
-        print("matches git merge-tree of the two parents, which could not merge "
-              f"{len(conflicted)} file(s), so the merge kept git's own result for each; read each against both parents")
-        for path in conflicted:
-            kind = "conflict markers committed" if path in marked else "git's result kept"
-            print(f"- {kind}: {plain(path)}")
-        return not marked
-    if built == actual:
+    marked = [path for path in conflicted if markers(checkout, merge, path)]
+    differ = [] if built == actual else names(
+        git(checkout, "diff", "--name-only", "-z", "--no-renames", built, actual)[1])
+    if built == actual and not conflicted:
         print("matches git merge-tree of the two parents: nothing was resolved or edited by hand")
         return True
-    differ = names(git(checkout, "diff", "--name-only", "-z", "--no-renames", built, actual)[1])
-    print(f"differs from git merge-tree of the two parents in {len(differ)} file(s); read each against both parents")
+    if built == actual:
+        print(f"matches git merge-tree of the two parents, which could not merge {len(conflicted)} file(s); "
+              "read each against both parents")
+    else:
+        print(f"differs from git merge-tree of the two parents in {len(differ)} file(s); read each against both "
+              "parents")
     for path in conflicted:
-        print(f"- resolved by hand: {plain(path)}")
+        kind = ("conflict markers committed" if path in marked else
+                "resolved by hand" if path in differ else "git's result kept")
+        print(f"- {kind}: {plain(path)}")
     for path in differ:
         if path not in conflicted:
             print(f"- changed in the merge: {plain(path)}")
-    return True
+    return not marked
 
 
 def markers(checkout, merge, path):
     """Say whether the file at the merge holds a line that opens a conflict, as git writes it."""
     code, text = git(checkout, "show", f"{merge}:{path}", ok=(0, 128))
-    return not code and any(line.startswith("<<<<<<< ") for line in text.split("\n"))
+    return not code and any(re.match(r"<{7,} ", line) for line in text.split("\n"))
 
 
 def removed_tests(checkout, ours, merge, paths, functions):

@@ -176,7 +176,7 @@ Before writing a fix, name the cause, and fix that rather than the form the lens
    python3 <this skill>/scripts/removed_text.py <checkout>=<anchor>..<new commit> <companion checkout>=<anchor>..<new commit>
    ```
 
-   For a round after a merge of the base, the range starts at the merge rather than the anchor, so it holds only the fix on top of the merge, because the merge's own range holds every cut the base made. With no fix on top of the merge, the script does not run.
+   For a round after a merge of the base, this script reads two ranges rather than one from the anchor, because the merge's own range holds every cut the base made. The first runs from the anchor to the merge's first parent, where a fix was committed before the merge. The second runs from the merge to the fix on top of it. A range with no commit in it is skipped. `removed_tests.py` below keeps the range from the anchor, so a test the base removed shows there, as that paragraph says.
 
    Run over the fixes of l3a0/ithildin-runtime PR #51's round 10, it shows a sentence cut from the design and still in the plugin's risk engineer, which round 11 raised as a must-fix. Run over round 13's, it prints the words on working orders that the comment left out, which round 14 raised.
 
@@ -283,7 +283,7 @@ A branch kept current while its base moves takes a round after every merge, as s
 
    `--base` stops the run unless the base is the merge's second parent. The script prints a line naming the commits, five sections, and a closing `## not checked` section that names what it cannot catch.
 
-   1. `tree` says whether the merge's tree is the one `git merge-tree --write-tree` builds from its two parents. A match means nothing was resolved or edited by hand, unless it names a file git could not merge: one whose conflict markers the merge committed, which stops the run, or one where the merge kept git's own result.
+   1. `tree` says whether the merge's tree is the one `git merge-tree --write-tree` builds from its two parents. A match means nothing was resolved or edited by hand, unless it names a file git could not merge: one whose conflict markers the merge committed, which makes the script exit 1 after its report, one resolved by hand, or one where the merge kept git's own result.
    2. `removed tests` is `removed_tests.py`'s report from the branch's last head to the merge.
    3. `both sides` lists each file both sides changed.
    4. `terms` lists each line `main` added that holds a term.

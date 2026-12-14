@@ -387,6 +387,32 @@ with tempfile.TemporaryDirectory() as root:
     check('a modify and delete conflict kept as git keeps it is named', "- git's result kept: a.txt" in section(out, 'tree'))
     check('a modify and delete conflict holds no markers, so it exits 0', code == 0 and 'markers committed' not in out)
 
+    # A merge with a content conflict left marked, one resolved, and a modify and delete conflict kept.
+    mixed = os.path.join(root, 'mixed')
+    os.mkdir(mixed)
+    git(mixed, 'init', '-q', '-b', 'main')
+    commit(mixed, {'a.txt': 'one\n', 'b.txt': 'one\n', 'c.txt': 'one\n', 'd.txt': 'one\n', 'e.txt': 'one\n',
+                   '.gitattributes': 'e.txt conflict-marker-size=10\n', 'tests/test_a.py': TESTS})
+    git(mixed, 'checkout', '-q', '-b', 'topic')
+    commit(mixed, {'a.txt': 'branch\n', 'b.txt': 'branch\n', 'c.txt': 'branch\n', 'd.txt': 'branch\n',
+                   'e.txt': 'branch\n'})
+    git(mixed, 'checkout', '-q', 'main')
+    commit(mixed, {'a.txt': 'main\n', 'b.txt': 'main\n', 'c.txt': None, 'd.txt': None, 'e.txt': 'main\n'})
+    git(mixed, 'checkout', '-q', 'topic')
+    git(mixed, 'merge', '-q', '--no-edit', 'main', ok=True)
+    write(mixed, {'b.txt': 'both\n  <<<<<<< indented, not a marker\n<<<<<<<<no space, not a marker\n'})
+    os.remove(os.path.join(mixed, 'd.txt'))
+    git(mixed, 'add', '-A')
+    git(mixed, 'commit', '-q', '--no-edit')
+    code, out = run(mixed)
+    tree = section(out, 'tree')
+    check('a marked file beside resolved ones is named', '- conflict markers committed: a.txt' in tree)
+    check('a resolved file beside a marked one is resolved by hand', '- resolved by hand: b.txt' in tree)
+    check('a kept file beside a marked one keeps its label', "- git's result kept: c.txt" in tree)
+    check('a conflicted file the merge deleted is resolved by hand', '- resolved by hand: d.txt' in tree)
+    check('a marker of a wider size is still a marker', '- conflict markers committed: e.txt' in tree)
+    check('a marked file beside resolved ones exits 1', code == 1 and '## not checked' in out)
+
     # A merge that committed git's conflict markers as merge-tree writes them.
     marked = os.path.join(root, 'marked')
     os.mkdir(marked)
