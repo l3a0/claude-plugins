@@ -2,17 +2,20 @@
 """Check a merge of the base branch into a branch under review, before it is pushed, in one call.
 
 Usage:
-    merge_check.py [--checkout DIR] [--merge COMMIT] [--term TEXT ...] [--path DIR ...] [--calls NAME ...]
+    merge_check.py [--checkout DIR] [--merge COMMIT] [--base REF] [--term TEXT ...] [--path DIR ...] [--calls NAME ...]
 
 A branch kept current by merging its base takes a review round after every merge, and the same checks each time.
 This script runs five of them on one merge commit, HEAD by default, whose first parent is the branch's last head and
-whose second is the base it merged, such as `origin/main`. It reads the commits rather than the working tree, changes
-nothing, and prints one section per check:
+whose second is the base it merged, such as `origin/main`. `--base` names that base, and the run stops unless it is
+the second parent, which catches a merge made the other way round and a base that moved after the merge. The script
+reads the commits rather than the working tree and changes nothing. It prints a line naming the commits, one
+section per check, and a closing `## not checked` section:
 
 1. `tree`: whether the merge's tree is the tree `git merge-tree --write-tree` builds from the two parents. A match
-   means git resolved every file and nothing was edited by hand. Otherwise it names each file git could not merge,
-   as `resolved by hand`, and each other file the merge commit changed, as `changed in the merge`, such as a list
-   renumbered by hand. Both need reading against each parent.
+   means git resolved every file and nothing was edited by hand, unless git could not merge a file, when the match
+   means the merge committed git's conflict markers, and each such file is named. Otherwise it names each file git
+   could not merge, as `resolved by hand`, and each other file the merge commit changed, as `changed in the
+   merge`, such as a list renumbered by hand. Both need reading against each parent.
 2. `removed tests`: what `removed_tests.py`, beside this script, prints for the range from the first parent to the
    merge, with each `--path` and `--calls` passed on to it. A name the base removed shows there too, so each one
    needs reading as that script's docstring says.
@@ -20,31 +23,35 @@ nothing, and prints one section per check:
    of such a file can still join two edits that contradict each other.
 4. `terms`: each line the base added since that common commit that holds a `--term`, matched as plain text with case
    ignored, with its file and its line number in the base. A line longer than 160 characters is cut to the part
-   around the first term it holds. Pass the names, phrases and numbers the branch changed,
-   so a line the base wrote against the old behaviour shows up.
+   around the first term it holds. Pass the names, phrases and numbers the branch changed, so a line the base wrote
+   against the old behaviour shows up.
 5. `numbered lists`: in each Markdown file the merge changed on the branch, the script reads each heading's section
-   where the merge added or changed a line for numbered lists outside code fences. A `restart` line names a list that starts at a number
-   other than 0 or 1, or whose numbers do not each rise by one, unless every item is numbered 1. The second kind
-   fails markdownlint's MD029 rule, which checks the numbers of an ordered list, and the first usually means a list
-   that continues one above it. A `split` line names a section that holds two or more numbered lists starting at
-   the left margin, where one of them holds a line the base brought and another a line the branch brought. Two
-   lists under one heading can be meant, so a `split` needs reading. It is how two sides' entries under one date show up after a clean merge, when
-   each side numbered its own entries after the ones it knew of.
+   where the merge added or changed a line, and checks the numbered lists there that hold a line either side
+   brought. A `restart` line names such a list that starts at a number other than 0 or 1, or whose numbers do not
+   each rise by one, unless every item is numbered 1. The second kind fails markdownlint's MD029 rule, which checks
+   the numbers of an ordered list, and the first usually means a list that continues one above it. A `split` line
+   names a section that holds two or more numbered lists starting at the left margin, where one of them holds a
+   line the base brought and another a line the branch brought. Two lists under one heading can be meant, so a
+   `split` needs reading. It is how two sides' entries under one date show up after a clean merge, when each side
+   numbered its own entries after the ones it knew of.
 
 What it does not catch is stated rather than left to be found. It reads no meaning, so a sentence the base wrote
 that is now false, such as one that still calls the branch's change unbuilt or in progress, shows only where it
 holds a term passed in. A contradiction between two files that only one side changed, a count that one side moved
 and the other quotes, and a test that still passes but no longer means what it claims all need reading. Its list
-reader follows CommonMark's common forms, numbers followed by `.` or `)`, items indented under items, blank lines
-inside a list, lines that continue a paragraph without indent, and fences of backticks or tildes, and it does not
-read HTML blocks, block quotes, or a list inside a block quote. It reads a section from one heading to the next of
-any level, and a heading counts only when it starts with `#`, so a heading underlined with `=` or `-` does not
-start a section. It needs git 2.38 or later, for `merge-tree --write-tree`.
+reader follows CommonMark's common forms: numbers followed by `.` or `)`, items indented under items, blank lines
+inside a list, lines that continue a paragraph without indent, a numbered line inside a paragraph, which starts a
+list only when its number is 1, fences of three or more backticks or tildes indented at most three spaces, and CRLF
+line endings. It does not read HTML blocks, block quotes, a list inside a block quote, or tabs, so a marker followed
+by a tab is not an item. It reads a section from one heading to the next of any level, and a heading counts only
+when it starts with `#`, so a heading underlined with `=` or `-` does not start a section. It needs git 2.38 or
+later, for `merge-tree --write-tree`.
 
-It exits 0 after printing, whatever it found. It exits 1 when a git command fails, when the merge does not have
-exactly two parents, or when `removed_tests.py` fails or reports a file it could not read, because a list it could
-not finish would read as nothing removed. Text from the repository is printed with each character that cannot be
-printed escaped, so no file name or line can rewrite the report on a terminal.
+It exits 0 after printing, whatever it found, apart from three cases that exit 1 after the report: the merge holds
+git's conflict markers, `removed_tests.py` fails, or it reports a file it could not read, because a list it could
+not finish would read as nothing removed. It exits 1 at once when a git command fails, when the merge does not have
+exactly two parents, or when `--base` is not its second parent. Text from the repository is printed with each
+character that cannot be printed escaped, so no file name or line can rewrite the report on a terminal.
 """
 
 import argparse
@@ -55,7 +62,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REMOVED_TESTS = os.path.join(HERE, "removed_tests.py")
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 ITEM = re.compile(r"^( *)(?:(\d{1,9})([.)])|[-*+])( +|$)")
 FENCE = re.compile(r"^ *(`{3,}|~{3,})")
 WIDTH = 160
@@ -63,7 +70,8 @@ HEADING = re.compile(r"^ {0,3}#{1,6}(?: |$)")
 
 
 def git(checkout, *args, ok=(0,)):
-    done = subprocess.run(["git", "-C", checkout, "-c", "core.quotepath=off", *args], capture_output=True)
+    done = subprocess.run(["git", "-C", checkout, "-c", "core.quotepath=off", *args], capture_output=True,
+                          env=dict(os.environ, GIT_LITERAL_PATHSPECS="1"))
     if done.returncode not in ok:
         sys.exit(f"git {' '.join(args)} failed in {checkout}: {done.stderr.decode(errors='replace').strip()}")
     return done.returncode, done.stdout.decode(errors="replace")
@@ -89,9 +97,15 @@ def tree_check(checkout, merge, ours, theirs):
     parts = names(out)
     built, conflicted = parts[0], sorted(set(parts[1:]))
     actual = git(checkout, "rev-parse", f"{merge}^{{tree}}")[1].strip()
+    if built == actual and code:
+        print("matches git merge-tree of the two parents, which could not merge these files, so the merge holds "
+              "git's conflict markers")
+        for path in conflicted:
+            print(f"- conflict markers committed: {plain(path)}")
+        return False
     if built == actual:
         print("matches git merge-tree of the two parents: nothing was resolved or edited by hand")
-        return
+        return True
     differ = names(git(checkout, "diff", "--name-only", "-z", "--no-renames", built, actual)[1])
     print(f"differs from git merge-tree of the two parents in {len(differ)} file(s); read each against both parents")
     for path in conflicted:
@@ -99,6 +113,7 @@ def tree_check(checkout, merge, ours, theirs):
     for path in differ:
         if path not in conflicted:
             print(f"- changed in the merge: {plain(path)}")
+    return True
 
 
 def removed_tests(checkout, ours, merge, paths, functions):
@@ -129,19 +144,35 @@ def both_sides(checkout, base, ours, theirs):
         print(f"- {plain(path)}")
 
 
-def added_lines(checkout, a, b, paths=()):
-    """Yield (file, line number in b, text) for each line b adds over a."""
-    out = git(checkout, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", a, b, "--", *paths)[1]
-    path, number = None, 0
-    for line in out.split("\n"):
-        if line.startswith("+++ "):
-            path = None if line == "+++ /dev/null" else line[6:] if line.startswith("+++ b/") else line[4:]
-        elif line.startswith("@@"):
-            m = HUNK.match(line)
-            number = int(m.group(1)) if m else 0
-        elif line.startswith("+") and path is not None:
-            yield path, number, line[1:]
-            number += 1
+def added_lines(checkout, a, b, paths=None):
+    """Yield (file, line number in b, text) for each line b adds over a.
+
+    Each file is diffed on its own, named from `--name-only -z`, and each hunk is read by the line counts in its
+    header. So no file name is read back from a diff header, which git quotes, prefixes or ends with a tab, and an
+    added line that itself starts with `++ ` is still a line.
+    """
+    for path in sorted(changed(checkout, a, b) if paths is None else paths):
+        out = git(checkout, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", a, b, "--", path)[1]
+        lines = out.split("\n")
+        at = 0
+        while at < len(lines):
+            m = HUNK.match(lines[at])
+            at += 1
+            if not m:
+                continue
+            number, left = int(m.group(3)), (int(m.group(2)) if m.group(2) is not None else 1)
+            right = int(m.group(4)) if m.group(4) is not None else 1
+            while (left or right) and at < len(lines):
+                line = lines[at]
+                at += 1
+                if line.startswith("-"):
+                    left -= 1
+                elif line.startswith("+"):
+                    yield path, number, line[1:]
+                    number += 1
+                    right -= 1
+                elif line.startswith("\\"):
+                    continue
 
 
 def terms(checkout, base, theirs, wanted):
@@ -185,6 +216,7 @@ def lists(text):
                 found.append(entry[3])
 
     for number, line in enumerate(text.split("\n"), 1):
+        line = line[:-1] if line.endswith("\r") else line
         if fence:
             if re.match(r"^ *" + re.escape(fence[0]) + "{" + str(len(fence)) + r",} *$", line):
                 fence = None
@@ -199,6 +231,8 @@ def lists(text):
             heading, start, found, after_text = line.strip(), number, [], False
             continue
         m = ITEM.match(line)
+        if m and m.group(2) and int(m.group(2)) != 1 and after_text and (not stack or indent >= stack[-1][1]):
+            m = None  # CommonMark: a numbered item interrupts a paragraph only when it starts at 1
         if m and indent < (stack[-1][1] + 4 if stack else 4):
             delimiter = m.group(3) if m.group(2) else "bullet"
             content = indent + len(m.group(2) or "") + 1 + len(m.group(4) or " ")
@@ -214,6 +248,8 @@ def lists(text):
             after_text = True
             continue
         opens = FENCE.match(line)
+        if opens and indent - (stack[-1][1] if stack and indent >= stack[-1][1] else 0) > 3:
+            opens = None  # indented four or more: code, not a fence
         while stack and indent < stack[-1][1] and (opens or not after_text):
             close(len(stack) - 1)
         if opens:
@@ -259,6 +295,8 @@ def numbered_lists(checkout, ours, theirs, merge):
                 continue
             found = sorted(found)
             for items in found:
+                if not any(items[0][0] <= n <= items[-1][0] for n in base_lines | branch_lines):
+                    continue
                 why = bad_numbers(items)
                 if why:
                     flagged += 1
@@ -278,6 +316,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkout", default=".", help="the branch's checkout (default: the current folder)")
     parser.add_argument("--merge", default="HEAD", help="the merge commit to check (default: HEAD)")
+    parser.add_argument("--base", help="the base the merge brought in, such as origin/main; the run stops unless it "
+                        "is the merge's second parent")
     parser.add_argument("--term", action="append", default=[], help="text to find in the base's added lines")
     parser.add_argument("--path", action="append", default=[], help="passed to removed_tests.py, repeatable")
     parser.add_argument("--calls", action="append", default=[], metavar="NAME",
@@ -291,10 +331,13 @@ def main():
     if len(parents) != 2:
         sys.exit(f"{args.merge} has {len(parents)} parent(s), so it is not a merge of two commits")
     ours, theirs = parents
+    if args.base is not None and rev(checkout, args.base) != theirs:
+        sys.exit(f"{args.base} is not the merge's second parent {theirs[:12]}, so the parents are not the branch's "
+                 f"last head and then the base, or the base moved after the merge")
     base = git(checkout, "merge-base", ours, theirs)[1].strip()
     print(f"merge {merge[:12]} of the base {theirs[:12]} into the branch's last head {ours[:12]}, "
           f"from their common commit {base[:12]}")
-    tree_check(checkout, merge, ours, theirs)
+    clean_tree = tree_check(checkout, merge, ours, theirs)
     finished = removed_tests(checkout, ours, merge, args.path, args.calls)
     both_sides(checkout, base, ours, theirs)
     terms(checkout, base, theirs, args.term)
@@ -304,6 +347,8 @@ def main():
           "and counts one side moved: read the files under both sides and the hits under terms")
     if not finished:
         sys.exit("removed_tests.py did not finish cleanly, so the removed tests above may be incomplete")
+    if not clean_tree:
+        sys.exit("the merge holds git's conflict markers")
 
 
 if __name__ == "__main__":

@@ -272,24 +272,24 @@ A branch kept current while its base moves takes a round after every merge, as s
 
 `scripts/merge_check.py` runs the checks that need no judgement in one call, on the merge commit before it is pushed. Its docstring says what each one reads and what it cannot catch.
 
-1. **Merge.** Run `git fetch origin` and `git merge origin/main`, and resolve any conflict as step 5's paragraph on merging says, never by replacing a whole hunk.
+1. **Merge.** Run `git fetch origin` and merge the pull request's base, which `gh pr view <n> --json baseRefName` names, such as `git merge origin/main`, and resolve any conflict as step 5's paragraph on merging says, never by replacing a whole hunk.
 2. **Run the script** on the merge, with a `--term` for each name, phrase or number the branch changed, and for words that describe the branch's own change as unfinished, such as "in progress". In a repository whose tests are plain `check` scripts, pass `--calls check` and a `--path` for each folder of them, as step 5 says for `removed_tests.py`.
 
    ```bash
-   python3 <this skill>/scripts/merge_check.py --checkout <checkout> --term "<a name the branch changed>" --term "in progress"
+   python3 <this skill>/scripts/merge_check.py --checkout <checkout> --base origin/main --term "<a name the branch changed>" --term "in progress"
    ```
 
-   It prints five sections.
+   `--base` stops the run unless the base is the merge's second parent. The script prints a line naming the commits, five sections, and a closing `## not checked` section that names what it cannot catch.
 
-   1. `tree` says whether the merge's tree is the one `git merge-tree --write-tree` builds from its two parents. A match means nothing was resolved or edited by hand.
+   1. `tree` says whether the merge's tree is the one `git merge-tree --write-tree` builds from its two parents. A match means nothing was resolved or edited by hand, unless it names a file whose conflict markers the merge committed.
    2. `removed tests` is `removed_tests.py`'s report from the branch's last head to the merge.
    3. `both sides` lists each file both sides changed.
    4. `terms` lists each line `main` added that holds a term.
-   5. `numbered lists` flags a list whose numbers restart or skip, in a section the merge changed, as a `restart`. It flags a section where `main`'s lines and the branch's sit in separate numbered lists as a `split`.
+   5. `numbered lists` flags a list that holds a line either side brought, in a section the merge changed, whose numbers restart or skip, as a `restart`. It flags a section where `main`'s lines and the branch's sit in separate numbered lists as a `split`.
 3. **Read what it printed.** Read each file `tree` names against both parents with `git diff <merge>^1 <merge>` and `git diff <merge>^2 <merge>`, each removed test as step 5 says, each file under `both sides`, and each term hit for a sentence the merge made false. Fix each `restart` and each `split` that was not meant, in a commit on top of the merge. The script reads no meaning. So a false sentence that holds no term, a contradiction between two files only one side changed, and a count one side moved that the other quotes stay for this read and for the lens.
-4. **Push.** Run the tests a fix added or changed and any check CI does not run, as step 5's item 4 says, then push, and check that the remote branch holds `HEAD` with `git ls-remote origin <branch>`.
-5. **Run one lens on the merge.** Write the brief with `brief_anchors.py --next`, naming the merge or the fix on top of it as the head, with `--reads` naming the merge, the files the script named and what step 3 found. The lens reads the merge against each parent in those files. Seat a role as well where a file it named sits on that role's path, as step 2 says. Post the round's comment, its cost and its revision line with `scripts/review_post.py`, as steps 7 and 8 say.
-6. **Watch CI once.** Run one `gh pr checks <n> --watch` on the pushed head. Then fetch and check that `origin/main` is still the merge's second parent. Where `main` moved, start again at item 1 rather than closing the review.
-7. **Close the review.** Once CI passed and the round found nothing to push, post the comment whose whole first line is `## Review complete`, naming the head, as step 6 says.
+4. **Push.** Run the tests a fix added or changed and any check CI does not run, as step 5's item 4 says. `removed_text.py` does not run over the merge itself, whose range holds the base's own cuts, and runs over a fix committed on top of it, as step 5's item 5 says. Then push, and check that the remote branch holds `HEAD` with `git ls-remote origin <branch>`.
+5. **Run the round.** Write the brief with `brief_anchors.py --next`, naming the merge or the fix on top of it as the head, with `--reads` naming the merge, the files the script named and what step 3 found. Seat it as step 2 says for a later round and step 6 for a small one: at least one lens that reads the merge against each parent in those files, the risk engineer unless the brief's line on irreversible actions says none, and each role whose path a file the script named sits on. Post the round's comment under the round heading `## Review, round <N>`, its cost and its revision line with `scripts/review_post.py`, as steps 7 and 8 say.
+6. **Watch CI once.** Run one `gh pr checks <n> --watch` on the pushed head. Where the repository's rules ask that a branch hold the current base before it is handed over, fetch and run the script again with `--base origin/main`, which stops when the base moved. Then start again at item 1 rather than closing the review.
+7. **Close the review.** Once every check passed and the round found nothing to push, post the separate closing comment step 6 describes, whose whole first line is `## Review complete`, naming the head.
 
-Run on the seven merges of `main` into that branch, the script flags the list that ran 1 to 5 and then 4 to 6 as `goes from 5 to 4`, and the term "in progress" finds the three lines that merge brought holding it. The price is one lens for each merge. The script reads no meaning, so a sentence a merge made false shows to it only through a term, and to a reader without one.
+Run on the seven merges of `main` into that branch, the script flags the list that ran 1 to 5 and then 4 to 6 as `goes from 5 to 4`, and the term "in progress" finds the three lines that merge brought holding it. The price is at least one lens for each merge, and the risk engineer where the subject has a path to an irreversible action. The script reads no meaning, so a sentence a merge made false shows to it only through a term, and to a reader without one.

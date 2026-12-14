@@ -7,12 +7,16 @@ Each repository has a base branch, `main`, and a branch under review, `topic`, t
 numbered-list check exists for is built from the one that failed markdownlint on l3a0/ithildin-runtime PR #694: a
 clean merge left two numbered lists under one date in a Decisions section, the base's starting at 4.
 """
-import os, subprocess, sys, tempfile
+import importlib.util, os, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'merge_check.py')
 
 failures = 0
+
+spec = importlib.util.spec_from_file_location('merge_check', SCRIPT)
+mc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mc)
 
 
 def check(name, cond):
@@ -143,6 +147,34 @@ GUIDE = '''# Guide
 Body.
 '''
 
+
+def numbers(text):
+    """Return each numbered list lists() finds, as its numbers, in the order of its first line."""
+    return [[n for _, _, n in items] for _, _, found in mc.lists(text) for items in sorted(found)]
+
+
+# The list reader, on strings, for each Markdown form its docstring names.
+check('a ) delimiter is read', numbers('1) a\n3) b\n') == [[1, 3]])
+check('a tilde fence hides a list', numbers('~~~\n2. x\n~~~\n') == [])
+check('a fence closes only on a fence as long', numbers('````\n```\n2. x\n````\n') == [])
+check('a heading inside an item does not end the list', numbers('1. a\n\n   ## inner\n2. b\n') == [[1, 2]])
+check('a bullet at the list\'s indent ends it', numbers('1. a\n- b\n2. c\n') == [[1], [2]])
+check('a line indented four past a paragraph is not an item', numbers('para\n\n    5. x\n') == [])
+check('a list starting at 0 is fine', mc.bad_numbers([(1, 0, 0), (2, 0, 1), (3, 0, 2)]) is None)
+check('a list starting at 2 starts at 2', mc.bad_numbers([(1, 0, 2), (2, 0, 3)]) == 'starts at 2')
+check('extra spaces after a marker move the content column',
+      numbers('1.    a\n   2. b\n') == [[1, 2]])
+check('CRLF closes a fence', numbers('# H\r\n\r\n```\r\ncode\r\n```\r\n\r\n1. a\r\n3. b\r\n') == [[1, 3]])
+check('a numbered line inside a paragraph is text', numbers('The owner ruled in\n2026. Then more.\n') == [])
+check('a numbered line that wraps inside an item is text', numbers('8. an order apart from item\n   9. more\n') == [[8]])
+check('a paragraph line numbered 1 still starts a list', numbers('text\n1. a\n2. b\n') == [[1, 2]])
+check('a fence indented four is code', numbers('# H\n\n    ```\n1. a\n3. b\n') == [[1, 3]])
+try:
+    mc.git(os.path.join(HERE, 'no-such-folder'), 'status')
+    check('a failed git command stops', False)
+except SystemExit as e:
+    check('a failed git command stops', 'failed in' in str(e))
+
 with tempfile.TemporaryDirectory() as root:
     # A clean merge: the base removes a test and a check, adds a line holding a term, and changes a file the
     # branch also changed. The Decisions section ends up with two numbered lists under one date.
@@ -267,12 +299,56 @@ with tempfile.TemporaryDirectory() as root:
     code, out = run(octopus)
     check('a merge of three parents stops', code == 1 and 'has 3 parent(s), so it is not a merge' in out)
 
+    # A base list the merge touched next to one it did not: only the touched one is read.
+    near_base = '# N\n\n## Steps\n\n5. kept on purpose\n6. as is\n\nmiddle\n\n\n\n1. a\n'
+    near = repository(root, 'near', {'n.md': near_base, 'tests/test_a.py': TESTS, 'o.md': '# O\n'},
+                      {'o.md': '# O\n\nb\n'}, {'n.md': near_base.replace('1. a\n', '1. a\n3. c\n')})
+    code, out = run(near)
+    lists = section(out, 'numbered lists')
+    check('a list the merge did not touch is not read', 'starts at 5' not in lists)
+    check('a touched list beside it is read', '- restart n.md:12 under ## Steps: a list goes from 1 to 3 at line 13' in lists)
+
+    # File names and lines a diff header would garble, a deleted file, a .markdown file, and --base.
+    odd_base = {'a b.md': '# A\n\n1. a\n\n\n\nend\n', 'del.md': '# D\n', 'x.markdown': '# X\n\n1. a\n',
+                'z.md': '# Z\n\n1. a\n', 'tests/test_a.py': TESTS, 'o.txt': 'o\n'}
+    odd = repository(root, 'odd', odd_base, {'o.txt': 'branch\n'},
+                     {'a b.md': '# A\n\n1. a\n3. b\n\n\n\nend\n', 'del.md': None,
+                      'x.markdown': '# X\n\n1. a\n4. b\n', 'z.md': '# Z\n\n1. a\n++ in progress\n3. c\n'})
+    git(odd, 'config', 'diff.dstPrefix', 'new/')
+    git(odd, 'config', 'diff.srcPrefix', 'old/')
+    code, out = run(odd, '--term', 'in progress', '--base', 'main')
+    lists = section(out, 'numbered lists')
+    check('a deleted Markdown file is skipped', code == 0 and 'del.md' not in lists)
+    check('a file name with a space is read', '- restart a b.md:3 under # A: a list goes from 1 to 3 at line 4' in lists)
+    check('a .markdown file is read', '- restart x.markdown:3 under # X: a list goes from 1 to 4 at line 4' in lists)
+    check('a line starting ++ is a line', '- z.md:4 [in progress] ++ in progress' in section(out, 'terms'))
+    check('diff prefixes set in config change nothing', '3 list(s) flagged in 4 Markdown file(s)' in lists)
+    code, out = run(odd, '--base', 'topic^1')
+    check('a --base that is not the second parent stops', code == 1 and 'is not the merge\'s second parent' in out)
+
+    # A merge that committed git's conflict markers as merge-tree writes them.
+    marked = os.path.join(root, 'marked')
+    os.mkdir(marked)
+    git(marked, 'init', '-q', '-b', 'main')
+    commit(marked, {'a.txt': 'one\n', 'tests/test_a.py': TESTS})
+    git(marked, 'checkout', '-q', '-b', 'topic')
+    ours = commit(marked, {'a.txt': 'branch\n'})
+    git(marked, 'checkout', '-q', 'main')
+    theirs = commit(marked, {'a.txt': 'main\n'})
+    built = subprocess.run(['git', '-C', marked, 'merge-tree', '--write-tree', ours, theirs], capture_output=True,
+                           text=True).stdout.split('\n')[0]
+    merged = git(marked, 'commit-tree', built, '-p', ours, '-p', theirs, '-m', 'm')
+    code, out = run(marked, '--merge', merged)
+    check('committed conflict markers are named', '- conflict markers committed: a.txt' in section(out, 'tree'))
+    check('committed conflict markers exit 1 after the report', code == 1 and '## not checked' in out)
+
     # Not a merge, and a removed_tests failure.
     code, out = run(clean, '--merge', 'HEAD^1')
     check('a commit with one parent stops', code == 1 and 'has 1 parent(s), so it is not a merge' in out)
     code, out = run(clean, '--path', 'no-such-folder')
     check('a removed_tests failure exits 1 after the report', code == 1 and '## numbered lists' in out
           and 'removed_tests.py exited 1' in out)
+    check('a removed_tests failure prints its message', 'no-such-folder' in section(out, 'removed tests'))
     code, out = run(clean, '--merge', 'no-such-commit')
     check('a commit that does not exist stops', code == 1 and 'is not a commit' in out)
 
