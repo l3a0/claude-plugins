@@ -241,6 +241,32 @@ with tempfile.TemporaryDirectory() as root:
     check('a long line is cut around its term', 'needle' in hit and hit.count('x') < 100 and hit.count('y') < 160
           and '...x' in hit and hit.endswith('y...'))
 
+    # One list, with a list nested in it, that holds lines from both sides is no split. A line that carries on an
+    # item's paragraph without indent keeps the list open.
+    nested_base = ('# N\n\n## Steps\n\n1. top\n\n   1. sub one\n   2. sub two\n   3. sub three\n   4. sub four\n'
+                   '2. second\ncarried on lazily\n3. third\n')
+    nested = repository(root, 'nested', {'n.md': nested_base, 'tests/test_a.py': TESTS},
+                        {'n.md': nested_base.replace('1. top\n', '1. top branch\n')},
+                        {'n.md': nested_base.replace('4. sub four\n', '4. sub four main\n')})
+    code, out = run(nested)
+    lists = section(out, 'numbered lists')
+    check('one list holding both sides, with a nested list, is no split', 'split' not in lists)
+    check('a lazy line keeps a list open', 'restart' not in lists and '0 list(s) flagged in 1' in lists)
+
+    # A merge of three parents.
+    octopus = os.path.join(root, 'octopus')
+    os.mkdir(octopus)
+    git(octopus, 'init', '-q', '-b', 'main')
+    commit(octopus, {'a.txt': 'a\n', 'tests/test_a.py': TESTS})
+    for name in ('one', 'two'):
+        git(octopus, 'checkout', '-q', '-b', name, 'main')
+        commit(octopus, {name + '.txt': name + '\n'})
+    git(octopus, 'checkout', '-q', 'main')
+    commit(octopus, {'main.txt': 'main\n'})
+    git(octopus, 'merge', '-q', '--no-edit', 'one', 'two')
+    code, out = run(octopus)
+    check('a merge of three parents stops', code == 1 and 'has 3 parent(s), so it is not a merge' in out)
+
     # Not a merge, and a removed_tests failure.
     code, out = run(clean, '--merge', 'HEAD^1')
     check('a commit with one parent stops', code == 1 and 'has 1 parent(s), so it is not a merge' in out)
