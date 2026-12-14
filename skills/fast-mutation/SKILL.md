@@ -29,7 +29,9 @@ docstring gives the spec format. For each mutant it does five things.
 Before any mutant, it refuses a mutated file that resolves outside `root`, then runs the
 baseline and stops with exit code 2 if the baseline is not green. A baseline
 that already fails, for example a wall-clock test under load, makes every mutant read as
-caught.
+caught. After a green baseline it runs one setup mutant per mutated Python file, and stops with
+exit code 4 if the baseline does not catch it, as `## An archive copy and an editable install`
+says.
 
 After the loop, the runner re-runs each scoped survivor on its own against the tests in the
 `escalate` selection that reach its code. Survivors cannot share one run: two applied together
@@ -40,8 +42,69 @@ python3 <this skill>/scripts/mutate.py spec.json --out /path/to/scratch/run1
 ```
 
 Use `--only NAME ...` to re-run chosen mutants after adding a test, `--no-escalate` to skip
-the wide runs, `--escalate-full` to re-run each survivor against the whole `escalate`
+the wide runs, `--no-setup` to skip the setup mutants, `--escalate-full` to re-run each survivor against the whole `escalate`
 selection, and `--workers N` to spread the wide runs over pytest-xdist workers.
+
+## An archive copy and an editable install
+
+A lens runs the runner in an archive copy of the repository, with the checkout's interpreter,
+because a copy holds no `.venv`. Where that virtualenv holds an editable install of the
+repository's own package, a `.pth` line in it puts the checkout's `src` on the path. Python then
+imports the checkout's code, the mutated copy never runs, and every mutant reads as survived.
+In round 8 of the review of [l3a0/ithildin-runtime PR #684](https://github.com/l3a0/ithildin-runtime/pull/684#issuecomment-7686090901), two lenses
+reported test gaps that did not exist this way, and reran with `PYTHONPATH=<copy>/src:<copy>`.
+
+The runner does two things about it.
+
+1. **It puts the copy first.** Every test run gets root's `src`, when it exists, and root itself
+   first on `PYTHONPATH`, ahead of any `PYTHONPATH` the runner inherited. `PYTHONPATH` comes
+   before the `.pth` line, so the tests import the copy. Root is there for test helpers, such as
+   `tests.support`, that a plain script imports by package.
+2. **It checks with a setup mutant.** After a green baseline, each mutated `.py` file gets one
+   mutant that raises on its first line, and the baseline must fail on it. The first line, because
+   a script that ends in `sys.exit(main())` would never reach a raise at its end. When the baseline
+   still passes, the tests import that file from somewhere other than root, or never import it,
+   and every mutant of it would read as survived. So the runner restores the file, prints a
+   `SETUP` line and a message, and stops with exit code 4 before any mutant runs. `results.txt`
+   in `--out` holds the same lines. A setup run that times out or collects no tests stops with
+   that reason instead. A timeout means the tests hang when the file cannot be imported, so raise
+   the spec's `timeout`, or its `escalate_timeout` for the script runner, or pass `--no-setup`.
+
+When the interpreter finds the module outside root, the message names where, and says to put the
+copy's folder that holds its top package first on `PYTHONPATH`. That happens for a package outside `src` and
+root, such as one under `lib/`: run the command as `PYTHONPATH=<copy>/lib python3 ...`, since the
+runner keeps an inherited `PYTHONPATH` after its own entries. Passing `--no-setup` there would only
+hide the trap. The runner finds the module with the import system's finders and never imports
+it. It tries each dotted name the file's path could carry, longest first, passes over a name it
+finds inside root, and leaves out the standard library, apart from any `site-packages` or
+`dist-packages` folder, which holds installed copies. So a `pkg/json.py` that no test imports
+reads as never imported rather than as the library's `json`. A file named like an installed
+third-party module, such as `pkg/requests.py`, can still be read as that module, and the run
+stops all the same. It runs that search from `--out`, so a module in root or its `src` named like
+a standard library module cannot run in its place. A module in `--out` itself, or a `.pth` file or a `sitecustomize`
+on the interpreter's own path or on an inherited `PYTHONPATH`, still runs, as it does in the
+tests. The advice works for an editable install whose finder setuptools appends to
+`sys.meta_path`, behind `PYTHONPATH`. A finder put at the front would still win.
+
+When the module is not found outside root, the baseline never imports root's copy of the file.
+A baseline whose tests only read a mutated Python file as text takes `--no-setup`, at the price
+of this check for every file in the run, so such a file is best mutated in a spec of its own.
+
+The check has two limits.
+
+1. **It can pass when the tests still miss the copy.** A baseline that reads the file as text
+   fails on the raise line without importing anything. A test that starts a child process with
+   an emptied environment drops `PYTHONPATH`, so the child imports the checkout again while the
+   test's own import caught the raise.
+2. **It checks the baseline, not each mutant's selection.** A selection narrower than the
+   baseline can still miss the mutated function, which a hand-written mutant that must fail, such
+   as a `raise` at the top of the changed function, still shows.
+
+Putting root on `PYTHONPATH` has a price too. A module at root named like a library, such as a
+`secrets.py`, now shadows that library in every plain script test and in every Python process a
+test starts. Before, a script test saw only its own folder. A run this breaks fails safe: its
+baseline goes red and it stops with exit code 2. The setup mutants cost one baseline run per
+mutated Python file.
 
 ## Plain test scripts
 
@@ -91,7 +154,8 @@ exits. While a mutant's tests run, though, the mutant sits in the file under `ro
 at a checkout someone reads, and pass `--no-escalate`. The coverage map records Python
 functions, so a mutant of a text file would otherwise escalate against the whole `escalate`
 selection. `python` stays an absolute path into the checkout, because an archive copy holds
-no untracked `.venv`, and a relative path is read from `root`. A setting the tests need, such as `AWS_CONFIG_FILE=/dev/null`, goes before the
+no untracked `.venv`, and a relative path is read from `root`. `## An archive copy and an
+editable install` says how the runner keeps that interpreter importing the copy. A setting the tests need, such as `AWS_CONFIG_FILE=/dev/null`, goes before the
 command, because every run inherits the runner's environment.
 
 ```json
@@ -289,8 +353,8 @@ signals arriving during the last restore is ignored, so it cannot cut the restor
 a normal run they work again once it is done. After a stop signal they stay ignored until the
 runner exits, and when a signal stops the last restore before it has finished, the runner
 calls it again, so the restore still runs. Python runs a signal handler only between bytecodes, so these steps narrow the window in
-which a signal can skip a restore, and cannot close it. After any exit code other than 0, 2 or
-3, compare the worktree with `backup/`. A restore that hangs can still be stopped with Ctrl-\ or
+which a signal can skip a restore, and cannot close it. After any exit code other than 0, 2, 3 or
+4, compare the worktree with `backup/`. A restore that hangs can still be stopped with Ctrl-\ or
 `kill -9`, after which `backup/` holds the copy. The runner also refuses a file with
 a second hard link, because the root check cannot see where the other link sits.
 
