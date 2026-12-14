@@ -104,7 +104,7 @@ Output: one line per mutant on stdout, ``results.jsonl`` and ``results.txt`` in 
 ``cover_map.json`` when escalation was scoped. A red baseline stops the run with exit code 2 and
 writes only ``results.txt``. A setup mutant the baseline does not catch stops the run with
 exit code 4 and writes only ``results.txt``, which then holds the BASE and SETUP lines and the reason.
-Each run first deletes a ``results.jsonl`` an earlier run left in --out. A map run that is not green exits with code 3.
+Each run first deletes the ``results.jsonl`` and ``results.txt`` an earlier run left in --out. A map run that is not green exits with code 3.
 """
 
 from __future__ import annotations
@@ -383,7 +383,10 @@ SETUP_RAISE = "raise RuntimeError('fast-mutation setup mutant: this file was imp
 # root's src join the path, and a module there named like json cannot replace them. A module in
 # --out itself, or a .pth file or a sitecustomize on the interpreter's own path or an inherited
 # PYTHONPATH, still runs, as it does in the tests. argv: the file's path relative to root, then the folders the tests put first.
-# Prints [[name, origin], ...] for each dotted name the path could carry, longest first.
+# It tries each dotted name the path could carry, longest first, and skips a name whose first part
+# is a namespace package, such as src or lib in root, which any folder there would supply. It prints
+# [[name, origin]] for the first name it resolves, or [] for none, so a file named like json inside
+# a package that resolves in root never falls through to the standard library's json.
 FIND_ORIGIN = """
 import importlib.machinery, json, sys
 sys.path[0:0] = sys.argv[2:]
@@ -400,11 +403,14 @@ for i in range(len(parts)):
             spec = None
         if spec:
             break
+    if spec is None or spec.origin in (None, 'namespace'):
+        continue
     for j in range(1, len(names)):
         places = spec.submodule_search_locations if spec else None
         spec = importlib.machinery.PathFinder.find_spec('.'.join(names[:j + 1]), list(places)) if places else None
     if spec and spec.origin:
         found.append(['.'.join(names), spec.origin])
+        break
 print(json.dumps(found))
 """
 
@@ -457,7 +463,10 @@ def setup_mutants(spec: dict, root: Path, out: Path, files: list[str], restore) 
                    f" whether the tests import root's copy of it. Raise the spec's timeout, or its"
                    f" escalate_timeout where the script runner sets one, or pass --no-setup. Stopping.")
         elif result["status"] == "no-tests":
-            why = f"the baseline collected no tests with {f} raising on its first line. Stopping."
+            why = (f"the baseline collected no tests with {f} raising on its first line, so the tests"
+                   f" import it while collecting and then skip or drop what fails, as a conftest's"
+                   f" collect_ignore can. Point the baseline at tests that collect and fail when {f}"
+                   f" cannot be imported, or pass --no-setup. Stopping.")
         elif (where := found_elsewhere(spec, root, out, f)):
             module, origin = where
             why = (f"the baseline did not fail when {f} raised on its first line, because Python"
@@ -766,6 +775,7 @@ def main() -> int:
     print(f"out {out}", flush=True)
     # A results.jsonl from an earlier run would sit beside the results.txt of a run that stops early.
     (out / "results.jsonl").unlink(missing_ok=True)
+    (out / "results.txt").unlink(missing_ok=True)
     clear_pycache(root)
     base = run_tests(spec, root, spec["baseline"],
                      timeout=spec.get("escalate_timeout", 2 * spec.get("timeout", 300))

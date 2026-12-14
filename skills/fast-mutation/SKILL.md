@@ -67,14 +67,17 @@ The runner does two things about it.
    and every mutant of it would read as survived. So the runner restores the file, prints a
    `SETUP` line and a message, and stops with exit code 4 before any mutant runs. `results.txt`
    in `--out` holds the same lines. A setup run that times out or collects no tests stops with
-   that reason instead.
+   that reason instead. A timeout means the tests hang when the file cannot be imported, so raise
+   the spec's `timeout`, or its `escalate_timeout` for the script runner, or pass `--no-setup`.
 
 When the interpreter finds the module outside root, the message names where, and says to put the
 copy's folder that holds its top package first on `PYTHONPATH`. That happens for a package outside `src` and
 root, such as one under `lib/`: run the command as `PYTHONPATH=<copy>/lib python3 ...`, since the
 runner keeps an inherited `PYTHONPATH` after its own entries. Passing `--no-setup` there would only
 hide the trap. The runner finds the module with the import system's finders and never imports
-it. It runs that search from `--out`, so a module in root or its `src` named like a standard library
+it. It takes the longest dotted name the file's path resolves under, skipping a name whose first
+folder is only a namespace package, such as `src`. So a `pkg/json.py` that no test imports, inside
+a `pkg` that root holds, reads as never imported rather than as the standard library's `json`. It runs that search from `--out`, so a module in root or its `src` named like a standard library
 module cannot run in its place. A module in `--out` itself, or a `.pth` file or a `sitecustomize`
 on the interpreter's own path or on an inherited `PYTHONPATH`, still runs, as it does in the
 tests. The advice works for an editable install whose finder setuptools appends to

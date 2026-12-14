@@ -581,11 +581,12 @@ with tempfile.TemporaryDirectory() as root:
 
     out_dir = os.path.join(root, 'out')
 
-    def run_copy(spec, *args, env=None):
+    def run_copy(spec, *args, env=None, keep=False):
         path = os.path.join(root, 'spec.json')
         with open(path, 'w') as f:
             json.dump(spec, f)
-        shutil.rmtree(out_dir, ignore_errors=True)
+        if not keep:
+            shutil.rmtree(out_dir, ignore_errors=True)
         done = subprocess.run([sys.executable, SCRIPT, path, '--out', out_dir, '--no-escalate', *args],
                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120, env=env)
         rows = []
@@ -606,6 +607,20 @@ with tempfile.TemporaryDirectory() as root:
     code, out, rows = run_copy(spec, env=dict(os.environ, PYTHONPATH=os.path.join(checkout, 'src')))
     check("the copy's src comes ahead of an inherited PYTHONPATH that names the checkout's", code == 0
           and 'SETUP ok' in out and rows[1]['status'] == 'red')
+    # With the checkout's .pth in place, a baseline that never imports pkg.mod must read as that, not as
+    # Python finding it in the checkout: the search puts the copy's src first, as the tests do.
+    with open(os.path.join(copy, 'tests', 'other.py'), 'w') as f:
+        f.write('import sys\nsys.exit(0)\n')
+    code, out, rows = run_copy(dict(spec, baseline=['tests/other.py'], select=['tests/other.py']))
+    check("a baseline that never imports the file stops as that, though the checkout's install also holds it",
+          code == 4 and 'no test it runs imports' in out and 'Python finds' not in out)
+    # A module no test imports, named like the standard library's json, inside a package that resolves in root.
+    with open(os.path.join(copy, 'src', 'pkg', 'json.py'), 'w') as f:
+        f.write('X = 1\n')
+    code, out, rows = run_copy(dict(spec, mutants=[{'name': 'x', 'file': 'src/pkg/json.py', 'edits': [['X = 1', 'X = 2']]}]))
+    check("a file named like a standard-library module, which no test imports, is not read as found in the library",
+          code == 4 and 'no test it runs imports' in out and 'Python finds' not in out)
+    os.remove(os.path.join(copy, 'src', 'pkg', 'json.py'))
 
     # A layout the runner does not put on the path, so the copy's package stays hidden behind the checkout's.
     checkout, copy, spec = editable('lib')
@@ -636,6 +651,8 @@ with tempfile.TemporaryDirectory() as root:
     code, out, rows = run_copy(spec, '--no-setup')
     check('with --no-setup the same mutant survives, which is the trap the setup mutant catches',
           code == 0 and rows[1]['status'] == 'green' and 'SETUP' not in out)
+    code, out, rows = run_copy(spec, keep=True)
+    check("a run that stops at the setup mutant leaves no earlier run's results.jsonl in --out", code == 4 and rows == [])
 
     checkout, copy, spec = editable('meta', finder=True)
     code, out, rows = run_copy(spec)
