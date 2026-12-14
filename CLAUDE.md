@@ -190,7 +190,7 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 
   `tests/test_push_body.py` holds the code each outcome exits with and the word its line starts with, and no test holds the three descriptions together, so that check is by hand. [README.md](README.md)'s `### decompose-problem` section says what the script does and names no exit code, so a change to an exit leaves it alone.
 - **The five checks `merge_check.py` runs on a merge of the base, and what each prints,** are stated in two places besides the code in `skills/ask-team/scripts/merge_check.py`. So a change to a check, to the labels `tree` gives a file git could not merge, to when the script exits 1, or to what `numbered lists` calls a `restart` or a `split` is checked against both. Round 1 of the review of [PR #176](https://github.com/l3a0/claude-plugins/pull/176) asked for this entry, and the owner approved it on 2026-12-14.
-  1. That script's docstring, in its numbered list of checks and the paragraph that starts "What it does not catch".
+  1. That script's docstring, in three passages: its numbered list of checks, the paragraph that starts "What it does not catch", and the paragraph that starts "It exits 0", which says when the script exits 1.
   2. Item 2 of `## A round after a merge of the base` in `skills/ask-team/review-round.md`, in its numbered list of the five sections.
 
   `tests/test_merge_check.py` holds what each check prints, and no test holds the two descriptions together, so that check is by hand. [README.md](README.md)'s `### ask-team` section says only that a script runs the round's checks and names none of them, so a change to a check leaves it alone.
