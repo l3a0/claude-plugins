@@ -170,6 +170,10 @@ check('a numbered line inside a paragraph is text', numbers('The owner ruled in\
 check('a numbered line that wraps inside an item is text', numbers('8. an order apart from item\n   9. more\n') == [[8]])
 check('a paragraph line numbered 1 still starts a list', numbers('text\n1. a\n2. b\n') == [[1, 2]])
 check('a fence indented four is code', numbers('# H\n\n    ```\n1. a\n3. b\n') == [[1, 3]])
+check('a fence indented three is a fence', numbers('   ```\n\n1. a\n3. b\n   ```\n') == [])
+check('a fence counts its indent from the item\'s content',
+      numbers('10. a\n\n    ```\n\n    1. x\n    3. y\n    ```\n11. b\n') == [[10, 11]])
+check('a numbered line 0 inside a paragraph is text', numbers('text\n0. a\n2. b\n') == [])
 try:
     mc.git(os.path.join(HERE, 'no-such-folder'), 'status')
     check('a failed git command stops', False)
@@ -316,13 +320,19 @@ with tempfile.TemporaryDirectory() as root:
     # File names and lines a diff header would garble, a deleted file, a .markdown file, and --base.
     odd_base = {'a b.md': '# A\n\n1. a\n\n\n\nend\n', 'del.md': '# D\n', 'x.markdown': '# X\n\n1. a\n',
                 'z.md': '# Z\n\n1. a\n', 'tests/test_a.py': TESTS, 'o.txt': 'o\n',
-                'two.txt': ''.join(f'line {i}\n' for i in range(1, 11)), 'a.txt': 'a\n', '[a].txt': 'b\n'}
+                'two.txt': ''.join(f'line {i}\n' for i in range(1, 11)), 'a.txt': 'a\n', '[a].txt': 'b\n',
+                'ins.txt': ''.join(f'line {i}\n' for i in range(1, 11)),
+                'del.txt': ''.join(f'line {i}\n' for i in range(1, 11))}
     odd = repository(root, 'odd', odd_base, {'o.txt': 'branch\n'},
                      {'a b.md': '# A\n\n1. a\n3. b\n\n\n\nend\n', 'del.md': None,
                       'x.markdown': '# X\n\n1. a\n4. b\n', 'z.md': '# Z\n\n1. a\n++ in progress\n3. c\n',
                       'two.txt': ''.join(f'line {i}\n' for i in range(1, 11)).replace('line 2\n', 'changed 2\n')
                       .replace('line 9\n', 'line 9\nin progress late\n'),
-                      'a.txt': 'a in progress\n', '[a].txt': 'b changed\n'})
+                      'a.txt': 'a in progress\n', '[a].txt': 'b changed\n',
+                      'ins.txt': ''.join(f'line {i}\n' for i in range(1, 11)).replace('line 1\n', 'line 1\nin progress inserted\n')
+                      .replace('line 6\n', 'in progress six\n'),
+                      'del.txt': ''.join(f'line {i}\n' for i in range(1, 11)).replace('line 2\n', '')
+                      .replace('line 8\n', 'line 8\nin progress after a deletion\n')})
     git(odd, 'config', 'diff.dstPrefix', 'new/')
     git(odd, 'config', 'diff.srcPrefix', 'old/')
     code, out = run(odd, '--term', 'in progress', '--base', 'main')
@@ -333,6 +343,10 @@ with tempfile.TemporaryDirectory() as root:
     terms = section(out, 'terms')
     check('a line starting ++ is a line', '- z.md:4 [in progress] ++ in progress' in terms)
     check('a second hunk in a file keeps its line number', '- two.txt:10 [in progress] in progress late' in terms)
+    check('an insertion before a changed line keeps both line numbers',
+          '- ins.txt:2 [in progress] in progress inserted' in terms and '- ins.txt:7 [in progress] in progress six' in terms)
+    check('a deletion before an insertion keeps the line number',
+          '- del.txt:8 [in progress] in progress after a deletion' in terms)
     check('a file name a glob would match reads only itself', '- a.txt:1 [in progress]' in terms and '[a].txt' not in terms)
     check('diff prefixes set in config change nothing', '3 list(s) flagged in 4 Markdown file(s)' in lists)
     code, out = run(odd, '--base', 'topic^1')
@@ -347,6 +361,31 @@ with tempfile.TemporaryDirectory() as root:
     lists = section(out, 'numbered lists')
     check('a split names a one-item list by its line', '- split s.md:5 under ## D: 2 numbered lists, at line 5, line 13' in lists)
     check('a bad list in a section the base did not touch is not read', '## B' not in lists)
+
+    # A list that holds only the branch's lines, in a section the base touched.
+    only_base = '# B\n\n## Steps\n\nintro\n\n\n\nend\n'
+    only = repository(root, 'only', {'b.md': only_base, 'tests/test_a.py': TESTS},
+                      {'b.md': only_base.replace('intro\n', 'intro\n\n1. x\n3. y\n')},
+                      {'b.md': only_base.replace('end\n', 'end, from the base\n')})
+    code, out = run(only)
+    check('a list holding only the branch\'s lines is read',
+          '- restart b.md:7 under ## Steps: a list goes from 1 to 3 at line 8' in section(out, 'numbered lists'))
+
+    # A file one side changed and the other deleted, kept as git keeps it: no markers.
+    kept = os.path.join(root, 'kept')
+    os.mkdir(kept)
+    git(kept, 'init', '-q', '-b', 'main')
+    commit(kept, {'a.txt': 'one\n', 'tests/test_a.py': TESTS})
+    git(kept, 'checkout', '-q', '-b', 'topic')
+    k_ours = commit(kept, {'a.txt': 'branch\n'})
+    git(kept, 'checkout', '-q', 'main')
+    k_theirs = commit(kept, {'a.txt': None})
+    k_built = subprocess.run(['git', '-C', kept, 'merge-tree', '--write-tree', k_ours, k_theirs], capture_output=True,
+                             text=True).stdout.split('\n')[0]
+    k_merged = git(kept, 'commit-tree', k_built, '-p', k_ours, '-p', k_theirs, '-m', 'm')
+    code, out = run(kept, '--merge', k_merged)
+    check('a modify and delete conflict kept as git keeps it is named', "- git's result kept: a.txt" in section(out, 'tree'))
+    check('a modify and delete conflict holds no markers, so it exits 0', code == 0 and 'markers committed' not in out)
 
     # A merge that committed git's conflict markers as merge-tree writes them.
     marked = os.path.join(root, 'marked')
