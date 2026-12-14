@@ -315,10 +315,14 @@ with tempfile.TemporaryDirectory() as root:
 
     # File names and lines a diff header would garble, a deleted file, a .markdown file, and --base.
     odd_base = {'a b.md': '# A\n\n1. a\n\n\n\nend\n', 'del.md': '# D\n', 'x.markdown': '# X\n\n1. a\n',
-                'z.md': '# Z\n\n1. a\n', 'tests/test_a.py': TESTS, 'o.txt': 'o\n'}
+                'z.md': '# Z\n\n1. a\n', 'tests/test_a.py': TESTS, 'o.txt': 'o\n',
+                'two.txt': ''.join(f'line {i}\n' for i in range(1, 11)), 'a.txt': 'a\n', '[a].txt': 'b\n'}
     odd = repository(root, 'odd', odd_base, {'o.txt': 'branch\n'},
                      {'a b.md': '# A\n\n1. a\n3. b\n\n\n\nend\n', 'del.md': None,
-                      'x.markdown': '# X\n\n1. a\n4. b\n', 'z.md': '# Z\n\n1. a\n++ in progress\n3. c\n'})
+                      'x.markdown': '# X\n\n1. a\n4. b\n', 'z.md': '# Z\n\n1. a\n++ in progress\n3. c\n',
+                      'two.txt': ''.join(f'line {i}\n' for i in range(1, 11)).replace('line 2\n', 'changed 2\n')
+                      .replace('line 9\n', 'line 9\nin progress late\n'),
+                      'a.txt': 'a in progress\n', '[a].txt': 'b changed\n'})
     git(odd, 'config', 'diff.dstPrefix', 'new/')
     git(odd, 'config', 'diff.srcPrefix', 'old/')
     code, out = run(odd, '--term', 'in progress', '--base', 'main')
@@ -326,7 +330,10 @@ with tempfile.TemporaryDirectory() as root:
     check('a deleted Markdown file is skipped', code == 0 and 'del.md' not in lists)
     check('a file name with a space is read', '- restart a b.md:3 under # A: a list goes from 1 to 3 at line 4' in lists)
     check('a .markdown file is read', '- restart x.markdown:3 under # X: a list goes from 1 to 4 at line 4' in lists)
-    check('a line starting ++ is a line', '- z.md:4 [in progress] ++ in progress' in section(out, 'terms'))
+    terms = section(out, 'terms')
+    check('a line starting ++ is a line', '- z.md:4 [in progress] ++ in progress' in terms)
+    check('a second hunk in a file keeps its line number', '- two.txt:10 [in progress] in progress late' in terms)
+    check('a file name a glob would match reads only itself', '- a.txt:1 [in progress]' in terms and '[a].txt' not in terms)
     check('diff prefixes set in config change nothing', '3 list(s) flagged in 4 Markdown file(s)' in lists)
     code, out = run(odd, '--base', 'topic^1')
     check('a --base that is not the second parent stops', code == 1 and 'is not the merge\'s second parent' in out)
