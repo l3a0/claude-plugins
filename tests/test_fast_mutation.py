@@ -387,6 +387,15 @@ with tempfile.TemporaryDirectory() as root:
     with open(os.path.join(root, 'stub-path')) as f:
         check('the pytest runner puts root first on PYTHONPATH too',
               f.readline().strip().split(os.pathsep)[0] == os.path.realpath(repo))
+    # pytest exits 5 when it collects nothing. This stub does that only while mod.py raises on its first line.
+    with open(stub, 'w') as f:
+        f.write(f'#!/bin/sh\nhead -1 {os.path.join(repo, "mod.py")!r} | grep -q "setup mutant" && exit 5\nexit 0\n')
+    code, out, rows = run({'root': repo, 'python': stub, 'baseline': ['tests'], 'select': ['tests'],
+                           'mutants': [{'name': 'add subtracts', 'file': 'mod.py', 'edits': [['return a + b', 'return a - b']]}]})
+    with open(os.path.join(repo, 'mod.py')) as f:
+        check('a setup run that collects no tests stops with its own reason and a next step', code == 4
+              and 'SETUP NO-TES' in out and 'collected no tests' in out and 'Point the baseline at tests that collect' in out
+              and f.read() == MOD)
 
     slow_mutant = {'name': 'slow', 'file': 'mod.py', 'edits': [['return a + b', 'return a - b']], 'select': ['tests/slow.py', '120']}
     path = os.path.join(root, 'spec-term.json')
@@ -621,6 +630,14 @@ with tempfile.TemporaryDirectory() as root:
     check("a file named like a standard-library module, which no test imports, is not read as found in the library",
           code == 4 and 'no test it runs imports' in out and 'Python finds' not in out)
     os.remove(os.path.join(copy, 'src', 'pkg', 'json.py'))
+    # The same in a folder that is no package, where the only names are tools.json, in root, and json.
+    os.makedirs(os.path.join(copy, 'tools'))
+    with open(os.path.join(copy, 'tools', 'json.py'), 'w') as f:
+        f.write('X = 1\n')
+    code, out, rows = run_copy(dict(spec, mutants=[{'name': 'x', 'file': 'tools/json.py', 'edits': [['X = 1', 'X = 2']]}]))
+    check("a file named like a standard-library module outside any package is not read as found in the library",
+          code == 4 and 'no test it runs imports' in out and 'Python finds' not in out)
+    shutil.rmtree(os.path.join(copy, 'tools'))
 
     # A layout the runner does not put on the path, so the copy's package stays hidden behind the checkout's.
     checkout, copy, spec = editable('lib')
@@ -646,6 +663,13 @@ with tempfile.TemporaryDirectory() as root:
     code, out, rows = run_copy(spec, '--no-escalate')
     check("the search for the module runs no module of the repository", 'Python finds pkg.mod at' in out)
     os.remove(os.path.join(copy, 'json.py'))
+    # With lib/ a package in the copy, lib.pkg.mod resolves inside root, and the search goes on to pkg.mod.
+    with open(os.path.join(copy, 'lib', '__init__.py'), 'w') as f:
+        f.write('')
+    code, out, rows = run_copy(spec)
+    check('the stop still names the module when the folder above the package is itself a package in root',
+          code == 4 and f'Python finds pkg.mod at {os.path.join(checkout, "lib", "pkg", "mod.py")}, outside root' in out)
+    os.remove(os.path.join(copy, 'lib', '__init__.py'))
     with open(os.path.join(copy, 'lib', 'pkg', 'mod.py')) as f:
         check('the setup mutant is restored byte for byte', f.read() == MOD)
     code, out, rows = run_copy(spec, '--no-setup')
@@ -653,6 +677,11 @@ with tempfile.TemporaryDirectory() as root:
           code == 0 and rows[1]['status'] == 'green' and 'SETUP' not in out)
     code, out, rows = run_copy(spec, keep=True)
     check("a run that stops at the setup mutant leaves no earlier run's results.jsonl in --out", code == 4 and rows == [])
+    with open(os.path.join(out_dir, 'results.txt'), 'w') as f:
+        f.write('BASE green from an earlier run\n')
+    code, out, rows = run_copy(dict(spec, python=os.path.join(root, 'no-such-python')), keep=True)
+    check("a run that crashes before its baseline leaves no earlier run's results.txt in --out",
+          code != 0 and not os.path.exists(os.path.join(out_dir, 'results.txt')))
 
     checkout, copy, spec = editable('meta', finder=True)
     code, out, rows = run_copy(spec)

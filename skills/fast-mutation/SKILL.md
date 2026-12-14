@@ -75,9 +75,11 @@ copy's folder that holds its top package first on `PYTHONPATH`. That happens for
 root, such as one under `lib/`: run the command as `PYTHONPATH=<copy>/lib python3 ...`, since the
 runner keeps an inherited `PYTHONPATH` after its own entries. Passing `--no-setup` there would only
 hide the trap. The runner finds the module with the import system's finders and never imports
-it. It takes the longest dotted name the file's path resolves under, skipping a name whose first
-folder is only a namespace package, such as `src`. So a `pkg/json.py` that no test imports, inside
-a `pkg` that root holds, reads as never imported rather than as the standard library's `json`. It runs that search from `--out`, so a module in root or its `src` named like a standard library
+it. It tries each dotted name the file's path could carry, longest first, passes over a name it
+finds inside root, and leaves out the standard library outside its `site-packages`. So a
+`pkg/json.py` that no test imports reads as never imported rather than as the library's `json`. A
+file named like an installed third-party module, such as `pkg/requests.py`, can still be read as
+that module, and the run stops all the same. It runs that search from `--out`, so a module in root or its `src` named like a standard library
 module cannot run in its place. A module in `--out` itself, or a `.pth` file or a `sitecustomize`
 on the interpreter's own path or on an inherited `PYTHONPATH`, still runs, as it does in the
 tests. The advice works for an editable install whose finder setuptools appends to
