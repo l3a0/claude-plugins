@@ -2,7 +2,7 @@
 """Run a batch of hand-written mutants in one call, scoped to the tests that reach each one.
 
     python mutate.py SPEC.json [--only NAME ...] [--no-escalate] [--escalate-full]
-                     [--workers N] [--out DIR]
+                     [--no-setup] [--workers N] [--out DIR]
 
 The spec is JSON:
 
@@ -35,8 +35,18 @@ from a byte copy taken before the run, never from git, and the restore is checke
 byte. ``__pycache__`` is cleared after every write, because a same-length edit can keep a
 stale bytecode file and fake a survivor.
 
+Every test run gets root's ``src``, when it exists, and root itself first on ``PYTHONPATH``,
+ahead of any ``PYTHONPATH`` the runner inherited. A checkout's virtualenv often holds an
+editable install, a ``.pth`` line that puts the checkout's ``src`` on the path, and a lens runs
+this in an archive copy with the checkout's interpreter. ``PYTHONPATH`` comes before that
+line, so the tests import the copy. Root is there for test helpers such as ``tests.support``.
+
 A red baseline stops the run, because a baseline that already fails makes every mutant read
-as caught. Survivors are re-run one at a time against ``escalate``. Mutants cannot share a
+as caught. After a green baseline, each mutated ``.py`` file gets a setup mutant, a ``raise``
+on its first line, and the baseline must fail on it. When it does not, the tests import that
+file from outside root, or never import it, so the run stops with exit code 4 before any
+mutant runs, and names where the interpreter finds the module when that is outside root. It
+finds the module without importing it. ``--no-setup`` skips this. Survivors are re-run one at a time against ``escalate``. Mutants cannot share a
 run, since two survivors applied together can mask each other and a failure cannot be
 attributed.
 
@@ -89,7 +99,8 @@ the baseline runs.
 
 Output: one line per mutant on stdout, ``results.jsonl`` and ``results.txt`` in --out, and
 ``cover_map.json`` when escalation was scoped. A red baseline stops the run with exit code 2 and
-writes only ``results.txt``. A map run that is not green exits with code 3.
+writes only ``results.txt``. A setup mutant the baseline does not catch stops the run with
+exit code 4 and also writes only ``results.txt``. A map run that is not green exits with code 3.
 """
 
 from __future__ import annotations
@@ -123,8 +134,27 @@ def interpreter(spec: dict, root: Path) -> str:
     return py if os.path.isabs(py) else str(root / py)
 
 
+def test_env(root: Path, *first: Path, **extra: str) -> dict:
+    """The environment every test run gets: root's ``src`` and root itself first on ``PYTHONPATH``.
+
+    A checkout's virtualenv often holds an editable install of the package, a ``.pth`` line that
+    puts the checkout's ``src`` on the path. When root is an archive copy run with that checkout's
+    interpreter, the tests would import the checkout's code and never see a mutant. ``PYTHONPATH``
+    comes before ``site-packages``, so these entries win over that line. Root itself is there for
+    imports of test helpers, such as ``tests.support``, from a plain script. ``first`` goes ahead
+    of both, and an existing ``PYTHONPATH`` follows them.
+    """
+    env = dict(os.environ)
+    paths = [*first, *(p for p in (root / "src", root) if p.is_dir())]
+    env["PYTHONPATH"] = os.pathsep.join(
+        p for p in (*(str(q) for q in paths), env.get("PYTHONPATH", "")) if p)
+    env.update(extra)
+    return env
+
+
 def pytest(spec: dict, root: Path, args: list[str], env: dict | None = None,
            timeout: float | None = None, workers: int = 0) -> dict:
+    env = env if env is not None else test_env(root)
     cmd = [interpreter(spec, root), "-m", "pytest", "-q", "-p", "no:cacheprovider",
            "-p", "no:randomly", *args]
     if workers:
@@ -210,7 +240,7 @@ def last_restore(restore) -> None:
     By then ``exit_on_signal`` has set every stop signal to ignore, so the second run cannot be
     interrupted. Python runs a signal handler only between bytecodes, so this narrows the window
     in which a signal can skip the restore to the call itself, and ``backup/`` in --out stays the
-    copy to trust after any exit other than 0, 2 or 3.
+    copy to trust after any exit other than 0, 2, 3 or 4.
     """
     global _restored
     _restored = False
@@ -253,6 +283,7 @@ def commands(selection: list) -> list[list[str]]:
 def scripts(spec: dict, root: Path, selection: list, env: dict | None = None,
             timeout: float | None = None) -> dict:
     """Run each command of a script selection, and read failures from its output."""
+    env = env if env is not None else test_env(root)
     pattern = re.compile(spec.get("fail_pattern", r"^(?:FAIL|ERROR)(?:ED)?\b.*"), re.M)
     start, outs, failed, code = time.monotonic(), [], [], 0
     limit = timeout or spec.get("timeout", 300)
@@ -334,13 +365,89 @@ def clean(result: dict) -> dict:
     return {k: v for k, v in result.items() if k != "_out"}
 
 
-def child_env(**extra: str) -> dict:
+def child_env(root: Path, **extra: str) -> dict:
     """The environment for a pytest run that loads ``cover_map`` from this directory."""
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(
-        p for p in (str(SCRIPTS), env.get("PYTHONPATH", "")) if p)
-    env.update(extra)
-    return env
+    return test_env(root, SCRIPTS, **extra)
+
+
+# The first line, so that no earlier ``sys.exit`` can skip it. Ahead of a ``from __future__``
+# import it is a SyntaxError, which fails the import all the same.
+SETUP_RAISE = "raise RuntimeError('fast-mutation setup mutant: this file was imported')\n"
+
+# Finds where the target interpreter would import a file's module from, without importing it,
+# so no code of the repository runs outside the tests. Prints [[name, origin], ...] for each
+# dotted name the file's path could carry, from the longest to the shortest.
+FIND_ORIGIN = """
+import importlib.machinery, json, sys
+parts = sys.argv[1][:-3].split('/')
+if parts[-1] == '__init__':
+    parts = parts[:-1]
+found = []
+for i in range(len(parts)):
+    names, spec = parts[i:], None
+    for finder in sys.meta_path:
+        try:
+            spec = finder.find_spec(names[0], None)
+        except Exception:
+            spec = None
+        if spec:
+            break
+    for j in range(1, len(names)):
+        places = spec.submodule_search_locations if spec else None
+        spec = importlib.machinery.PathFinder.find_spec('.'.join(names[:j + 1]), list(places)) if places else None
+    if spec and spec.origin:
+        found.append(['.'.join(names), spec.origin])
+print(json.dumps(found))
+"""
+
+
+def found_elsewhere(spec: dict, root: Path, rel: str) -> str:
+    """Where the tests' interpreter finds the module of ``rel`` outside root, or ''."""
+    try:
+        done = subprocess.run([interpreter(spec, root), "-c", FIND_ORIGIN, rel], cwd=root,
+                              capture_output=True, text=True, env=test_env(root), timeout=60)
+        found = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return ""
+    for name, origin in found:
+        tail = os.sep + os.path.join(*name.split(".")) + ".py"
+        here = os.path.realpath(origin)
+        if not Path(here).is_relative_to(root) and (here.endswith(tail) or origin.endswith(tail)):
+            return f"Python finds {name} at {origin}, outside root. "
+    return ""
+
+
+def setup_mutants(spec: dict, root: Path, files: list[str], restore) -> int:
+    """Check that the baseline imports root's copy of each mutated Python file. Returns 0 or 4.
+
+    Each file gets one mutant that raises on its first line, and the baseline must fail on it. When it
+    does not, the tests import that module from somewhere else, such as a checkout's editable
+    install, or never import it, and every mutant of the file would read as survived.
+    """
+    limit = spec.get("escalate_timeout", 2 * spec.get("timeout", 300)) if is_script(spec) else None
+    for f in files:
+        if not f.endswith(".py"):
+            continue
+        setup = {"name": f"setup mutant of {f}", "file": f, "edits": []}
+        path = root / f
+        text = path.read_bytes()
+        if _clean_marker is not None:
+            _clean_marker.unlink(missing_ok=True)
+        path.write_bytes(SETUP_RAISE.encode() + text)
+        clear_pycache(root)
+        result = run_tests(spec, root, spec["baseline"], timeout=limit)
+        restore()
+        if result["status"] == "red":
+            print(f"SETUP ok     {result['secs']!s:>7}  {setup['name']}", flush=True)
+            continue
+        print(f"SETUP {result['status'].upper():6} {result['secs']!s:>7}  {setup['name']}", flush=True)
+        print(f"the baseline did not fail when {f} raised on its first line, so the tests do not run root's"
+              f" copy of it. {found_elsewhere(spec, root, f)}A checkout's editable install, run"
+              f" from an archive copy, does this. Every mutant of {f} would read as survived."
+              f" Point the baseline at tests that import {f} from root, or pass --no-setup."
+              f" Stopping.", flush=True)
+        return 4
+    return 0
 
 
 _SPANS: dict = {}
@@ -419,7 +526,7 @@ def plan_scope(spec: dict, root: Path, out: Path, survivors: list[dict], backups
     map_path.unlink(missing_ok=True)
     for stale in out.glob("cover_map.gw*.json"):
         stale.unlink()
-    env = child_env(MUTATE_COVER_OUT=str(map_path),
+    env = child_env(root, MUTATE_COVER_OUT=str(map_path),
                     MUTATE_COVER_TARGETS=os.pathsep.join(targets))
     clear_pycache(root)
     result = pytest(spec, root, [*spec["escalate"], "-p", "cover_map"], env=env,
@@ -506,7 +613,7 @@ def escalate(spec: dict, root: Path, out: Path, survivors: list[dict], backups: 
                 report = out / "select-report.json"
                 select.write_text(json.dumps(plan["tests"]))
                 report.unlink(missing_ok=True)
-                env = child_env(MUTATE_SELECT_FILE=str(select), MUTATE_SELECT_REPORT=str(report))
+                env = child_env(root, MUTATE_SELECT_FILE=str(select), MUTATE_SELECT_REPORT=str(report))
                 args = [*spec["escalate"], "-p", "cover_map"]
                 # Workers pay only when the selection ran long enough in the map run to
                 # cover their startup.
@@ -554,6 +661,9 @@ def main() -> int:
     parser.add_argument("spec")
     parser.add_argument("--only", nargs="*", default=None)
     parser.add_argument("--no-escalate", action="store_true")
+    parser.add_argument("--no-setup", action="store_true",
+                        help="skip the setup mutant that checks the baseline imports each"
+                             " mutated Python file from root")
     parser.add_argument("--escalate-full", action="store_true",
                         help="re-run each survivor against the whole escalate selection")
     parser.add_argument("--workers", type=int, default=None,
@@ -641,6 +751,9 @@ def main() -> int:
 
     survivors = []
     try:
+        if not opts.no_setup and setup_mutants(spec, root, files, restore):
+            (out / "results.txt").write_text(line + "\n")
+            return 4
         for m in mutants:
             why = apply(root, m)
             if why:

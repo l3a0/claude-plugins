@@ -191,7 +191,9 @@ with tempfile.TemporaryDirectory() as root:
         f.write('B = 1\n')
     both = [{'name': 'flat', 'file': 'a__b.py', 'edits': [['A = 1', 'A = 2']]},
             {'name': 'nested', 'file': 'a/b.py', 'edits': [['B = 1', 'B = 2']]}]
-    code, out, rows = run(dict(spec, mutants=both), '--no-escalate')
+    # No test imports a__b.py, a/b.py or the dotfiles below, so the setup mutant would stop each of these runs.
+    # They test the backups, so they pass --no-setup.
+    code, out, rows = run(dict(spec, mutants=both), '--no-escalate', '--no-setup')
     backup = os.path.join(root, 'out', 'backup')
     with open(os.path.join(backup, 'a__b.py')) as f, open(os.path.join(backup, 'a', 'b.py')) as g:
         check('keeps each backup under its own path', code == 0 and f.read() == 'A = 1\n' and g.read() == 'B = 1\n')
@@ -199,7 +201,7 @@ with tempfile.TemporaryDirectory() as root:
 
     with open(os.path.join(repo, 'a', 'b.py'), 'w') as f:
         f.write('B = 1\nC = 3\n')
-    code, out, rows = run(dict(spec, mutants=[dict(both[1], name='nested again')]), '--no-escalate')
+    code, out, rows = run(dict(spec, mutants=[dict(both[1], name='nested again')]), '--no-escalate', '--no-setup')
     with open(os.path.join(backup, 'a', 'b.py')) as f:
         check('reruns with the same --out after a file was edited on purpose', code == 0 and f.read() == 'B = 1\nC = 3\n')
 
@@ -208,7 +210,7 @@ with tempfile.TemporaryDirectory() as root:
     with open(path, 'w') as f:
         json.dump(dict(spec, mutants=[hold], timeout=300), f)
     killed = os.path.join(root, 'out-kill9')
-    proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate'], start_new_session=True,
+    proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate', '--no-setup'], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     seen, deadline = False, time.monotonic() + 90
     while time.monotonic() < deadline and not seen:
@@ -219,7 +221,7 @@ with tempfile.TemporaryDirectory() as root:
     os.killpg(proc.pid, signal.SIGKILL)
     proc.wait(timeout=60)
     check('a kill -9 during a mutant leaves no clean marker', seen and not os.path.exists(os.path.join(killed, 'clean')))
-    done = subprocess.run([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate'], capture_output=True,
+    done = subprocess.run([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate', '--no-setup'], capture_output=True,
                           text=True, stdin=subprocess.DEVNULL)
     with open(os.path.join(killed, 'backup', 'a', 'b.py')) as f:
         check('refuses to overwrite the backup a killed run left', done.returncode != 0
@@ -230,7 +232,7 @@ with tempfile.TemporaryDirectory() as root:
     quick = os.path.join(root, 'spec-kill9-quick.json')
     with open(quick, 'w') as f:
         json.dump(dict(spec, mutants=[dict(hold, select=['tests/near.py'])]), f)
-    done = subprocess.run([sys.executable, SCRIPT, quick, '--out', killed, '--no-escalate'], capture_output=True,
+    done = subprocess.run([sys.executable, SCRIPT, quick, '--out', killed, '--no-escalate', '--no-setup'], capture_output=True,
                           text=True, stdin=subprocess.DEVNULL)
     check('reruns once the worktree matches the backup a killed run left', done.returncode == 0)
 
@@ -244,7 +246,7 @@ with tempfile.TemporaryDirectory() as root:
         path = os.path.join(root, 'spec-dot.json')
         with open(path, 'w') as f:
             json.dump(dict(spec, mutants=[hidden], timeout=300), f)
-        proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', dotted, '--no-escalate'], start_new_session=True,
+        proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', dotted, '--no-escalate', '--no-setup'], start_new_session=True,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
         seen, deadline = False, time.monotonic() + 90
         while time.monotonic() < deadline and not seen:
@@ -255,7 +257,7 @@ with tempfile.TemporaryDirectory() as root:
         proc.wait(timeout=60)
         with open(path, 'w') as f:
             json.dump(dict(spec, mutants=[dict(hidden, select=['tests/near.py'])]), f)
-        done = subprocess.run([sys.executable, SCRIPT, path, '--out', dotted, '--no-escalate'], capture_output=True,
+        done = subprocess.run([sys.executable, SCRIPT, path, '--out', dotted, '--no-escalate', '--no-setup'], capture_output=True,
                               text=True, stdin=subprocess.DEVNULL)
         with open(os.path.join(dotted, 'backup', name)) as f:
             check(f'refuses to overwrite the backup a killed run left of {name}', seen and done.returncode != 0
@@ -319,7 +321,7 @@ with tempfile.TemporaryDirectory() as root:
     with open(path, 'w') as f:
         json.dump(dict(spec, baseline=['tests/slow.py', '120'], mutants=[both[1]], timeout=300), f)
     killed = os.path.join(root, 'out-kill-base')
-    proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate'], start_new_session=True,
+    proc = subprocess.Popen([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate', '--no-setup'], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline and not os.path.exists(os.path.join(killed, 'clean')):
@@ -333,7 +335,7 @@ with tempfile.TemporaryDirectory() as root:
         f.write('D = 4\n')
     with open(path, 'w') as f:
         json.dump(dict(spec, mutants=[both[1]]), f)
-    done = subprocess.run([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate'], capture_output=True,
+    done = subprocess.run([sys.executable, SCRIPT, path, '--out', killed, '--no-escalate', '--no-setup'], capture_output=True,
                           text=True, stdin=subprocess.DEVNULL)
     check('reruns after a run killed before its first mutant, once a file was edited', done.returncode == 0)
 
@@ -358,7 +360,7 @@ with tempfile.TemporaryDirectory() as root:
                    env=dict(os.environ, HOME=home))
     check('a default folder found with looser permissions is made private again', stat.S_IMODE(os.stat(folder).st_mode) == 0o700)
 
-    code, out, rows = run(dict(spec, mutants=[both[1]]), '--no-escalate')
+    code, out, rows = run(dict(spec, mutants=[both[1]]), '--no-escalate', '--no-setup')
     code, out, rows = run(dict(spec, mutants=spec['mutants'][:1]), '--no-escalate')
     check('a clean run empties backup/ of an earlier spec\'s files', code == 0
           and not os.path.exists(os.path.join(root, 'out', 'backup', 'a', 'b.py'))
@@ -471,12 +473,98 @@ with tempfile.TemporaryDirectory() as root:
     check('runs every command of a selection and keeps each failure', code == 0
           and rows[1]['status'] == 'red' and rows[1]['failed'] == ['FAIL add'])
 
+    # A script that exits before its last line, run by its test as a child process, the way this repository's own
+    # tests run mutate.py. A raise added at the end of the file would never run.
+    with open(os.path.join(repo, 'tool.py'), 'w') as f:
+        f.write('import sys\nif __name__ == "__main__":\n    sys.exit(0)\n')
+    with open(os.path.join(repo, 'tests', 'runs_tool.py'), 'w') as f:
+        f.write('import subprocess, sys\ncode = subprocess.call([sys.executable, "tool.py"])\n'
+                'print("ok   tool" if code == 0 else "FAIL tool")\nsys.exit(code)\n')
+    code, out, rows = run(dict(spec, baseline=['tests/runs_tool.py'], select=['tests/runs_tool.py'], mutants=[
+        {'name': 'tool fails', 'file': 'tool.py', 'edits': [['sys.exit(0)', 'sys.exit(1)']]}]), '--no-escalate')
+    check('the setup mutant runs before a script exits, so a script its test runs as a child passes the check',
+          code == 0 and 'SETUP ok' in out and rows[1]['status'] == 'red')
+    with open(os.path.join(repo, 'tool.py')) as f:
+        check('the script is restored after its setup mutant', f.read().startswith('import sys\n'))
+
     code, out, rows = run(dict(spec, workers=4), '--no-escalate')
     check('says the script runner does not use workers', 'does not use them' in out)
     code, out, rows = run(dict(spec, runner='nose'))
     check('refuses an unknown runner', code != 0 and "runner must be 'pytest' or 'script'" in out)
     code, out, rows = run(dict(spec, select=[]))
     check('refuses an empty selection', code != 0 and 'names no command' in out)
+
+# An editable install. A checkout's virtualenv holds a .pth line that puts the checkout's own source on the path,
+# and a review lens runs the skill in an archive copy of that checkout with the checkout's interpreter.
+EDITABLE_TEST = '''import sys
+from pkg.mod import add
+from tests.support import WANT
+print(('ok   ' if add(2, 3) == WANT else 'FAIL ') + 'add')
+sys.exit(add(2, 3) != WANT)
+'''
+with tempfile.TemporaryDirectory() as root:
+    root = os.path.realpath(root)
+    venv = os.path.join(root, 'venv')
+    subprocess.run([sys.executable, '-m', 'venv', '--without-pip', venv], check=True)
+    py = os.path.join(venv, 'bin', 'python')
+    site = subprocess.run([py, '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], capture_output=True,
+                          text=True, check=True).stdout.strip()
+
+    def editable(layout):
+        """A checkout whose package sits under layout/, installed editable, and an archive copy of it."""
+        checkout, copy = os.path.join(root, layout + '-checkout'), os.path.join(root, layout + '-copy')
+        os.makedirs(os.path.join(checkout, layout, 'pkg'))
+        os.makedirs(os.path.join(checkout, 'tests'))
+        for path, text in ((f'{layout}/pkg/__init__.py', ''), (f'{layout}/pkg/mod.py', MOD), ('tests/__init__.py', ''),
+                           ('tests/support.py', 'WANT = 5\n'), ('tests/t.py', EDITABLE_TEST)):
+            with open(os.path.join(checkout, path), 'w') as f:
+                f.write(text)
+        with open(os.path.join(site, '_editable_pkg.pth'), 'w') as f:
+            f.write(os.path.join(checkout, layout) + '\n')
+        shutil.copytree(checkout, copy)
+        return checkout, copy, {'runner': 'script', 'root': copy, 'python': py, 'baseline': ['tests/t.py'],
+                                'select': ['tests/t.py'], 'mutants': [
+                                    {'name': 'add subtracts', 'file': f'{layout}/pkg/mod.py',
+                                     'edits': [['return a + b', 'return a - b']]}]}
+
+    out_dir = os.path.join(root, 'out')
+
+    def run_copy(spec, *args):
+        path = os.path.join(root, 'spec.json')
+        with open(path, 'w') as f:
+            json.dump(spec, f)
+        shutil.rmtree(out_dir, ignore_errors=True)
+        done = subprocess.run([sys.executable, SCRIPT, path, '--out', out_dir, '--no-escalate', *args],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        rows = []
+        if os.path.exists(os.path.join(out_dir, 'results.jsonl')):
+            with open(os.path.join(out_dir, 'results.jsonl')) as f:
+                rows = [json.loads(line) for line in f]
+        return done.returncode, done.stdout + done.stderr, rows
+
+    checkout, copy, spec = editable('src')
+    code, out, rows = run_copy(spec)
+    by = {r['name']: r for r in rows}
+    check("in a copy of a checkout installed editable, the tests import the copy's src and its tests package",
+          code == 0 and 'BASE green' in out and 'SETUP ok' in out)
+    check('in a copy of a checkout installed editable, a mutant of src is caught',
+          by.get('add subtracts', {}).get('status') == 'red' and by['add subtracts']['failed'] == ['FAIL add'])
+    with open(os.path.join(copy, 'src', 'pkg', 'mod.py')) as f, open(os.path.join(checkout, 'src', 'pkg', 'mod.py')) as g:
+        check('the copy is restored and the checkout is never written', f.read() == MOD and g.read() == MOD)
+
+    # A layout the runner does not put on the path, so the copy's package stays hidden behind the checkout's.
+    checkout, copy, spec = editable('lib')
+    code, out, rows = run_copy(spec)
+    check('the setup mutant stops a run whose tests import the mutated file from outside root', code == 4
+          and 'SETUP GREEN' in out and 'setup mutant of lib/pkg/mod.py' in out and rows == []
+          and 'add subtracts' not in out)
+    check('the stop names where Python finds the module',
+          f'Python finds pkg.mod at {os.path.join(checkout, "lib", "pkg", "mod.py")}, outside root' in out)
+    with open(os.path.join(copy, 'lib', 'pkg', 'mod.py')) as f:
+        check('the setup mutant is restored byte for byte', f.read() == MOD)
+    code, out, rows = run_copy(spec, '--no-setup')
+    check('with --no-setup the same mutant survives, which is the trap the setup mutant catches',
+          code == 0 and rows[1]['status'] == 'green' and 'SETUP' not in out)
 
 # The signal functions run in a child, so the signals they ignore stay this process's own.
 UNIT = '''import importlib.util, os, signal, sys
