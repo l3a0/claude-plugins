@@ -688,6 +688,22 @@ with tempfile.TemporaryDirectory() as root:
     check('the stop names where a finder on sys.meta_path, as setuptools installs one, finds the module', code == 4
           and f'Python finds pkg.mod at {os.path.join(checkout, "meta", "pkg", "mod.py")}, outside root' in out)
 
+    # An interpreter whose standard library folder holds its site-packages, as a system Python's can:
+    # a sitecustomize reports a fake stdlib folder and puts its site-packages on the path.
+    checkout, copy, spec = editable('site')
+    fake, custom = os.path.join(root, 'fake-stdlib'), os.path.join(root, 'custom')
+    os.makedirs(os.path.join(fake, 'site-packages', 'pkg'))
+    os.makedirs(custom)
+    shutil.copy(os.path.join(checkout, 'site', 'pkg', 'mod.py'), os.path.join(fake, 'site-packages', 'pkg', 'mod.py'))
+    open(os.path.join(fake, 'site-packages', 'pkg', '__init__.py'), 'w').close()
+    with open(os.path.join(custom, 'sitecustomize.py'), 'w') as f:
+        f.write(f'import sys, sysconfig\nsys.path.append({os.path.join(fake, "site-packages")!r})\n'
+                f'paths = sysconfig.get_paths\nsysconfig.get_paths = lambda *a, **k: dict(paths(*a, **k), stdlib={fake!r})\n')
+    os.remove(os.path.join(site, '_editable_pkg.pth'))
+    code, out, rows = run_copy(dict(spec, python=sys.executable), env=dict(os.environ, PYTHONPATH=custom))
+    check("the stop names an installed copy in a site-packages inside the standard library's folder", code == 4
+          and f'Python finds pkg.mod at {os.path.join(fake, "site-packages", "pkg", "mod.py")}, outside root' in out)
+
 # The signal functions run in a child, so the signals they ignore stay this process's own.
 UNIT = '''import importlib.util, os, signal, sys
 spec = importlib.util.spec_from_file_location('mutate', sys.argv[1])

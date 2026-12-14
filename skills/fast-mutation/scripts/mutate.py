@@ -384,13 +384,14 @@ SETUP_RAISE = "raise RuntimeError('fast-mutation setup mutant: this file was imp
 # --out itself, or a .pth file or a sitecustomize on the interpreter's own path or an inherited
 # PYTHONPATH, still runs, as it does in the tests. argv: the file's path relative to root, then the folders the tests put first.
 # Prints [[name, origin], ...] for each dotted name the path could carry, longest first, leaving out
-# a name it cannot resolve and an origin in the interpreter's standard library outside its
-# site-packages, so a file named like json that no test imports is never read as the library's json.
+# a name it cannot resolve and an origin in the interpreter's standard library, unless a folder on
+# its path is a site-packages or dist-packages, which hold installed copies. So a file named like
+# json that no test imports is never read as the library's json.
 FIND_ORIGIN = """
 import importlib.machinery, json, os, sys, sysconfig
 sys.path[0:0] = sys.argv[2:]
-folders = lambda *keys: tuple(os.path.join(os.path.realpath(sysconfig.get_paths()[k]), '') for k in keys)
-library, installed = folders('stdlib', 'platstdlib'), folders('purelib', 'platlib')
+library = tuple(os.path.join(os.path.realpath(sysconfig.get_paths()[k]), '') for k in ('stdlib', 'platstdlib'))
+installed = ('site-packages', 'dist-packages')
 parts = sys.argv[1][:-3].split('/')
 if parts[-1] == '__init__':
     parts = parts[:-1]
@@ -411,7 +412,7 @@ for i in range(len(parts)):
     except Exception:
         spec = None
     here = os.path.realpath(spec.origin) if spec and spec.origin else ''
-    if here and (not here.startswith(library) or here.startswith(installed)):
+    if here and (not here.startswith(library) or any(p in installed for p in here.split(os.sep))):
         found.append(['.'.join(names), spec.origin])
 print(json.dumps(found))
 """
