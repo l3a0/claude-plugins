@@ -10,9 +10,12 @@
 #
 # So each try updates the package lists, checks that apt-cache policy shows a version to install for every
 # package, and installs them. A failed update does not end a try by itself, because an archive these packages do
-# not come from can fail alone, as Microsoft's did with a 403 on 2026-12-14. Six tries ten seconds apart wait 50
-# seconds in all. After the last one the step fails, says why, and lists apt's source files with the time each was
-# written, which shows whether the Ubuntu source was missing or late.
+# not come from can fail alone, as Microsoft's did with a 403 on 2026-11-27 and 2026-12-14. It prints a warning on
+# the run instead. The price is that a failed Ubuntu archive can leave an older version of the package installed.
+#
+# Six tries ten seconds apart wait 50 seconds in all. After the last one the step fails, says why, and lists apt's
+# source files with the time each was written, which shows whether the Ubuntu source was missing or late. Nothing
+# here limits how long one apt call takes, so the workflow's timeout-minutes does.
 set -eu
 
 tries=6
@@ -25,7 +28,7 @@ fi
 
 try=1
 while :; do
-  sudo apt-get update || echo "apt-get update failed, so this try uses the package lists it has."
+  sudo apt-get update || echo "::warning title=apt-get update failed::This try uses the package lists apt already has."
 
   missing=
   for package in "$@"; do

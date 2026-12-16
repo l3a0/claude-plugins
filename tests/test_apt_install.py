@@ -5,7 +5,7 @@
 
 The stand-ins write each call to a log, so the test needs no Ubuntu, no network and no root, and waits for nothing.
 Each package becomes installable after a given number of updates, which is how a runner whose Ubuntu source arrives
-late looks to apt.
+late looks to apt. apt-get fails unless sudo started it, as it does on a runner.
 """
 import glob, json, os, re, subprocess, sys, tempfile
 
@@ -18,12 +18,17 @@ import json, os, sys
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 log = os.environ['STUB_LOG']
 if name == 'sudo':
+    os.environ['STUB_ROOT'] = '1'
     os.execvp(args[0], args)
+if name == 'apt-get' and 'STUB_ROOT' not in os.environ:
+    sys.exit(100)
 with open(log, 'a') as f:
     f.write(' '.join([name] + args) + '\\n')
 calls = open(log).read().splitlines()
 updates = calls.count('apt-get update')
 stub = json.loads(os.environ['STUB'])
+if name == 'ls':
+    sys.exit(2 if stub.get('ls_fails') else 0)
 if name == 'apt-get' and args[0] == 'update':
     sys.exit(100 if stub.get('update_fails') else 0)
 if name == 'apt-get' and args[0] == 'install':
@@ -32,7 +37,7 @@ if name == 'apt-get' and args[0] == 'install':
 if name == 'apt-cache':
     package = args[1]
     if updates >= stub['ready_after'].get(package, 10**6):
-        print(package + ':\\n  Installed: (none)\\n  Candidate: 15.1.0-1ubuntu1\\n  Version table:')
+        print(package + ':\\n  Installed: (none)\\n  Candidate: ' + stub.get('version', '15.1.0-1ubuntu1') + '\\n  Version table:')
     elif package in stub.get('known', []):
         print(package + ':\\n  Installed: (none)\\n  Candidate: (none)\\n  Version table:')
 '''
@@ -73,6 +78,8 @@ check('the first try updates once and does not wait',
 code, out, calls = run('rg', ready_after={'rg': 3})
 check('a package that appears on the third update installs then', code == 0 and len(installs(calls)) == 1)
 check('it waits ten seconds before each new try', calls.count('apt-get update') == 3 and calls.count('sleep 10') == 2)
+check('it says why each earlier try failed', all(
+    f'Try {n} of 6: apt has no version to install of: rg' in out for n in (1, 2)) and 'Try 3' not in out)
 
 code, out, calls = run('nope', ready_after={})
 check('a package that never appears fails the step', code == 1)
@@ -89,12 +96,19 @@ code, out, calls = run('rg', 'nope', ready_after={'rg': 1})
 check('one missing package of two fails the step and is the one named',
       code == 1 and not installs(calls) and 'no version to install of: nope.' in out)
 
-code, out, calls = run('a', 'b', ready_after={'a': 1, 'b': 1})
+code, out, calls = run('a', 'b', ready_after={})
+check('two missing packages are both named', code == 1 and 'no version to install of: a b.' in out)
+
+code, out, calls = run('nope', ready_after={}, ls_fails=True)
+check('a failed source listing still ends in the error', code == 1 and '::error title=apt install failed::' in out)
+
+code, out, calls = run('a', 'b', ready_after={'a': 1, 'b': 1}, version='1:2.52.6-0ubuntu0.26.04.2')
 check('two packages install in one call', installs(calls) == ['apt-get install -y --no-install-recommends a b'])
 
 code, out, calls = run('rg', ready_after={'rg': 1}, update_fails=True)
 check('a failed update does not stop a package apt can already see',
       code == 0 and calls.count('apt-get update') == 1 and len(installs(calls)) == 1)
+check('a failed update shows as a warning on the run', '::warning title=apt-get update failed::' in out)
 
 code, out, calls = run('rg', ready_after={'rg': 1}, install_failures=1)
 check('a failed install is tried again after a new update',
@@ -107,8 +121,9 @@ check('an install that keeps failing stops after six tries and says so',
 code, out, calls = run(ready_after={})
 check('no package is a usage error that runs nothing', code == 2 and not calls)
 
-workflows = glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.yml'))
-direct = [os.path.basename(w) for w in workflows if re.search(r'\bapt-get\b|\bsudo apt\b', open(w).read())]
+workflows = glob.glob(os.path.join(ROOT, '.github', 'workflows', '*.y*ml'))
+direct = [os.path.basename(w) for w in workflows
+          if re.search(r'(?m)^(?!\s*#).*(\bapt-get\b|\bsudo apt\b)', open(w).read())]
 check(f'no workflow installs a package without the script {direct}', len(workflows) >= 4 and not direct)
 
 sys.exit(1 if failures else 0)

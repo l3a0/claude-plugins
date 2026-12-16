@@ -10,6 +10,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install ripgrep for the leak test
+        timeout-minutes: 10
         run: sh .github/scripts/apt-install.sh ripgrep
       - name: Guard hook tests
         run: sh tests/test_board_guard.sh
