@@ -120,7 +120,7 @@ line() {
   [ -n "$inner" ] && live="$live holds-worktree"
   # An unfinished rebase or merge can hold edits git set aside, in this folder
   # alone, and a removal deletes the folder.
-  for f in rebase-merge rebase-apply sequencer MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
+  for f in rebase-merge rebase-apply sequencer MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG NOTES_MERGE_WORKTREE; do
     [ -e "$gitdir/$f" ] && { live="$live unfinished"; break; }
   done
   [ -n "$unread" ] && live="$live unchecked"

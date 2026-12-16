@@ -531,7 +531,7 @@ def whole():
     clears("an edit under skip-worktree exits non-zero", False, "dirty=1", marked("--skip-worktree"))
     clears("an edit under assume-unchanged exits non-zero", False, "dirty=1", marked("--assume-unchanged"))
     clears("a rebase paused with edits set aside exits non-zero", False, "live=[unfinished] safe=[origin/feat] dirty=0", paused)
-    for name in ("rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+    for name in ("rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "NOTES_MERGE_WORKTREE"):
         clears(f"a worktree with {name} exits non-zero", False, "unfinished]", marker(name))
     clears("a git too old for worktree list -z exits non-zero", False, "live=[unchecked]",
            stubbed("git", 'case "$*" in "worktree list --porcelain -z") exit 129 ;; esac'))
