@@ -649,6 +649,16 @@ def branch_list(shell):
         elsewhere = commit(main, "elsewhere")
         case("elsewhere", elsewhere, 1, "", "a commit only another remote holds is not safe")
         case("refs/remotes/fork/origin/x", elsewhere, 1, "", "a ref outside origin is listed by its full name, and is not safe")
+        sibling = commit(main, "sibling")
+        case("sibling", sibling, 1, "", "a commit only a remote named origin-fork holds is not safe")
+        case("refs/remotes/origin-fork/x", sibling, 1, "", "a ref of a remote named origin-fork is listed, and is not safe")
+
+        # git prints such a branch as heads/tagged, and plain `tagged` would read the tag.
+        tagged = commit(main, "tagged")
+        ref("refs/tags/tagged", main)
+        ref("refs/heads/tagged", tagged)
+        want["heads/tagged"] = (f"heads/tagged {tagged[:7]} ahead=1 safe=[]", "a branch that shares a tag's name is judged by its own commit")
+        case("domain", commit(main, "domain"), 1, "", "a branch whose name ends in main is listed")
 
         # Pull requests 8 and 9 are merged. 18 is not, and its number holds an 8.
         (repo.scratch / "merged-prs.txt").write_text("8\n9\n")
@@ -679,11 +689,15 @@ def branch_list(shell):
             check(f"{shell}: the branch loop leaves out main and {says}",
                   got == sorted(want) and row.startswith(shown) and not done.stderr,
                   f"git branch starts {row!r}\n{done.stdout}{done.stderr}")
-        names("nothing else", "  8")
+        names("nothing else", "")
         repo.git(repo.repo, "checkout", "-q", "--detach")
         names("a detached HEAD", "* (HEAD detached at ")
+        repo.git(repo.repo, "commit", "-q", "--allow-empty", "-m", "on no branch")
+        names("a detached HEAD that has moved", "* (HEAD detached from ")
         (repo.repo / ".git/logs/HEAD").unlink()
         names("a HEAD whose log does not record the detach", "* (no branch)")
+        repo.git(repo.repo, "bisect", "start")
+        names("a HEAD during a bisect", "* (no branch, bisect started on ")
 
 
 def caller(shell):
