@@ -56,7 +56,9 @@ M=$(git worktree list | head -1 | cut -d' ' -f1)
 A worktree is removable only when all five of these hold.
 
 1. **It is not the worktree this round runs in.** `list_sessions` leaves out the current session, so nothing else protects it, and git removes a worktree from inside it without complaint. Compare against `git rev-parse --show-toplevel`.
-2. **No unarchived session has it as its `cwd`.** Read `cwd`, not `branch`. `branch` is the branch a session started on, and a session that switched branches reports one it no longer uses. Read `isRunning` as no evidence either way. An open session between turns reports `false`, and so does one waiting on its own background sub-agents. Pass a `limit` above the default of 20 so no session is missed.
+2. **No session is using it.** Read this from two places, and keep the worktree when either shows a session.
+   - **`list_sessions` shows no unarchived session with it as its `cwd`.** Read `cwd`, not `branch`. `branch` is the branch a session started on, and a session that switched branches reports one it no longer uses. Read `isRunning` as no evidence either way. An open session between turns reports `false`, and so does one waiting on its own background sub-agents. Pass a `limit` above the default of 20 so the limit cuts none. The list can still leave out a live session, so finding none there proves nothing.
+   - **The loop below prints `live=[]` for it.** Those brackets hold the signs of a session that the list can miss, and `### Signs of a session the list leaves out` says what each one means.
 3. **Its `HEAD` commit is safe.** Test the worktree's `HEAD` itself, not only its branch, because a worktree with no branch checked out holds commits that no branch names. The commit is safe when `origin/main` contains it, when a branch on `origin` contains it, or when a merged pull request still holds it on GitHub. The text before the loops below says what counts as each and which refs do not.
 4. **It holds no uncommitted changes.** `git status --porcelain` is empty. That listing omits ignored files, which `git worktree remove` deletes silently. `--ignored` shows them. Caches such as `.venv/` and `.pytest_cache/` are expected, and anything else is a reason to keep the worktree.
 5. **It is not locked.** `git worktree list --porcelain` prints `locked` with a reason for a sub-agent's worktree. The pid in that reason belongs to the host session's `claude` process, not to the agent, so a live pid shows only that the host is alive. Leave a locked worktree alone. If its pid is gone and the other checks pass, `git worktree unlock` it first, because `git worktree remove` refuses any locked worktree.
@@ -64,6 +66,36 @@ A worktree is removable only when all five of these hold.
 `isRunning` cost something once already. On 2026-10-05 UTC the session building [l3a0/quantitative-trading#335](https://github.com/l3a0/quantitative-trading/issues/335) reported `isRunning: false`, and its branch sat at `main` with no commits of its own. Its worktree held seven modified files. Minutes later it opened [l3a0/quantitative-trading PR #369](https://github.com/l3a0/quantitative-trading/pull/369) from that branch, and the files turned out to be review fixes in progress. Check 4 is what kept the worktree.
 
 The same evidence does not show that work has stalled. Before reporting a session as stuck, re-run `gh pr list --state open --limit 1000` and read its latest events with `list_events`, because a pull request may have opened since the worktree was classified.
+
+### Signs of a session the list leaves out
+
+`list_sessions` has missed live sessions in two rounds of l3a0/ithildin-runtime, and [#66](https://github.com/l3a0/claude-plugins/issues/66) records both.
+
+1. On 2026-10-29 a round removed a worktree that had passed every check. A session the list did not show had pushed its branch, the head of [l3a0/ithildin-runtime PR #15](https://github.com/l3a0/ithildin-runtime/pull/15), about ten minutes earlier. The commits were on GitHub, so the round could restore them, but not the ignored `.venv/` and `.pytest_cache/`.
+2. On 2026-11-03 four worktrees passed the same checks, and three of them held branches of open pull requests pushed minutes earlier. The list showed no session for any of the four, even with archived ones included and 300 sessions read.
+
+So the loop looks for five other signs and prints each one it finds in `live=[...]`. It prints `unchecked` there when it could not look for all of them.
+
+**Table:** What each word in `live=[...]` means
+
+| Printed | What the loop found |
+| --- | --- |
+| `open-pr/N` | The worktree's `HEAD` is the head of open pull request N, or the branch it has checked out has the same name as that pull request's branch. |
+| `pushed` | A branch on `origin` other than `main` sits at the worktree's `HEAD`, and this clone pushed or fetched it there in the last 24 hours. |
+| `head-moved` | The worktree was created, or had a commit, a checkout or a reset, in the last 24 hours. |
+| `transcript` | A session started in this folder has a transcript under `~/.claude/projects/` written in the last 24 hours. |
+| `process:NAMES` | Processes with these names are running with the worktree, or a folder inside it, as their working directory. |
+| `unchecked` | The list of open pull requests or of processes could not be read, so a missing sign means nothing. |
+
+**Any word there keeps the worktree, and empty brackets never clear one on their own.** Keeping a worktree loses nothing, so each test leans that way. The other four checks still have to pass, and so does the list.
+
+Each sign covers sessions the others miss.
+
+- **A worktree made by a session that started somewhere else** has no transcript and often no process of its own. On 2026-12-16 a session that started in this repository had just made a worktree of l3a0/marketlake in its scratch folder. It sat at `main` with nothing changed, so the checks on lost work passed, and `head-moved` was the only sign of it.
+- **A session waiting on the owner** can go a day without writing, and while the app keeps its `claude` process open, that process still has the folder as its working directory.
+- **A session whose process has ended** can be resumed, so no process proves nothing. Its open pull request or its transcript is what still shows.
+
+The price is that a finished worktree can stay for up to a day after its last activity, until a later round removes it. A transcript can also look newer than it is, because the app sometimes rewrites the times of many at once. On 2026-11-03 all four transcripts carried one identical time. Raise `HOURS` at the top of the loop for a longer window, and never lower it to clear a worktree.
 
 ### What counts as safe
 
@@ -129,11 +161,21 @@ If the fetch fails, find why and rerun the block before removing anything. The l
 
 ### The loops
 
-This prints what checks 3 to 5 need for every worktree.
+This prints what checks 2 to 5 need for every worktree, apart from what `list_sessions` shows. Run it just before removing anything, because a session can start in a worktree at any time.
 
 ```bash
+HOURS=24
+REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 MERGED="<scratch>/merged-commits.txt"
 MERGEDPRS="<scratch>/merged-prs.txt"
+PROJECTS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+SINCE=$(( $(date +%s) - HOURS * 3600 ))
+OPEN="$(gh pr list --repo "$REPO" --state open --limit 1000 --json number,headRefOid,headRefName --jq '.[] | "\(.headRefOid) \(.headRefName) \(.number)"')" || OPEN=failed
+CWDS="$(lsof -a -d cwd -u "$(id -un)" -Fcn 2>/dev/null | awk '/^c/ {c = substr($0, 2); gsub(/[ \t]/, "-", c)} /^n/ {print c "\t" substr($0, 2)}')"
+recent() {
+  t=$(git -C "$1" log -g -1 --date=unix --format=%gd "$2" -- 2>/dev/null | sed -n 's/.*@{\([0-9]*\)}$/\1/p')
+  [ "${t:-0}" -ge "$SINCE" ]
+}
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
   if ! h=$(git -C "$w" rev-parse HEAD 2>/dev/null) || [ "$(git -C "$w" rev-parse --show-toplevel 2>/dev/null)" != "$w" ]; then
     echo "$w unreadable, skipped"; continue
@@ -142,12 +184,29 @@ git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
   grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"
-  echo "$w head=${h:0:7} branch=$(git -C "$w" branch --show-current) safe=[${safe}] dirty=$(git -C "$w" status --porcelain | wc -l | tr -d ' ') ignored=$(git -C "$w" status --porcelain --ignored | grep -c '^!!')"
+  b=$(git -C "$w" branch --show-current)
+  live=""
+  { [ "$OPEN" = failed ] || [ -z "$CWDS" ]; } && live="$live unchecked"
+  pr=$(printf '%s\n' "$OPEN" | H="$h" B="$b" awk '$1 == ENVIRON["H"] || (ENVIRON["B"] != "" && $2 == ENVIRON["B"]) {print $3; exit}')
+  [ -n "$pr" ] && live="$live open-pr/$pr"
+  pushed=$(git for-each-ref --points-at "$h" --format='%(refname)' refs/remotes/origin/ | grep -vxE 'refs/remotes/origin/(HEAD|main)' | while read -r r; do recent "$w" "$r" && echo yes; done)
+  [ -n "$pushed" ] && live="$live pushed"
+  { recent "$w" HEAD || [ -n "$(find "$(git -C "$w" rev-parse --absolute-git-dir)/HEAD" -mmin -$((HOURS * 60)))" ]; } && live="$live head-moved"
+  slug=$(printf '%s' "$w" | sed 's/[^A-Za-z0-9]/-/g')
+  [ -n "$(find "$PROJECTS/$slug" -name '*.jsonl' -mmin -$((HOURS * 60)) 2>/dev/null | head -1)" ] && live="$live transcript"
+  procs=$(printf '%s\n' "$CWDS" | W="$w" awk -F'\t' '($2 == ENVIRON["W"] || index($2, ENVIRON["W"] "/") == 1) && !seen[$1]++ {o = o "," $1} END {print substr(o, 2)}')
+  [ -n "$procs" ] && live="$live process:$procs"
+  echo "$w head=${h:0:7} branch=$b live=[${live# }] safe=[${safe}] dirty=$(git -C "$w" status --porcelain | wc -l | tr -d ' ') ignored=$(git -C "$w" status --porcelain --ignored | grep -c '^!!')"
 done
 git worktree list --porcelain | grep -B3 '^locked'
 ```
 
-`merged-pr` is the list test, and `merged-pr/N` is the ancestry test against pull request N. `git for-each-ref --contains` runs the ancestry test of `git merge-base --is-ancestor` against every fetched head in one call, rather than one process per head. The `grep -xF -f "$MERGEDPRS"` keeps only the merged numbers, so an open pull request's head that someone fetched into `refs/pr-heads/` does not count.
+`live` holds the signs of a session, from the table above. Two choices in how the loop reads them matter.
+
+1. It takes the time of `HEAD`'s last move from the entry inside git's log of `HEAD` rather than from the log file's own time, because `git gc` rewrites every such file and would make each worktree look active. A worktree the desktop app makes has no such log until something moves its `HEAD`, so the loop also reads the time of the worktree's `HEAD` file, which git writes when it makes the worktree and `git gc` leaves alone.
+2. It leaves out the time of the worktree's `index` file, because `git status` can rewrite that file, and the loop runs `git status` in every worktree.
+
+In `safe`, `merged-pr` is the list test, and `merged-pr/N` is the ancestry test against pull request N. `git for-each-ref --contains` runs the ancestry test of `git merge-base --is-ancestor` against every fetched head in one call, rather than one process per head. The `grep -xF -f "$MERGEDPRS"` keeps only the merged numbers, so an open pull request's head that someone fetched into `refs/pr-heads/` does not count.
 
 A worktree printed as unreadable usually has a directory that is gone or a `.git` file that is broken. Git cannot reach its files, so check 4 cannot pass, and the loop skips it rather than test an empty commit. Report it as kept. Before this guard, an empty `HEAD` reached `gh pr list --search ""`, which returns the most recently created merged pull request, so the line called an unchecked worktree safe.
 
@@ -191,17 +250,30 @@ Run `git worktree prune` only when that dry run names no worktree the loop print
 
 Archive a finished session only when the owner has asked for it in this conversation. Archiving stops the session and is the owner's call, even when the board says its loop exited.
 
-Report what was removed, and what was kept with the reason for each. Include stash entries from `git stash list`, which survive every removal above and which nothing else surfaces. The kept list is where the owner learns about work in progress that nothing else announces, such as the worktree check 4 kept.
+Report what was removed, and what was kept with the reason for each. For a worktree check 2 kept, name the words `live=[...]` printed for it, with the pull request linked, and say whether `list_sessions` showed a session there. A worktree kept by those words alone may hold a session the owner cannot see in the list. Include stash entries from `git stash list`, which survive every removal above and which nothing else surfaces. The kept list is where the owner learns about work in progress that nothing else announces, such as the worktree check 4 kept.
 
 ## 3. Check the build board
 
-A GitHub Action rebuilds the board from GitHub on most changes, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. The step runs in this order.
+A GitHub Action rebuilds the board from GitHub on most changes, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. `### Read the caller from origin/main` gives the lines that go before it. The step runs in this order.
 
 1. It starts a run of the Action.
 2. It checks that the Action's last finished run succeeded.
 3. It builds the same `board.json` into a scratch directory, so step 4 reads GitHub as it stands rather than as the last run saw it.
 4. It reports what that build listed, any marker a session left unset, and any stale `working:` label.
 5. It confirms the page drew the published board.
+
+### Read the caller from origin/main
+
+The setup block and the build command both read `.github/workflows/board.yml` from the current folder, and a checkout can hold an old copy or none. On 2026-12-16 the main checkouts of l3a0/ithildin-runtime and l3a0/repo-template each sat on a branch with no such file, and a round may not switch them. So put these lines at the top of every call that runs the setup block or the build. They copy the file from `origin/main` into the scratch directory and run the rest of the call there.
+
+```bash
+mkdir -p <scratch>/caller/.github/workflows
+git show origin/main:.github/workflows/board.yml > <scratch>/caller/.github/workflows/board.yml
+export GIT_DIR="$(git rev-parse --absolute-git-dir)"
+cd <scratch>/caller
+```
+
+`GIT_DIR` tells `gh` and `git` which repository the scratch folder stands in for. A `git show` that fails leaves the copied file empty, so the setup block then prints `board=none`. That means the repository has no board only when `git show` said the path does not exist in `origin/main`.
 
 ### Start a run, and check the last one
 
@@ -341,7 +413,7 @@ Say which candidates only the owner can act on, and which a new session can star
 
 ### Post the cost totals a merge left owed
 
-The owner's rule on cost has the session that hands over work post a `## Cost` comment on its issue, and has a `## Cost total` posted once the issue closes. A merge that closes an issue leaves nobody to post the total, so the round posts it. This prints each issue closed in the last 14 days that has a `## Cost` comment newer than its newest `## Cost total`, or no total at all.
+The owner's rule on cost has the session that hands over work post a `## Cost` comment on its issue, and has a `## Cost total` posted once the issue closes. The `l3a0:loop-cost` skill prices a loop and gives the form of a `## Cost` comment. A merge that closes an issue leaves nobody to post the total, so the round posts it. This prints each issue closed in the last 14 days that has a `## Cost` comment newer than its newest `## Cost total`, or no total at all.
 
 ```bash
 since=$(date -v-14d +%Y-%m-%d 2>/dev/null || date -d '14 days ago' +%Y-%m-%d)

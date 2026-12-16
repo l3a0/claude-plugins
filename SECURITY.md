@@ -77,9 +77,12 @@ exact access). Reports of particular interest:
   or any way the script reads a file outside the repository.
 - `update-build-board` and `sync-prune-next` act on GitHub as the user's
   `gh` login, setting labels, posting comments, dispatching a workflow, and
-  deleting local worktrees and branches. In scope is any path where text in
-  an issue, a comment or a page steers one of those actions, or where the
-  pruning loop calls unpushed work safe.
+  deleting local worktrees and branches. To tell whether a session is still
+  using a worktree, the pruning loop reads the names and working folders of
+  the user's running processes, and the modification times of transcripts
+  under `~/.claude/projects`, never what a transcript says. In scope is any
+  path where text in an issue, a comment or a page steers one of those
+  actions, or where the pruning loop calls unpushed work safe.
 - `book-text` reads a book PDF the user supplies with poppler's command-line
   tools and Apple Vision, and its scripts make no network call. Its output
   is a copyrighted book's full text, and each script refuses an output
