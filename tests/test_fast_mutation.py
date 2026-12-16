@@ -663,7 +663,7 @@ check("the OpenTofu section's only code blocks are the JSON spec and the bash bl
       and '\r' not in TOFU_SECTION and not refused)
 # A span that is only `tofu test` or `mutate.py` names the program. Anything more could be copied and run outside env -i.
 spans = [s[1] for s in re.findall(r'(`+)(.+?)(?<!`)\1(?!`)', TOFU_PROSE, re.S)]
-refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<!\*\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
+refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<![\w*]\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
 for span in refused:
     print('     a command a reader could run outside env -i:', span[:120])
 check("the OpenTofu section's inline code holds no tofu or mutate.py command; name the subcommand or the flag alone, as "
@@ -726,19 +726,20 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'fails until a `mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant.',
           "To find each module's `required_providers` block, and a child's `provider` block or an alias, read every "
           'configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.',
-          'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name, '
-          'and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder.',
+          'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name. '
+          '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder, and `-a` reads a file that holds a zero '
+          'byte, which `rg` otherwise skips.',
           'A child module that declares a provider block of its own cannot be mocked from a test file, so a suite that reaches '
           'one is not mutated this way either.',
-          'An alias nothing uses still needs its mock, so that nothing a mutant changes can reach a real provider through it.',
-          'An entry with no `source` means `hashicorp/<name>` on that same host.',
+          'An alias nothing uses still needs its mock, so that this check does not depend on finding every use of an alias.',
+          'A `required_providers` entry with no `source` means `hashicorp/<name>` on that same host, except `terraform`, which '
+          'means the built-in provider.',
           "read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.",
           "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
           "Where `init` wrote no such file, read the module's own folder.",
-          "rg -n -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>",
+          "rg -n -a -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>",
           'the module itself and its children, with a registry module under the hidden `.terraform/modules` folder',
-          '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder',
-          "so read it, or search its decoded keys and values with `jq -r '[paths|.[]|strings] + [..|strings] | unique[]' <file> | rg -w "
+          "so read it, or search its decoded keys and values, a repeated key's included, with `jq -r --stream '.[0][], .[1]? | strings' <file> | rg -w "
           "'provider|alias|required_providers'`",
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `providers` map of a `module` block, '
