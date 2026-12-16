@@ -206,6 +206,39 @@ with tempfile.TemporaryDirectory() as d:
           and not any(h.get('check') for h in rows[:7]))
     code, out, err = run('hlmap.py', pages, hl, hl)
     check('hlmap refuses to write over its input', code != 0 and 'overwrite' in err)
+    # A hard link and a symlink are second names for one file on every filesystem, so they show on Linux what a change
+    # of case shows on macOS. The last run fails every os.stat of the output, as a faulty disk would.
+    disk_error = ("import errno, os, runpy, sys\n"
+                  "real, out = os.stat, sys.argv[1]\n"
+                  "def stat(path, *args, **kwargs):\n"
+                  "    if path == out:\n"
+                  "        raise OSError(errno.EIO, 'injected disk error', path)\n"
+                  "    return real(path, *args, **kwargs)\n"
+                  "os.stat = stat\n"
+                  "sys.argv = sys.argv[2:]\n"
+                  "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+    script, link = os.path.join(SCRIPTS, 'hlmap.py'), os.path.join(d, 'second_name')
+    for name, path in (('book text', pages), ('highlights', hl)):
+        with open(path, 'rb') as f:
+            before = f.read()
+        for kind, make, wrap, want in (
+                ('refuses to write over a hard link to', os.link, [], 'overwrite'),
+                ('refuses to write over a symlink to', os.symlink, [], 'overwrite'),
+                ('stops on a disk error while comparing the output with', os.link, ['-c', disk_error, link],
+                 'injected disk error')):
+            make(path, link)
+            r = subprocess.run([sys.executable, '-I', *wrap, script, pages, hl, link], capture_output=True, text=True)
+            with open(path, 'rb') as f:
+                kept = f.read() == before
+            check(f'hlmap {kind} its {name}', r.returncode != 0 and want in r.stderr and kept)
+            os.unlink(link)
+            with open(path, 'wb') as f:
+                f.write(before)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, os.path.join(d, '.', 'missing.txt'))
+    check('hlmap refuses an output named as an input that does not exist yet', code != 0 and 'overwrite' in err)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json)
+    check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
+          and 'missing.txt' in err)
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')
