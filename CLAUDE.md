@@ -223,7 +223,7 @@ The repo holds no secrets today, and no skill needs a credential of its own. The
 
 1. **Extracted highlights, captures and run directories.** They hold copyrighted book text, and [README.md](README.md) asks that extracted notes stay private.
 2. **Amazon account identifiers.** The Kindle app's annotation database sits under a folder named for the account, so a tracked file writes that segment as a wildcard, the way `skills/kindle-highlights/SKILL.md` writes `amzn1.account.*`.
-3. **The board's files under `~/.config/board/`, each seat's notes under `~/.claude/agent-memory/l3a0-board-<seat>/`, and any figure from the brief.** The brief describes the user's venture and finances. The minutes, each seat's ledger and the files naming the option the user favors hold personal finances too, and the notes hold each seat's reasoning about the venture. `skills/ask-board/SKILL.md` says where each one lives under `## Where the files live`, and keeps the files under `~/.config/board/` out of issues and pull requests too.
+3. **The board's files under `~/.config/board/`, each seat's notes under `~/.claude/agent-memory/l3a0-board-<seat>/`, and any figure from the brief.** The brief is the file that describes the user's venture and finances. Together they hold the user's finances and the seats' reasoning about the venture, so none of them goes into an issue, a pull request or a comment either. `skills/ask-board/SKILL.md` lists each file under `## Where the files live`.
 4. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
 
 ## Committing
