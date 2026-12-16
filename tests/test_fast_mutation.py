@@ -653,7 +653,7 @@ TOFU_PROSE = TOFU_SECTION
 for block in ('```json\n' + TOFU_JSON_PINNED + '```\n', '```bash\n' + TOFU_BASH_PINNED + '```\n'):
     TOFU_PROSE = TOFU_PROSE.replace('\n' + block, '\n', 1)
 MARK = r'(?:[-*+]|\d+[.)])'
-BLOCK_LINE = re.compile(rf'```|~~~|^(?: {{4}}| {{0,3}}\t)|^\s*(?:{MARK}\s+)*>|^\s*(?:{MARK}\s+)*{MARK}(?:\t| {{5,}})|<(?:pre|code)\b', re.I)
+BLOCK_LINE = re.compile(rf'```|~~~|^(?: {{4}}| {{0,3}}\t)|^\s*(?:{MARK}\s+)*>|^\s*(?:{MARK}\s+)*{MARK}(?: *\t| {{5,}})|<(?:pre|code)\b', re.I)
 refused = [line for line in TOFU_PROSE.split('\n') if BLOCK_LINE.search(line)]
 for line in refused:
     print('     reads as a code block or a quote:', line[:120])
@@ -663,7 +663,7 @@ check("the OpenTofu section's only code blocks are the JSON spec and the bash bl
       and '\r' not in TOFU_SECTION and not refused)
 # A span that is only `tofu test` or `mutate.py` names the program. Anything more could be copied and run outside env -i.
 spans = [s[1] for s in re.findall(r'(`+)(.+?)(?<!`)\1(?!`)', TOFU_PROSE, re.S)]
-refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<!\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
+refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<!\*\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
 for span in refused:
     print('     a command a reader could run outside env -i:', span[:120])
 check("the OpenTofu section's inline code holds no tofu or mutate.py command; name the subcommand or the flag alone, as "
@@ -671,8 +671,18 @@ check("the OpenTofu section's inline code holds no tofu or mutate.py command; na
       not refused)
 check("the OpenTofu section runs up to the next one, so no heading inside it ends what these checks read",
       skill_text.split("## An OpenTofu module's tests\n")[1][len(TOFU_SECTION):].startswith('\n## A sentence a test pins in a document\n'))
+
+
+def lacking(text, sentences):
+    """The pinned sentences that text does not hold, each printed, so a rewording shows which pin to change with it."""
+    missing = [s for s in sentences if s not in text]
+    for s in missing:
+        print('     the section lacks this pinned text:', s)
+    return missing
+
+
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
-      all(s in TOFU_SECTION for s in (
+      not lacking(TOFU_SECTION, (
           '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
           "for every module the spec's baseline and `escalate` commands run",
           '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. '
@@ -718,8 +728,10 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.',
           'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name, '
           'and `--max-depth 1` keeps the search to the files OpenTofu reads in that folder.',
-          'A child module that declares a provider block of its own cannot be mocked from a test file',
-          'each test file replaces it with `override_module { target = module.<name> }`',
+          'A child module that declares a provider block of its own cannot be mocked from a test file, so a suite that reaches '
+          'one is not mutated this way either.',
+          'An alias nothing uses still needs its mock, so that nothing a mutant changes can reach a real provider through it.',
+          'An entry with no `source` means `hashicorp/<name>` on that same host.',
           "read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.",
           "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
           "Where `init` wrote no such file, read the module's own folder.",
@@ -731,7 +743,7 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
           'It also adds or changes no `required_providers` block, module `source`, `providers` map of a `module` block, '
           '`provider` block, `provider` argument, `command` line or call to a provider-defined function. It adds no call to a '
-          'function that reads a file, such as `file()`, and changes no path that such a function reads.',
+          'function that reads a file, such as `file()`, and changes no path or pattern that such a function reads.',
           'For the drift module and both callers, every `run` block in the four test files says `command = plan`, '
           'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
           'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider, and '
