@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Print what the sync-prune-next skill's checks 2 to 5 need for every worktree.
+#
+#     worktrees.sh <scratch>           one line for every worktree
+#     worktrees.sh <scratch> <path>    one line for that worktree, and exit 0
+#                                      only when the line clears it
+#
+# <scratch> holds merged-commits.txt and merged-prs.txt, which the skill's two
+# fetch blocks write. `live=[...]` holds the signs that a session is using the
+# worktree or one inside it, and SKILL.md's table says what each word means.
+# With a path, the exit code is 0 only when live is empty, safe is not, and
+# dirty is 0, so a removal can be chained to it. It does not read the
+# list_sessions tool or whether the worktree is locked, and `ignored=` is only a
+# count to look at. It changes nothing but the index files `git status`
+# refreshes. Set HOURS to look back further than 24 hours.
+
+HOURS=${HOURS:-24}
+unset GIT_DIR GIT_WORK_TREE
+scratch="$1"
+only="$2"
+[ -d "$scratch" ] || { echo "usage: worktrees.sh <scratch> [<path>]" >&2; exit 2; }
+
+merged="$scratch/merged-commits.txt"
+merged_prs="$scratch/merged-prs.txt"
+projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+since=$(( $(date +%s) - HOURS * 3600 ))
+
+# One line for each open pull request: head commit, branch, number. A fork's
+# branch prints as `-`, because it shares no name with a branch here.
+repo="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+open="$(gh pr list --repo "$repo" --state open --limit 1000 \
+  --json number,headRefOid,headRefName,isCrossRepository \
+  --jq '.[] | "\(.headRefOid) \(if .isCrossRepository then "-" else .headRefName end) \(.number)"')" || open=failed
+
+# One line for each of the user's processes: name, a tab, working folder.
+blind=""
+listed="$(lsof -a -d cwd -u "$(id -un)" -Fcn 2>/dev/null)" || blind=yes
+cwds="$(printf '%s\n' "$listed" |
+  awk '/^c/ {c = substr($0, 2); gsub(/[ \t]/, "-", c)} /^n/ {print c "\t" substr($0, 2)}')"
+
+# This script's own process is in any full list, so a list without it is short.
+printf '%s\n' "$listed" | grep -qxF "p$$" || blind=yes
+[ "$open" = failed ] && blind=yes
+ls "$projects" >/dev/null 2>&1 || blind=yes
+
+# Whether a ref last moved within HOURS, read from the entry inside its log.
+recent() {
+  moved=$(git -C "$1" log -g -1 --date=unix --format=%gd "$2" -- 2>/dev/null | sed -n 's/.*@{\([0-9]*\)}$/\1/p')
+  [ "${moved:-0}" -ge "$since" ]
+}
+
+line() {
+  w="$1"
+  if ! h=$(git -C "$w" rev-parse HEAD 2>/dev/null) || [ "$(git -C "$w" rev-parse --show-toplevel 2>/dev/null)" != "$w" ]; then
+    printf '%s unreadable, skipped\n' "$w"
+    return 1
+  fi
+  b=$(git -C "$w" branch --show-current)
+
+  safe=$( { git merge-base --is-ancestor "$h" origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  grep -qxF "$h" "$merged" && safe="$safe merged-pr"
+  pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$merged_prs" | head -1)
+  [ -n "$pr" ] && safe="$safe merged-pr/$pr"
+
+  live=""
+  unread="$blind"
+  # lsof writes such a path another way, so the process test cannot match it.
+  [ "$(printf '%s' "$w" | LC_ALL=C tr -d '\040-\133\135-\176' | wc -c)" -gt 0 ] && unread=yes
+
+  upstream=$(git -C "$w" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)
+  pr=$(printf '%s\n' "$open" | H="$h" B="$b" U="${upstream#origin/}" awk '
+    $1 == ENVIRON["H"] {head = $3}
+    $2 != "" && ($2 == ENVIRON["B"] || $2 == ENVIRON["U"]) {name = $3}
+    END {print head ? head : name}')
+  [ -n "$pr" ] && live="$live open-pr/$pr"
+
+  pushed=$(git for-each-ref --points-at "$h" --format='%(refname)' refs/remotes/origin/ |
+    grep -vxE 'refs/remotes/origin/(HEAD|main)' |
+    while read -r r; do if recent "$w" "$r"; then echo yes; elif [ -z "$moved" ]; then echo unread; fi; done)
+  case "$pushed" in *yes*) live="$live pushed" ;; *unread*) unread=yes ;; esac
+
+  gitdir=$(git -C "$w" rev-parse --absolute-git-dir)
+  { recent "$w" HEAD || [ -n "$(find "$gitdir/HEAD" -mmin -$((HOURS * 60)))" ]; } && live="$live head-moved"
+
+  # Claude Code shortens a longer name and adds a hash, so it cannot be matched.
+  [ ${#w} -gt 200 ] && unread=yes
+  folder="$projects/$(printf '%s' "$w" | sed 's/[^A-Za-z0-9]/-/g')"
+  if [ -e "$folder" ]; then
+    written=$(find "$folder/" -name '*.jsonl' -mmin -$((HOURS * 60)) 2>/dev/null) || unread=yes
+    [ -n "$written" ] && live="$live transcript"
+  fi
+
+  names=$(printf '%s\n' "$cwds" | W="$w" awk -F'\t' '($2 == ENVIRON["W"] || index($2, ENVIRON["W"] "/") == 1) && !seen[$1]++ {o = o "," $1} END {print substr(o, 2)}')
+  [ -n "$names" ] && live="$live process:$names"
+  git worktree list --porcelain | W="worktree $w/" awk 'index($0, ENVIRON["W"]) == 1 {found = 1} END {exit !found}' && live="$live holds-worktree"
+  [ -n "$unread" ] && live="$live unchecked"
+
+  # A warning counts as a change, because git then skipped part of the folder.
+  if changes=$(git -C "$w" status --porcelain --untracked-files=normal 2>&1); then dirty=$(printf '%s' "$changes" | grep -c ''); else dirty=unread; fi
+  printf '%s head=%s branch=%s live=[%s] safe=[%s] dirty=%s ignored=%s\n' "$w" "${h:0:7}" "$b" "${live# }" "${safe# }" "$dirty" \
+    "$(git -C "$w" status --porcelain --ignored | grep -c '^!!')"
+  [ -z "$live" ] && [ -n "$safe" ] && [ "$dirty" = 0 ]
+}
+
+if [ $# -gt 1 ]; then
+  line "$only"
+  exit
+fi
+git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do line "$w"; done
+git worktree list --porcelain | grep -B3 '^locked'
+exit 0

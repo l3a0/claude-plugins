@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Run the worktree loop printed in sync-prune-next's SKILL.md on real git worktrees.
+"""Run sync-prune-next's scripts/worktrees.sh on real git worktrees.
 
 A round removes a worktree whose line reads `live=[]`, so a sign of a session
 that the loop misses can cost that session its checkout. Each check builds a
 worktree that shows one sign and no other, and reads what the loop prints for
-it. `gh` and `lsof` are stand-ins that print what a check gives them. The loop
-runs under bash, and under zsh too where it is installed, because a Claude Code
-session on macOS runs commands in zsh.
+it. `gh` and `lsof` are stand-ins that fail unless they are called with the
+arguments the script needs, and `gh` runs the script's own `--jq` filter on JSON.
+One check runs the real `lsof` where it is installed. The lines in SKILL.md that
+read the board's caller run under bash, and under zsh too where it is installed,
+because a Claude Code session on macOS pastes them into zsh.
 """
 
+import json
 import os
 import re
 import shutil
@@ -19,9 +22,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "skills/sync-prune-next/scripts/worktrees.sh"
 SKILL = (ROOT / "skills/sync-prune-next/SKILL.md").read_text()
 NOW = int(time.time())
 OLD = NOW - 3 * 86400
+INSIDE, OUTSIDE = NOW - 23 * 3600, NOW - 25 * 3600
 failures = 0
 
 
@@ -42,8 +47,7 @@ def block(first_line):
     return found[0]
 
 
-LOOP = block("HOURS=24\n")
-CALLER = block("mkdir -p <scratch>/caller/")
+CALLER = block("cd <checkout>\n")
 
 
 class Repo:
@@ -59,8 +63,14 @@ class Repo:
             folder.mkdir(parents=True)
         for name in ("merged-commits.txt", "merged-prs.txt"):
             (self.scratch / name).write_text("")
-        self.stub("gh", 'case "$1 $2" in "repo view") echo o/r ;; "pr list") cat "$STUB/open" && exit "$(cat "$STUB/gh-exit")" ;; esac')
-        self.stub("lsof", 'cat "$STUB/cwds"')
+        self.stub("gh", 'case "$*" in\n"repo view "*) echo o/r; exit ;;\n'
+                  '"pr list --repo o/r --state open --limit 1000 --json number,headRefOid,headRefName,isCrossRepository --jq "*) ;;\n'
+                  '*) exit 9 ;;\nesac\nfor filter; do :; done\n'
+                  'jq -r "$filter" "$STUB/open"; exit "$(cat "$STUB/gh-exit")"')
+        # The script may call it from a subshell, so SELF stands for the caller and its parent.
+        self.stub("lsof", '[ "$*" = "-a -d cwd -u $(id -un) -Fcn" ] || exit 9\n'
+                  'grep -qx pSELF "$STUB/cwds" && printf "p%s\\n" "$PPID" "$(ps -o ppid= -p "$PPID" | tr -d " ")"\n'
+                  'cat "$STUB/cwds"; exit "$(cat "$STUB/lsof-exit")"')
         self.git(self.root, "init", "-q", "--bare", "-b", "main", "origin.git")
         self.git(self.root, "init", "-q", "-b", "main", "repo")
         self.git(self.repo, "remote", "add", "origin", str(self.root / "origin.git"))
@@ -81,9 +91,9 @@ class Repo:
                "GIT_AUTHOR_DATE": f"{when} +0000", "GIT_COMMITTER_DATE": f"{when} +0000"}
         return subprocess.run(("git", *args), cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 
-    def worktree(self, name, commit=False):
+    def worktree(self, name, commit=False, folder=None):
         """A worktree whose every time is three days old, on a branch of its own."""
-        tree = self.root / "trees" / name
+        tree = self.root / "trees" / (folder or name)
         self.git(self.repo, "worktree", "add", "-q", "-b", name, str(tree), "main")
         if commit:
             self.git(tree, "commit", "-q", "--allow-empty", "-m", name)
@@ -97,13 +107,17 @@ class Repo:
         os.utime(self.gitdir(tree) / "HEAD", (OLD, OLD))
 
     def open_prs(self, *rows, code=0):
-        (self.root / "open").write_text("".join(f"{sha} {branch} {n}\n" for sha, branch, n in rows))
+        """Each row is a head commit, a branch and a number, then True for a fork."""
+        (self.root / "open").write_text(json.dumps([
+            {"headRefOid": row[0], "headRefName": row[1], "number": row[2], "isCrossRepository": len(row) > 3} for row in rows]))
         (self.root / "gh-exit").write_text(str(code))
 
-    def processes(self, *rows):
-        """What lsof prints with -Fcn. The first row stands for a process elsewhere."""
-        rows = (("launchd", "/"), *rows)
-        (self.root / "cwds").write_text("".join(f"p{i}\nc{name}\nfcwd\nn{cwd}\n" for i, (name, cwd) in enumerate(rows, 1)))
+    def processes(self, *rows, me="SELF", code=0):
+        """What lsof prints with -Fcn. The first row stands for the script's own process."""
+        rows = (("bash", self.repo), *rows)
+        (self.root / "cwds").write_text("".join(
+            f"p{i or me}\nc{name}\nfcwd\nn{cwd}\n" for i, (name, cwd) in enumerate(rows)))
+        (self.root / "lsof-exit").write_text(str(code))
 
     def transcript(self, tree, when, inner="a.jsonl"):
         slug = re.sub(r"[^A-Za-z0-9]", "-", str(tree))
@@ -112,101 +126,168 @@ class Repo:
         path.write_text("{}\n")
         os.utime(path, (when, when))
 
-    def run(self, shell, script, cwd=None):
+    def run(self, *args, **extra):
         env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "STUB": str(self.root),
-               "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "GIT_CONFIG_GLOBAL": os.devnull}
-        flags = ["-f"] if shell == "zsh" else []
-        done = subprocess.run([shell, *flags, "-c", script.replace("<scratch>", str(self.scratch))],
-                              cwd=cwd or self.repo, env=env, capture_output=True, text=True)
-        return done.stdout, done.stderr
+               "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "GIT_CONFIG_GLOBAL": os.devnull, "HOURS": None, **extra}
+        env = {key: value for key, value in env.items() if value is not None}
+        return subprocess.run(args, cwd=self.repo, env=env, capture_output=True, text=True)
 
-    def live(self, shell, tree):
-        out, err = self.run(shell, LOOP)
-        found = re.findall(rf"^{re.escape(str(tree))} .* live=\[(.*?)\] safe=", out, re.M)
-        return found[0] if len(found) == 1 else f"no single line for {tree}\n{out}{err}"
+    def live(self, tree, **extra):
+        done = self.run("bash", str(SCRIPT), str(self.scratch), **extra)
+        found = re.findall(rf"^{re.escape(str(tree))} .* live=\[(.*?)\] safe=", done.stdout, re.M)
+        return found[0] if len(found) == 1 else f"no single line for {tree}\n{done.stdout}{done.stderr}"
 
 
-def signs(shell):
-    def expect(name, want, build):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Repo(tmp)
-            got = repo.live(shell, build(repo))
-            check(f"{shell}: {name}", got == want, f"wanted {want!r}, got {got!r}")
+def expect(name, want, build, **extra):
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        got = repo.live(build(repo), **extra)
+        check(name, got == want, f"wanted {want!r}, got {got!r}")
 
-    def quiet(repo):
-        return repo.worktree("quiet")
-    expect("a worktree idle for three days shows nothing", "", quiet)
 
-    def pr_by_head(repo):
+def pull_requests():
+    def by_head(repo):
         tree = repo.worktree("local-name", commit=True)
-        repo.open_prs(("0" * 40, "other", 4), (repo.git(tree, "rev-parse", "HEAD"), "pushed-name", 7))
+        head = repo.git(tree, "rev-parse", "HEAD")
+        repo.open_prs(("0" * 40, "local-name", 4), (head, "pushed-name", 7), ("1" * 40, "local-name", 5))
         return tree
-    expect("HEAD is an open pull request's head", "open-pr/7", pr_by_head)
+    expect("HEAD is an open pull request's head, which wins over a name", "open-pr/7", by_head)
 
-    def pr_by_branch(repo):
+    def by_branch(repo):
         tree = repo.worktree("feat")
         repo.open_prs(("0" * 40, "feat", 8))
         return tree
-    expect("the branch is an open pull request's, at another commit", "open-pr/8", pr_by_branch)
+    expect("the branch is an open pull request's, at another commit", "open-pr/8", by_branch)
 
-    def pr_elsewhere(repo):
-        tree = repo.worktree("feat")
-        repo.open_prs(("0" * 40, "feat-2", 8))
+    def by_upstream(repo):
+        tree = repo.worktree("local", commit=True)
+        repo.git(tree, "push", "-q", "-u", "origin", "local:renamed")
+        repo.open_prs(("0" * 40, "renamed", 9))
         return tree
-    expect("another branch's pull request is no sign", "", pr_elsewhere)
+    expect("the branch tracks an open pull request's branch", "open-pr/9", by_upstream)
 
+    def elsewhere(repo):
+        tree = repo.worktree("feat")
+        repo.open_prs(("0" * 40, "feat-2", 8), ("0" * 40, "feat", 9, True))
+        return tree
+    expect("another branch's pull request, or a fork's branch of one name, is no sign", "", elsewhere)
+
+    def failed(repo):
+        tree = repo.worktree("feat")
+        repo.open_prs(code=1)
+        return tree
+    expect("a failed list of pull requests clears nothing", "unchecked", failed)
+
+
+def moves():
     def pushed(when):
         def build(repo):
             tree = repo.worktree("feat", commit=True)
             repo.git(tree, "push", "-q", "origin", "feat:renamed", when=when)
             return tree
         return build
-    expect("an old commit pushed today", "pushed", pushed(NOW))
-    expect("a push three days ago is no sign", "", pushed(OLD))
+    expect("an old commit pushed 23 hours ago", "pushed", pushed(INSIDE))
+    expect("a push 25 hours ago is no sign", "", pushed(OUTSIDE))
 
-    def main_moved(repo):
+    def unlogged(repo):
+        tree = pushed(NOW)(repo)
+        (repo.repo / ".git/logs/refs/remotes/origin/renamed").unlink()
+        return tree
+    expect("a pushed branch with no log clears nothing", "unchecked", unlogged)
+
+    def behind(repo):
+        tree = repo.worktree("behind", commit=True)
+        repo.git(repo.repo, "branch", "ahead", "behind")
+        ahead = repo.worktree("tip", commit=True)
+        repo.git(ahead, "reset", "-q", "--hard", "ahead")
+        repo.git(ahead, "commit", "-q", "--allow-empty", "-m", "more")
+        repo.git(ahead, "push", "-q", "origin", "tip", when=NOW)
+        return tree
+    expect("a push of a later commit is no sign", "", behind)
+
+    def not_a_branch(repo):
         tree = repo.worktree("feat", commit=True)
-        repo.git(tree, "push", "-q", "origin", "feat:main", when=NOW)
+        for ref in ("refs/remotes/origin/main", "refs/remotes/pr/7"):
+            repo.git(repo.repo, "update-ref", "--create-reflog", ref, "feat", when=NOW)
+        repo.git(repo.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         return tree
-    expect("main moving to the same commit is no sign", "", main_moved)
+    expect("main, origin/HEAD or a ref outside origin at the commit is no sign", "", not_a_branch)
 
-    def committed(repo):
+    def committed(when):
+        def build(repo):
+            tree = repo.worktree("feat")
+            repo.git(tree, "commit", "-q", "--allow-empty", "-m", "now", when=when)
+            return tree
+        return build
+    expect("a commit made 23 hours ago", "head-moved", committed(INSIDE))
+    expect("a commit made 25 hours ago is no sign", "", committed(OUTSIDE))
+    expect("a commit made 25 hours ago, when HOURS asks for 26", "head-moved", committed(OUTSIDE), HOURS="26")
+
+    def made(when):
+        def build(repo):
+            tree = repo.worktree("feat")
+            shutil.rmtree(repo.gitdir(tree) / "logs")
+            os.utime(repo.gitdir(tree) / "HEAD", (when, when))
+            return tree
+        return build
+    expect("a worktree made 23 hours ago with no log of HEAD", "head-moved", made(INSIDE))
+    expect("a worktree made 25 hours ago is no sign", "", made(OUTSIDE))
+
+    def rewritten(repo):
         tree = repo.worktree("feat")
-        repo.git(tree, "commit", "-q", "--allow-empty", "-m", "now", when=NOW)
+        for name in ("logs/HEAD", "index"):
+            os.utime(repo.gitdir(tree) / name, (NOW, NOW))
         return tree
-    expect("a commit made today", "head-moved", committed)
+    expect("git gc rewriting the log, or git status the index, is no sign", "", rewritten)
 
-    def made_without_log(repo):
-        tree = repo.worktree("feat")
-        shutil.rmtree(repo.gitdir(tree) / "logs")
-        os.utime(repo.gitdir(tree) / "HEAD", (NOW, NOW))
-        return tree
-    expect("a worktree made today with no log of HEAD", "head-moved", made_without_log)
 
-    def log_rewritten(repo):
-        tree = repo.worktree("feat")
-        os.utime(repo.gitdir(tree) / "logs/HEAD", (NOW, NOW))
-        os.utime(repo.gitdir(tree) / "index", (NOW, NOW))
-        return tree
-    expect("git gc rewriting the log, or git status the index, is no sign", "", log_rewritten)
-
+def transcripts():
     def wrote(when, inner="a.jsonl"):
         def build(repo):
             tree = repo.worktree("feat.x_1")
             repo.transcript(tree, when, inner)
             return tree
         return build
-    expect("a transcript written today", "transcript", wrote(NOW))
-    expect("a sub-agent's transcript written today", "transcript", wrote(NOW, "a/subagents/agent-b.jsonl"))
-    expect("a transcript three days old is no sign", "", wrote(OLD))
+    expect("a transcript written 23 hours ago", "transcript", wrote(INSIDE))
+    expect("a transcript written 25 hours ago is no sign", "", wrote(OUTSIDE))
+    expect("a sub-agent's transcript", "transcript", wrote(NOW, "a/subagents/agent-b.jsonl"))
+    expect("a file that is no transcript is no sign", "", wrote(NOW, "a.txt"))
 
-    def neighbour(repo):
-        tree = repo.worktree("feat")
-        repo.transcript(Path(f"{tree}-2"), NOW)
-        repo.processes(("claude", f"{tree}-2"))
+    def linked(repo):
+        tree = wrote(NOW)(repo)
+        folder = next(repo.projects.iterdir())
+        folder.rename(repo.root / "moved")
+        folder.symlink_to(repo.root / "moved")
         return tree
-    expect("signs in a folder whose name starts the same are not this one's", "", neighbour)
+    expect("a transcript folder that is a link", "transcript", linked)
 
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        tree = wrote(NOW)(repo)
+        (repo.root / "claude").rename(repo.root / ".claude")
+        got = repo.live(tree, CLAUDE_CONFIG_DIR=None, HOME=str(repo.root))
+        check("transcripts are read under HOME when CLAUDE_CONFIG_DIR is not set", got == "transcript", got)
+
+    def missing(repo):
+        repo.projects.rmdir()
+        return repo.worktree("feat")
+    expect("a missing transcripts folder clears nothing", "unchecked", missing)
+
+    def unreadable(repo):
+        tree = wrote(NOW)(repo)
+        next(repo.projects.iterdir()).chmod(0)
+        return tree
+    if os.geteuid():
+        expect("an unreadable transcript folder clears nothing", "unchecked", unreadable)
+
+        def sealed(repo):
+            tree = wrote(NOW)(repo)
+            repo.projects.chmod(0)
+            return tree
+        expect("an unreadable folder of transcript folders clears nothing", "unchecked", sealed)
+
+
+def processes():
     def process(inner=""):
         def build(repo):
             tree = repo.worktree("feat")
@@ -216,35 +297,127 @@ def signs(shell):
     expect("processes in the worktree, each name once", "process:claude,my-helper", process())
     expect("a process in a folder inside it", "process:claude,my-helper", process("/src"))
 
-    def no_list(repo):
+    def neighbour(repo):
         tree = repo.worktree("feat")
-        repo.open_prs(code=1)
+        repo.transcript(Path(f"{tree}-2"), NOW)
+        repo.processes(("claude", f"{tree}-2"))
         return tree
-    expect("a failed list of pull requests clears nothing", "unchecked", no_list)
+    expect("signs in a folder whose name starts the same are not this one's", "", neighbour)
 
-    def no_lsof(repo):
-        tree = repo.worktree("feat")
-        (repo.root / "cwds").write_text("")
-        return tree
-    expect("an empty list of processes clears nothing", "unchecked", no_lsof)
+    def listed(**how):
+        def build(repo):
+            repo.processes(**how)
+            return repo.worktree("feat")
+        return build
+    expect("a list without the script's own process clears nothing, even with another in its folder", "unchecked", listed(me="1"))
+    expect("an lsof that fails after a full list clears nothing", "unchecked", listed(code=1))
 
-    def all_at_once(repo):
+    for name in ("caf\u00e9", "back\\slash"):
+        expect(f"the path {ascii(name)} clears nothing", "unchecked", lambda repo: repo.worktree("feat", folder=name))
+
+    def long(repo):
+        return repo.worktree("feat", folder="x" * (201 - len(str(repo.root / "trees")) - 1))
+    expect("a path over 200 characters clears nothing", "unchecked", long)
+
+    def outer(repo):
         tree = repo.worktree("feat")
-        repo.git(tree, "commit", "-q", "--allow-empty", "-m", "now", when=NOW)
-        repo.git(tree, "push", "-q", "origin", "feat", when=NOW)
-        repo.open_prs((repo.git(tree, "rev-parse", "HEAD"), "feat", 9))
-        repo.transcript(tree, NOW)
-        repo.processes(("claude", str(tree)))
+        repo.git(repo.repo, "worktree", "add", "-q", "-b", "in", str(tree / "in"), "main")
+        repo.worktree("feat-2")
         return tree
-    expect("every sign prints, in order", "open-pr/9 pushed head-moved transcript process:claude", all_at_once)
+    expect("a worktree that holds another one", "holds-worktree", outer)
+
+    if shutil.which("lsof"):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            tree = repo.worktree("feat")
+            (repo.bin / "lsof").unlink()
+            sleeper = subprocess.Popen(["sleep", "60"], cwd=tree)
+            try:
+                got = repo.live(tree)
+            finally:
+                sleeper.kill()
+                sleeper.wait()
+            check("the real lsof shows a process in the worktree", got == "process:sleep", got)
+    else:
+        print("skip the real lsof: not installed")
+
+
+def whole():
+    expect("a worktree idle for three days shows nothing", "", lambda repo: repo.worktree("quiet"))
 
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)
-        first, second = repo.worktree("one", commit=True), repo.worktree("two")
-        repo.git(first, "push", "-q", "origin", "one", when=NOW)
-        out, err = repo.run(shell, LOOP)
-        check(f"{shell}: a line for every worktree, after one that was pushed",
-              all(f"{tree} head=" in out for tree in (first, second)), out + err)
+        busy, quiet = repo.worktree("busy"), repo.worktree("quiet")
+        repo.git(busy, "commit", "-q", "--allow-empty", "-m", "now", when=NOW)
+        repo.git(busy, "push", "-q", "origin", "busy", when=NOW)
+        repo.open_prs((repo.git(busy, "rev-parse", "HEAD"), "busy", 9))
+        repo.transcript(busy, NOW)
+        repo.processes(("claude", str(busy)))
+        got = repo.live(busy)
+        check("every sign prints, in order", got == "open-pr/9 pushed head-moved transcript process:claude", got)
+        got = repo.live(quiet, GIT_DIR=str(repo.repo / ".git"))
+        check("an exported GIT_DIR changes nothing, and each worktree has its line", got == "", got)
+
+    def clears(name, want, build):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Repo(tmp)
+            tree = build(repo)
+            done = repo.run("bash", str(SCRIPT), str(repo.scratch), str(tree))
+            check(f"with a path, {name}", (done.returncode == 0) == want and done.stdout.count("live=[") <= 1,
+                  f"exit {done.returncode}\n{done.stdout}{done.stderr}")
+
+    def edited(repo):
+        tree = repo.worktree("feat")
+        (tree / "new.txt").write_text("x")
+        return tree
+
+    def hidden(repo):
+        repo.git(repo.repo, "config", "status.showUntrackedFiles", "no")
+        return edited(repo)
+
+    def closed(repo):
+        tree = repo.worktree("feat")
+        (tree / "shut").mkdir(mode=0)
+        return tree
+
+    def corrupt(repo):
+        tree = repo.worktree("feat")
+        (repo.gitdir(tree) / "index").write_text("junk")
+        return tree
+
+    def held(repo, ref):
+        tree = repo.worktree("feat", commit=True)
+        repo.git(repo.repo, "update-ref", ref, "feat")
+        (repo.scratch / "merged-prs.txt").write_text("8\n")
+        return tree
+
+    def broken(repo):
+        tree = repo.repo / "inner"
+        repo.git(repo.repo, "worktree", "add", "-q", "-b", "in", str(tree), "main")
+        repo.age(tree)
+        (tree / ".git").unlink()
+        os.utime(repo.repo / ".git/HEAD", (OLD, OLD))
+        return tree
+
+    def used(repo):
+        tree = repo.worktree("feat")
+        repo.processes(("claude", str(tree)))
+        return tree
+    clears("a finished worktree exits 0", True, lambda repo: repo.worktree("feat"))
+    clears("a sign of a session exits non-zero", False, used)
+    clears("an unpushed commit exits non-zero", False, lambda repo: repo.worktree("feat", commit=True))
+    clears("a commit only a remote other than origin holds exits non-zero", False, lambda repo: held(repo, "refs/remotes/pr/7"))
+    clears("a commit only an unmerged pull request holds exits non-zero", False, lambda repo: held(repo, "refs/pr-heads/7"))
+    clears("a commit a merged pull request holds exits 0", True, lambda repo: held(repo, "refs/pr-heads/8"))
+    clears("a worktree inside the checkout with its .git file gone exits non-zero", False, broken)
+    clears("an uncommitted file exits non-zero", False, edited)
+    clears("an untracked file the config hides exits non-zero", False, hidden)
+    if os.geteuid():
+        clears("a folder git status cannot open exits non-zero", False, closed)
+    clears("a git status that fails exits non-zero", False, corrupt)
+    clears("a sign of a session in a path with a line break exits non-zero", False, lambda repo: repo.worktree("feat", folder="a\nb"))
+    clears("a folder that is gone exits non-zero", False, lambda repo: repo.root / "gone")
+    clears("an empty path exits non-zero", False, lambda repo: "")
 
 
 def caller(shell):
@@ -257,14 +430,22 @@ def caller(shell):
         repo.git(repo.repo, "commit", "-q", "-m", "board")
         repo.git(repo.repo, "push", "-q", "origin", "main")
         repo.git(repo.repo, "checkout", "-q", "-b", "older", "HEAD~1")
-        out, err = repo.run(shell, CALLER + "cat .github/workflows/board.yml\ngit remote get-url origin\n")
-        check(f"{shell}: the caller comes from origin/main when the checkout has none",
-              out == f"on: main\n{repo.root / 'origin.git'}\n", out + err)
+        script = CALLER.replace("<scratch>", str(repo.scratch)).replace("<checkout>", str(repo.repo))
+        read = "cat .github/workflows/board.yml\ngit remote get-url origin\n"
+        flags = ["-f"] if shell == "zsh" else []
+        # The second half stands for a later call, which starts where the first one ended.
+        done = repo.run(shell, *flags, "-c", f"{script}{read}unset GIT_DIR\n{script}{read}")
+        check(f"{shell}: the caller comes from origin/main when the checkout has none, twice over",
+              done.stdout == f"on: main\n{repo.root / 'origin.git'}\n" * 2, done.stdout + done.stderr)
 
 
+whole()
+pull_requests()
+moves()
+transcripts()
+processes()
 for name in ("bash", "zsh"):
     if shutil.which(name):
-        signs(name)
         caller(name)
     else:
         print(f"skip {name}: not installed")

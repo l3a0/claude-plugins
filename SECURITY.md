@@ -80,9 +80,11 @@ exact access). Reports of particular interest:
   deleting local worktrees and branches. To tell whether a session is still
   using a worktree, the pruning loop reads the names and working folders of
   the user's running processes, and the modification times of transcripts
-  under `~/.claude/projects`, never what a transcript says. In scope is any
-  path where text in an issue, a comment or a page steers one of those
-  actions, or where the pruning loop calls unpushed work safe.
+  under `~/.claude/projects`, or under `projects` in `CLAUDE_CONFIG_DIR`
+  where that is set, never what a transcript says. In scope is any path
+  where text in an issue, a comment or a page steers one of those actions,
+  where the pruning loop calls unpushed work safe, or where it prints
+  `live=[]` for a worktree that shows one of the signs of a session.
 - `book-text` reads a book PDF the user supplies with poppler's command-line
   tools and Apple Vision, and its scripts make no network call. Its output
   is a copyrighted book's full text, and each script refuses an output
