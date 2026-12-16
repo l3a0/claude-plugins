@@ -663,7 +663,7 @@ check("the OpenTofu section's only code blocks are the JSON spec and the bash bl
       and '\r' not in TOFU_SECTION and not refused)
 # A span that is only `tofu test` or `mutate.py` names the program. Anything more could be copied and run outside env -i.
 spans = [s[1] for s in re.findall(r'(`+)(.+?)(?<!`)\1(?!`)', TOFU_PROSE, re.S)]
-refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
+refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''tofu[-_.\w]*["')}]*\s+\S|mutate\.py''', s)]
 for span in refused:
     print('     a command a reader could run outside env -i:', span[:120])
 check("the OpenTofu section's inline code holds no tofu or mutate.py command; name the subcommand or the flag alone, as "
@@ -720,17 +720,20 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           '`registry.opentofu.org`, so `hashicorp/http` names that address and not '
           '`registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own. A '
           '`required_providers` entry with no `source` means `hashicorp/<name>` on that same host, except '
-          '`terraform`, which means the built-in provider. A provider the module under test does not name, such as '
-          'one only a child module uses, can stay real under every mock.',
+          '`terraform`, which means the built-in provider. No two entries of the block give one address, each '
+          'written out in full. OpenTofu only warns `Duplicate required provider`, and an alias under either name '
+          'then stays real in some runs and not in others, so a clean baseline does not show it. A provider the '
+          'module under test does not name, such as one only a child module uses, can stay real under every mock.',
           '4. **Every test file mocks each of those names.** A `mock_provider` replaces a provider by the name the '
           'module under test gives it, and a child module takes that mock whatever name the child gives the same '
           'source address. So a module that declares `web = { source = "hashicorp/http" }` needs `mock_provider '
           '"web"`, and a mock named `http` leaves that provider real. Every test file declares a `mock_provider` '
           'with each name and no alias, and one more for each alias the module under test declares, used or not. '
-          'Every `provider` block in the module under test is labelled with a name its `required_providers` block '
-          'gives, or `terraform`, and the mock of its alias takes that same name. OpenTofu treats any other label '
-          'as a second name for a provider, which can stay real under these mocks. An alias nothing uses still '
-          'needs its mock, so that this check does not depend on finding every use of an alias.',
+          'Where a test file lacks one, add it in the copy. Every `provider` block in the module under test is '
+          'labelled with a name its `required_providers` block gives, or `terraform`, and the mock of its alias '
+          'takes that same name. OpenTofu treats any other label as a second name for a provider, which can stay '
+          'real under these mocks. An alias nothing uses still needs its mock, so that this check does not depend '
+          'on finding every use of an alias.',
           '5. **No test file brings in a provider another way.** It declares no `provider` block of its own. No '
           '`run` block sets `providers`, because a provider its map leaves out runs for real under its mock. No '
           "`run` block names a setup module in a `module` block, because a setup module's providers take their "
