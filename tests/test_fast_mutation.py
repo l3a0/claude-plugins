@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as root:
             f.write(text)
     subprocess.run(['git', '-C', repo, 'init', '-q'], check=True)
 
-    def run(spec, *args):
+    def run(spec, *args, env=None):
         path = os.path.join(root, 'spec.json')
         with open(path, 'w') as f:
             json.dump(spec, f)
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as root:
         quiet, held = os.pipe()
         try:
             done = subprocess.run([sys.executable, SCRIPT, path, '--out', out, *args], capture_output=True, text=True,
-                                  stdin=quiet, timeout=120)
+                                  stdin=quiet, timeout=120, env=env)
         finally:
             os.close(quiet), os.close(held)
         rows = []
@@ -110,6 +110,50 @@ with tempfile.TemporaryDirectory() as root:
 
     code, out, rows = run(dict(spec, escalate=[['tests/near.py']]))
     check('a survivor of every run reads SURVIVED-ALL', 'SURVIVED-ALL' in out)
+
+    # Bytecode kept under a prefix. The script pins mod.py's mtime, so the mutant, which has the same size, matches
+    # any bytecode of the original. Its first argument says where to import from. The caller's own settings are
+    # dropped, because a session that sets PYTHONDONTWRITEBYTECODE would hide the fault.
+    with open(os.path.join(repo, 'tests', 'pinned.py'), 'w') as f:
+        f.write("import os, sys\nsys.path.insert(0, sys.argv[1])\nos.utime('mod.py', (1e9, 1e9))\n"
+                "from mod import add\nif add(2, 3) != 5:\n    sys.exit('FAIL add')\n")
+    os.symlink(repo, os.path.join(root, 'link'))
+    real = os.path.realpath(repo)
+    bare = {k: v for k, v in os.environ.items() if k not in ('PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX')}
+    for label, prefix, base, where, seeded in (
+            ('the baseline could leave', os.path.join(root, 'p1'), os.path.join(root, 'p1'), real, False),
+            ('the baseline could leave through a symlink', os.path.join(root, 'p2'), os.path.join(root, 'p2'),
+             os.path.join(root, 'link'), False),
+            ('an earlier run left', os.path.join(root, 'p3'), os.path.join(root, 'p3'), real, True),
+            ('an earlier run left under a relative prefix', 'p4', os.path.join(repo, 'p4'), real, True)):
+        env = dict(bare, PYTHONPYCACHEPREFIX=prefix)
+        command = ['tests/pinned.py', where]
+        home = base + real
+        if seeded:
+            subprocess.run([sys.executable, *command], cwd=repo, env=env, check=True)
+            check(f'the test run by hand writes the bytecode {label}', glob.glob(os.path.join(home, 'mod.*.pyc')) != [])
+            os.makedirs(os.path.join(home, '.venv'))
+            keep = [os.path.join(home, '.venv', 'dep.cpython-314.pyc'), os.path.join(home, 'shipped.pyc'),
+                    os.path.join(home, 'notes.cpython-314.txt'), os.path.join(base, 'other.cpython-314.pyc')]
+            for path in keep:
+                open(path, 'w').close()
+        code, out, rows = run(dict(spec, baseline=command, select=command, mutants=[spec['mutants'][0]]),
+                              '--no-escalate', '--no-setup', env=env)
+        check(f'catches a same-size mutant despite the bytecode {label}', code == 0 and rows[1]['status'] == 'red'
+              and rows[1]['failed'] == ['FAIL add'])
+        check(f'no bytecode is left of what {label}', glob.glob(os.path.join(base, '**', 'mod.*.pyc'), recursive=True) == [])
+        if seeded:
+            check(f'deletes only root\'s bytecode of what {label}', all(os.path.exists(path) for path in keep))
+    # A program that is not Python may answer the question about a prefix with anything.
+    for label, body in (('prints nothing', 'exit 0'), ('prints a number', 'echo 7'), ('prints words', 'echo no such flag'),
+                        ('fails', "echo \"'/'\"; exit 1")):
+        tool = os.path.join(root, 'tool')
+        with open(tool, 'w') as f:
+            f.write(f'#!/bin/sh\nif [ "$1" = -c ]; then {body}; exit; fi\ngrep -q "a + b" mod.py\n')
+        os.chmod(tool, 0o755)
+        code, out, rows = run(dict(spec, python=tool, baseline=['x'], select=['x'], mutants=[spec['mutants'][0]]),
+                              '--no-escalate', '--no-setup', env=bare)
+        check(f'runs a program that {label} when asked for a prefix', code == 0 and rows[1]['status'] == 'red')
 
     code, out, rows = run(dict(spec, baseline=['tests/crash.py']))
     check('stops on a red baseline', code == 2 and 'baseline is not green' in out)
@@ -383,7 +427,9 @@ with tempfile.TemporaryDirectory() as root:
     os.chmod(stub, os.stat(stub).st_mode | stat.S_IEXEC)
     code, out, rows = run({'root': repo, 'python': stub, 'baseline': ['tests'], 'select': ['tests'], 'mutants': []})
     with open(os.path.join(root, 'stub-args')) as f:
-        check('a spec with no runner key still runs pytest', code == 0 and f.read().startswith('-m pytest'))
+        asked, *ran = f.read().splitlines()
+        check('asks the interpreter for its bytecode prefix before the baseline', 'sys.pycache_prefix' in asked)
+        check('a spec with no runner key still runs pytest', code == 0 and ran and ran[0].startswith('-m pytest'))
     with open(os.path.join(root, 'stub-path')) as f:
         check('the pytest runner puts root first on PYTHONPATH too',
               f.readline().strip().split(os.pathsep)[0] == os.path.realpath(repo))

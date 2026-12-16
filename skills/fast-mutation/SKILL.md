@@ -19,8 +19,10 @@ docstring gives the spec format. For each mutant it does five things.
 
 1. It applies exact `[old, new]` string edits. Each `old` must occur exactly once, or the mutant
    is reported NOT-APPLIED and nothing is written.
-2. It clears `__pycache__`, because a same-length edit can keep stale bytecode and fake a
-   survivor.
+2. It clears root's old bytecode, because a same-length edit can leave a module's bytecode file
+   looking current, and the tests would then run the old code and fake a survivor. That covers
+   each `__pycache__` folder and the folder named by the interpreter's `sys.pycache_prefix`, where
+   `PYTHONPYCACHEPREFIX` or macOS's own `/usr/bin/python3` puts bytecode instead.
 3. It runs pytest, or the spec's commands for a suite of plain scripts, on the mutant's own selection, or on the spec's default selection.
 4. It restores the file from a byte copy taken before the run, never from git, and checks the
    restore byte for byte. `git checkout --` would also discard uncommitted work.
@@ -106,13 +108,19 @@ test starts. Before, a script test saw only its own folder. A run this breaks fa
 baseline goes red and it stops with exit code 2. The setup mutants cost one baseline run per
 mutated Python file.
 
+The tests also run with `PYTHONDONTWRITEBYTECODE=1`, so no run leaves bytecode for the next one to
+read. The price falls on an interpreter whose installed packages have no bytecode yet, since every
+run then compiles them again. Eleven pytest runs took about 4.5 s instead of 2.1 s there, and 1.8 s
+either way once the packages had bytecode. Running the tests once by hand first writes it. A test
+that asserts Python writes a bytecode file fails under the runner, and a red baseline stops the run.
+
 ## Plain test scripts
 
 A suite of plain scripts, each run as `python3 tests/<file>` and exiting non-zero on a failure, has no pytest to drive. l3a0/claude-plugins is one: most of its test files print an `ok` or `FAIL` line per check, and two use `unittest`. On l3a0/claude-plugins [PR #100](https://github.com/l3a0/claude-plugins/pull/100), the test engineer in each of seven review rounds wrote its own loop to apply a mutant, run the script and restore the file, because this runner only drove pytest.
 
 Set `"runner": "script"` in the spec for such a suite. Each selection is then a command the spec's interpreter runs, such as `["tests/test_brief_anchors.py"]`, or a list of such commands that must all pass. Each command reads an empty stdin, so a test that waits for input fails rather than hangs. A run is green when every command exits 0. Its failures are the output lines that match `fail_pattern`, which defaults to lines starting `FAIL`, `FAILED` or `ERROR`, the last being what `unittest` prints for a test that raises. A command that fails without such a line is reported by its last output line.
 
-The baseline and each mutant run the same way as with pytest, including the byte-copy restore and the cleared `__pycache__`. Four things differ in this mode.
+The baseline and each mutant run the same way as with pytest, including the byte-copy restore and the cleared bytecode. Four things differ in this mode.
 
 1. `timeout` is one budget for all the commands of a selection. A run that has already failed when the budget runs out reads red, so a mutant one command caught is not reported as a timeout.
 2. A survivor escalates against the full `escalate` selection, because the coverage map is a pytest plugin. Its line says `scope=full (script runner, no coverage map)`, unless `--escalate-full` was given. The baseline and escalation run under `escalate_timeout`, which defaults to twice `timeout`, because the whole suite takes longer than one script. When `escalate` names the same command as `select`, a survivor learns nothing from it, so name the whole suite there or pass `--no-escalate`.

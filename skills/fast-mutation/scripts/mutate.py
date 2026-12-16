@@ -32,8 +32,16 @@ them. An edit that spans lines names ``\\r\\n`` where the file has it. One with 
 first character still matches, at the ``\\n`` of a ``\\r\\n``. A file that is not UTF-8 reads NOT-APPLIED, and the
 spec is read as UTF-8. Every mutated file is restored
 from a byte copy taken before the run, never from git, and the restore is checked byte for
-byte. ``__pycache__`` is cleared after every write, because a same-length edit can keep a
-stale bytecode file and fake a survivor.
+byte.
+
+A same-length edit can leave a module's old bytecode file looking current, so the tests would run
+the old code and fake a survivor. Two steps prevent that. Every test run gets
+``PYTHONDONTWRITEBYTECODE=1``, so it writes no bytecode. Bytecode an earlier run left is deleted
+after every write: each ``__pycache__`` folder under root, and root's files under the target
+interpreter's ``sys.pycache_prefix``, the folder it keeps bytecode in when ``PYTHONPYCACHEPREFIX``
+is set. macOS's own ``/usr/bin/python3`` has one without that variable. A virtualenv in ``.venv``
+keeps its bytecode. An earlier run's bytecode under a prefix is still read in two cases: a test
+starts a second interpreter with another prefix, or imports root through a symlink.
 
 Every test run gets root's ``src``, when it exists, and root itself first on ``PYTHONPATH``,
 ahead of any ``PYTHONPATH`` the runner inherited. A checkout's virtualenv often holds an
@@ -111,6 +119,7 @@ Each run that passes its checks of root and --out first deletes the ``results.js
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -124,11 +133,28 @@ import time
 from pathlib import Path
 
 
+# Where the target interpreter keeps the bytecode of root's files when it has a
+# ``sys.pycache_prefix``, or None. main sets it before the baseline.
+_prefixed: Path | None = None
+
+
 def clear_pycache(root: Path) -> None:
     for cache in root.rglob("__pycache__"):
         if ".venv" in cache.parts or ".git" in cache.parts:
             continue
         shutil.rmtree(cache, ignore_errors=True)
+    if _prefixed is None:
+        return
+    # Only the files are deleted, and only those named like mod.cpython-314.pyc. A prefix of / makes
+    # this folder root itself, where a plain mod.pyc may be a module shipped without its source.
+    for folder, subs, names in os.walk(_prefixed):
+        subs[:] = [d for d in subs if d not in (".venv", ".git")]
+        for name in names:
+            if name.endswith(".pyc") and name.count(".") > 1:
+                try:
+                    os.unlink(os.path.join(folder, name))
+                except OSError:
+                    pass
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -153,8 +179,30 @@ def test_env(root: Path, *first: Path, **extra: str) -> dict:
     paths = [*first, *(p for p in (root / "src", root) if p.is_dir())]
     env["PYTHONPATH"] = os.pathsep.join(
         p for p in (*(str(q) for q in paths), env.get("PYTHONPATH", "")) if p)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.update(extra)
     return env
+
+
+def prefixed_bytecode(spec: dict, root: Path) -> Path | None:
+    """The folder that holds root's bytecode under the target interpreter's ``sys.pycache_prefix``.
+
+    Python puts the bytecode of /a/b/mod.py at <prefix>/a/b/mod.<tag>.pyc. The interpreter is asked,
+    because macOS's own python3 has a prefix that no variable shows. It is asked from root with the
+    tests' environment, because a relative prefix starts at the folder the tests run in. The script
+    runner's program may not be Python, so any other answer means there is no prefix. The question is
+    one line, so a shell refuses all of it rather than running its first statement.
+    """
+    ask = "import sys; print(ascii(sys.pycache_prefix))"
+    try:
+        done = subprocess.run([interpreter(spec, root), "-c", ask], cwd=root, env=test_env(root),
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        prefix = ast.literal_eval(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else None
+    except (OSError, ValueError, SyntaxError, IndexError, subprocess.TimeoutExpired):
+        return None
+    if not isinstance(prefix, str) or not prefix:
+        return None
+    return root / prefix / root.relative_to(root.anchor)
 
 
 def pytest(spec: dict, root: Path, args: list[str], env: dict | None = None,
@@ -780,6 +828,8 @@ def main() -> int:
     # An earlier run's results would sit beside those of a run that stops or crashes early.
     (out / "results.jsonl").unlink(missing_ok=True)
     (out / "results.txt").unlink(missing_ok=True)
+    global _prefixed
+    _prefixed = prefixed_bytecode(spec, root)
     clear_pycache(root)
     base = run_tests(spec, root, spec["baseline"],
                      timeout=spec.get("escalate_timeout", 2 * spec.get("timeout", 300))
