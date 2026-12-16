@@ -33,10 +33,12 @@ def norm(s):
 
 def same_file(a, b):
     """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Otherwise the resolved paths are compared."""
-    if os.path.exists(a) and os.path.exists(b):
+    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
+    the disk stops the script, because it does not show that the file is absent."""
+    try:
         return os.path.samefile(a, b)
-    return os.path.realpath(a) == os.path.realpath(b)
+    except FileNotFoundError:
+        return os.path.realpath(a) == os.path.realpath(b)
 
 
 def rising(pins):

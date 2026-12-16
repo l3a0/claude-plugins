@@ -34,26 +34,49 @@ def run(*args, cwd=None):
     return subprocess.run([sys.executable, '-I', *map(str, args)], cwd=cwd, capture_output=True, text=True)
 
 
+# Runs a script with every os.stat of its output path failing as a faulty disk would.
+DISK_ERROR = """import errno, os, runpy, sys
+real, out = os.stat, sys.argv[1]
+def stat(path, *args, **kwargs):
+    if path == out:
+        raise OSError(errno.EIO, 'injected disk error', path)
+    return real(path, *args, **kwargs)
+os.stat = stat
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
 def check_inputs_kept(script, d, inputs):
     """Run script with --force and each input as the output, under a second name, and check that the input survives.
 
-    A hard link is a second name on every filesystem. A change of case is one only where the filesystem ignores case,
-    as macOS does by default and CI's Linux runner does not, so that check skips there.
+    A hard link and a symlink are second names on every filesystem. A change of case is one only where the filesystem
+    ignores case, as macOS does by default and CI's Linux runner does not, so that check skips there. Each second name
+    is removed before the next is tried, so each is tested alone.
     """
-    for k, name in enumerate(inputs):
-        before = (d / name).read_bytes()
-        os.link(d / name, d / f'link{k}')
+    for name in inputs:
+        before, link = (d / name).read_bytes(), d / 'second_name'
         other_case = str(pathlib.Path(name).with_name(pathlib.Path(name).name.swapcase()))
-        for kind, out in (('hard link', f'link{k}'), ('change of case', other_case)):
-            if not (d / out).exists():
+        for kind, out in (('hard link', link.name), ('symlink', link.name), ('change of case', other_case)):
+            if kind == 'hard link':
+                os.link(d / name, link)
+            elif kind == 'symlink':
+                link.symlink_to(d / name)
+            elif not (d / out).exists():
                 print(f'skip {script} on a {kind} of {name}: this filesystem respects case')
                 continue
             r = run(SCRIPTS / script, *inputs, out, '--force', cwd=d)
             check(f'{script} refuses to write over a {kind} of {name}', r.returncode != 0
                   and 'over an input' in r.stderr and (d / name).read_bytes() == before, r.stderr or r.stdout)
             (d / name).write_bytes(before)
-        (d / f'link{k}').unlink()
-    r = run(SCRIPTS / script, 'missing.txt', inputs[1], 'missing.txt', cwd=d)
+            link.unlink(missing_ok=True)
+        os.link(d / name, link)
+        r = run('-c', DISK_ERROR, link.name, SCRIPTS / script, *inputs, link.name, '--force', cwd=d)
+        check(f'{script} stops on a disk error while comparing the output with {name}', r.returncode != 0
+              and 'injected disk error' in r.stderr and (d / name).read_bytes() == before, r.stderr or r.stdout)
+        (d / name).write_bytes(before)
+        link.unlink()
+    r = run(SCRIPTS / script, 'missing.txt', inputs[1], './missing.txt', cwd=d)
     check(f'{script} refuses an output named as an input that does not exist yet',
           r.returncode != 0 and 'over an input' in r.stderr, r.stderr)
     (d / 'old_output').write_text('an earlier run')

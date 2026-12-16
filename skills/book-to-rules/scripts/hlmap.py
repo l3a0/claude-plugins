@@ -14,6 +14,8 @@ heading that also sits in the table of contents. Kindle locations run in book or
 match that also keep that order serve as anchors, and a repeated match takes the copy nearest where the anchors
 around its location put it. Such a highlight lists its other pages under `also`. A highlight whose page still
 breaks location order is marked `"check": "out of location order"`, since its only match may be the wrong copy.
+
+It refuses to write over an input.
 """
 import bisect
 import json
@@ -28,10 +30,12 @@ MAX_COPIES = 50
 
 def same_file(a, b):
     """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Otherwise the resolved paths are compared."""
-    if os.path.exists(a) and os.path.exists(b):
+    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
+    the disk stops the script, because it does not show that the file is absent."""
+    try:
         return os.path.samefile(a, b)
-    return os.path.realpath(a) == os.path.realpath(b)
+    except FileNotFoundError:
+        return os.path.realpath(a) == os.path.realpath(b)
 
 
 def matches(cat, n):
