@@ -209,6 +209,13 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   2. Item 2 of `## A round after a merge of the base` in `skills/ask-team/review-round.md`, in its numbered list of the five sections.
 
   `tests/test_merge_check.py` holds what each check prints, and no test holds the two descriptions together, so that check is by hand. [README.md](README.md)'s `### ask-team` section says only that a script runs the round's checks and names none of them, so a change to a check leaves it alone.
+- **The rule on `## Cost` and `## Cost total` comments** is stated in four skills, and the owner's global `~/.claude/CLAUDE.md` wins over all four. So a change to either comment's first line, to when one is posted, to what a total sums, or to who posts it is checked against each place. The owner approved this entry on 2026-12-16, for [#55](https://github.com/l3a0/claude-plugins/issues/55).
+  1. `## Post it on the issue` in `skills/loop-cost/SKILL.md`, which holds the form of both comments.
+  2. Moments 2 and 4 in `skills/update-build-board/SKILL.md`: a decompose loop exits, and a session hands its pull request over.
+  3. `### Post the cost totals a merge left owed` in `skills/sync-prune-next/SKILL.md`, with the command that finds an owed total.
+  4. Step 6 of `skills/ask-team/SKILL.md`, steps 6 and 7 of `skills/ask-team/review-round.md`, the `### Cost` section of `skills/ask-team/templates/review-comment.md`, and the `cost` paragraph of `skills/ask-team/scripts/review_post.py`'s docstring.
+
+  [README.md](README.md)'s `### sync-prune-next` section and the `loop-cost` item of [SECURITY.md](SECURITY.md)'s scope list summarize who posts, so a change to that checks them too. `tests/test_review_post.py` holds what `review_post.py cost` posts and refuses, and no test holds the four skills together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
