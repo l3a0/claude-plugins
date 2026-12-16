@@ -36,12 +36,20 @@ byte.
 
 A same-length edit can leave a module's old bytecode file looking current, so the tests would run
 the old code and fake a survivor. Two steps prevent that. Every test run gets
-``PYTHONDONTWRITEBYTECODE=1``, so it writes no bytecode. Bytecode an earlier run left is deleted
-after every write: each ``__pycache__`` folder under root, and root's files under the target
-interpreter's ``sys.pycache_prefix``, the folder it keeps bytecode in when ``PYTHONPYCACHEPREFIX``
-is set. macOS's own ``/usr/bin/python3`` has one without that variable. A virtualenv in ``.venv``
-keeps its bytecode. An earlier run's bytecode under a prefix is still read in two cases: a test
-starts a second interpreter with another prefix, or imports root through a symlink.
+``PYTHONDONTWRITEBYTECODE=1``, so Python writes no bytecode in it. Bytecode already there is deleted
+after every write: each ``__pycache__`` folder under root, and the bytecode of root's files under the
+target interpreter's ``sys.pycache_prefix``, the folder it keeps bytecode in when
+``PYTHONPYCACHEPREFIX`` is set. macOS's own ``/usr/bin/python3`` has one without that variable. A
+``.venv`` keeps its bytecode. When some of it cannot be deleted before the baseline, the run stops with
+exit code 5, and later in the run it prints a warning.
+
+The runner asks the interpreter for that folder before the baseline. When the interpreter gives no
+answer, the runner says so and goes on. Under the script runner it asks only a program whose name
+starts with ``python`` or ``pypy``, since another program might act on the question, and for any other
+it uses ``PYTHONPYCACHEPREFIX``. Bytecode in a folder the runner does not look in can still fake a
+survivor, such as that of a second interpreter with a prefix of its own, of a relative prefix read from
+a folder other than root, or of root imported through a symlink outside it. So can bytecode a test's
+child process writes while that test runs, when it drops ``PYTHONDONTWRITEBYTECODE``.
 
 Every test run gets root's ``src``, when it exists, and root itself first on ``PYTHONPATH``,
 ahead of any ``PYTHONPATH`` the runner inherited. A checkout's virtualenv often holds an
@@ -136,25 +144,47 @@ from pathlib import Path
 # Where the target interpreter keeps the bytecode of root's files when it has a
 # ``sys.pycache_prefix``, or None. main sets it before the baseline.
 _prefixed: Path | None = None
+# The name Python gives a bytecode file: mod.cpython-314.pyc, or mod.cpython-314.opt-1.pyc under -O.
+BYTECODE = re.compile(r"(.+)\.(?:cpython-|pypy|graalpy)\d[^.]*(?:\.opt-\w+)?\.pyc")
 
 
-def clear_pycache(root: Path) -> None:
+def clear_pycache(root: Path) -> list[str]:
+    """Delete root's old bytecode, and return what could not be deleted."""
+    stuck: list[str] = []
+
+    def keep(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):
+            stuck.append(str(error.filename))
+            print(f"WARNING: cannot delete old bytecode, so a survivor may be fake: {error}", flush=True)
+
     for cache in root.rglob("__pycache__"):
         if ".venv" in cache.parts or ".git" in cache.parts:
             continue
-        shutil.rmtree(cache, ignore_errors=True)
+        try:
+            shutil.rmtree(cache)
+        except OSError as e:
+            keep(e)
     if _prefixed is None:
-        return
-    # Only the files are deleted, and only those named like mod.cpython-314.pyc. A prefix of / makes
-    # this folder root itself, where a plain mod.pyc may be a module shipped without its source.
-    for folder, subs, names in os.walk(_prefixed):
+        return stuck
+    # A prefix of / makes this folder root itself. So a file goes only when Python can write it again:
+    # it has a bytecode file's name, and root holds a source of that name at the matching place.
+    for folder, subs, names in os.walk(_prefixed, onerror=keep):
         subs[:] = [d for d in subs if d not in (".venv", ".git")]
-        for name in names:
-            if name.endswith(".pyc") and name.count(".") > 1:
+        cached = [(name, m[1]) for name in names if (m := BYTECODE.fullmatch(name))]
+        if not cached:
+            continue
+        try:
+            beside = os.listdir(root / os.path.relpath(folder, _prefixed))
+        except OSError:
+            continue
+        sources = {os.path.splitext(n)[0] for n in beside if not n.endswith(".pyc")}
+        for name, stem in cached:
+            if stem in sources:
                 try:
                     os.unlink(os.path.join(folder, name))
-                except OSError:
-                    pass
+                except OSError as e:
+                    keep(e)
+    return stuck
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -187,22 +217,30 @@ def test_env(root: Path, *first: Path, **extra: str) -> dict:
 def prefixed_bytecode(spec: dict, root: Path) -> Path | None:
     """The folder that holds root's bytecode under the target interpreter's ``sys.pycache_prefix``.
 
-    Python puts the bytecode of /a/b/mod.py at <prefix>/a/b/mod.<tag>.pyc. The interpreter is asked,
-    because macOS's own python3 has a prefix that no variable shows. It is asked from root with the
-    tests' environment, because a relative prefix starts at the folder the tests run in. The script
-    runner's program may not be Python, so any other answer means there is no prefix. The question is
-    one line, so a shell refuses all of it rather than running its first statement.
+    Python puts the bytecode of /a/b/mod.py at <prefix>/a/b/mod.<tag>.pyc, and reads a relative prefix
+    from its current folder, which for a test run is root. The interpreter is asked, because macOS's
+    own python3 has a prefix that no variable shows. The script runner's program may not be Python, and
+    a wrapper that ignores its arguments would run a whole suite, so only a program named like Python
+    is asked there. Any other may still start Python, which reads the variable.
     """
-    ask = "import sys; print(ascii(sys.pycache_prefix))"
+    py = interpreter(spec, root)
+    home = root.relative_to(root.anchor)
+    if is_script(spec) and not os.path.basename(py).lower().startswith(("python", "pypy")):
+        prefix = os.environ.get("PYTHONPYCACHEPREFIX")
+        return root / prefix / home if prefix else None
+    ask = "import sys; print('fast-mutation prefix', ascii(sys.pycache_prefix))"
     try:
-        done = subprocess.run([interpreter(spec, root), "-c", ask], cwd=root, env=test_env(root),
-                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-        prefix = ast.literal_eval(done.stdout.strip().splitlines()[-1]) if done.returncode == 0 else None
-    except (OSError, ValueError, SyntaxError, IndexError, subprocess.TimeoutExpired):
+        out = subprocess.run([py, "-c", ask], cwd=root, env=test_env(root), capture_output=True,
+                             text=True, timeout=60, stdin=subprocess.DEVNULL).stdout
+    except (subprocess.TimeoutExpired, UnicodeDecodeError):
+        out = ""
+    answer = re.search(r"^fast-mutation prefix (.+)$", out, flags=re.M)
+    if not answer:
+        print(f"WARNING: {py} did not say where it keeps bytecode. If it has a sys.pycache_prefix, old"
+              f" bytecode there may fake a survivor.", flush=True)
         return None
-    if not isinstance(prefix, str) or not prefix:
-        return None
-    return root / prefix / root.relative_to(root.anchor)
+    prefix = ast.literal_eval(answer[1])
+    return root / prefix / home if prefix else None
 
 
 def pytest(spec: dict, root: Path, args: list[str], env: dict | None = None,
@@ -293,7 +331,7 @@ def last_restore(restore) -> None:
     By then ``exit_on_signal`` has set every stop signal to ignore, so the second run cannot be
     interrupted. Python runs a signal handler only between bytecodes, so this narrows the window
     in which a signal can skip the restore to the call itself, and ``backup/`` in --out stays the
-    copy to trust after any exit other than 0, 2, 3 or 4.
+    copy to trust after any exit other than 0, 2, 3, 4 or 5.
     """
     global _restored
     _restored = False
@@ -830,7 +868,10 @@ def main() -> int:
     (out / "results.txt").unlink(missing_ok=True)
     global _prefixed
     _prefixed = prefixed_bytecode(spec, root)
-    clear_pycache(root)
+    if clear_pycache(root):
+        print("the tests could run that old bytecode instead of a mutant. Make it deletable, then run"
+              " again. Stopping.", flush=True)
+        return 5
     base = run_tests(spec, root, spec["baseline"],
                      timeout=spec.get("escalate_timeout", 2 * spec.get("timeout", 300))
                      if is_script(spec) else None)

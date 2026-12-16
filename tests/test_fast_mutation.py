@@ -5,7 +5,7 @@
 
 The pytest runner and its coverage map need pytest, which CI does not install, so only the script runner is tested.
 """
-import glob, json, os, re, shutil, signal, stat, subprocess, sys, tempfile, time
+import glob, json, os, py_compile, re, shutil, signal, stat, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, '..', 'skills', 'fast-mutation', 'scripts', 'mutate.py')
@@ -118,6 +118,10 @@ with tempfile.TemporaryDirectory() as root:
         f.write("import os, sys\nsys.path.insert(0, sys.argv[1])\nos.utime('mod.py', (1e9, 1e9))\n"
                 "from mod import add\nif add(2, 3) != 5:\n    sys.exit('FAIL add')\n")
     os.symlink(repo, os.path.join(root, 'link'))
+    os.makedirs(os.path.join(repo, '.venv'))
+    os.makedirs(os.path.join(root, 'sibling'))
+    for name in ('tool.cgi', '.venv/dep.py', 'bare.pyc', '../sibling/mod.py'):
+        open(os.path.join(repo, name), 'w').close()
     real = os.path.realpath(repo)
     bare = {k: v for k, v in os.environ.items() if k not in ('PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX')}
     for label, prefix, base, where, seeded in (
@@ -129,31 +133,86 @@ with tempfile.TemporaryDirectory() as root:
         env = dict(bare, PYTHONPYCACHEPREFIX=prefix)
         command = ['tests/pinned.py', where]
         home = base + real
+        keep = []
         if seeded:
             subprocess.run([sys.executable, *command], cwd=repo, env=env, check=True)
             check(f'the test run by hand writes the bytecode {label}', glob.glob(os.path.join(home, 'mod.*.pyc')) != [])
-            os.makedirs(os.path.join(home, '.venv'))
-            keep = [os.path.join(home, '.venv', 'dep.cpython-314.pyc'), os.path.join(home, 'shipped.pyc'),
-                    os.path.join(home, 'notes.cpython-314.txt'), os.path.join(base, 'other.cpython-314.pyc')]
-            for path in keep:
+            # Two files have no source, two lack a bytecode file's name, one is another folder's, one a virtualenv's
+            # and one another repository's.
+            keep = [os.path.join(home, name) for name in (
+                'shipped.cpython-314.pyc', 'bare.cpython-314.pyc', 'mod.pyc', 'mod.v1.pyc', 'a/mod.cpython-314.pyc',
+                '.venv/dep.cpython-314.pyc', '../sibling/mod.cpython-314.pyc')]
+            # Python names these for a file run with -O, an unmutated file, and a file loaded under another extension.
+            gone = [os.path.join(home, name) for name in (
+                'mod.cpython-314.opt-1.pyc', 'tests/near.cpython-314.pyc', 'tool.cpython-314.pyc')]
+            for path in [*keep, *gone]:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
                 open(path, 'w').close()
         code, out, rows = run(dict(spec, baseline=command, select=command, mutants=[spec['mutants'][0]]),
                               '--no-escalate', '--no-setup', env=env)
         check(f'catches a same-size mutant despite the bytecode {label}', code == 0 and rows[1]['status'] == 'red'
               and rows[1]['failed'] == ['FAIL add'])
-        check(f'no bytecode is left of what {label}', glob.glob(os.path.join(base, '**', 'mod.*.pyc'), recursive=True) == [])
+        check(f'no bytecode is left of what {label}', set(glob.glob(os.path.join(base, '**', 'mod.*.pyc'), recursive=True)) <= set(map(os.path.normpath, keep)))
         if seeded:
-            check(f'deletes only root\'s bytecode of what {label}', all(os.path.exists(path) for path in keep))
-    # A program that is not Python may answer the question about a prefix with anything.
-    for label, body in (('prints nothing', 'exit 0'), ('prints a number', 'echo 7'), ('prints words', 'echo no such flag'),
-                        ('fails', "echo \"'/'\"; exit 1")):
-        tool = os.path.join(root, 'tool')
-        with open(tool, 'w') as f:
-            f.write(f'#!/bin/sh\nif [ "$1" = -c ]; then {body}; exit; fi\ngrep -q "a + b" mod.py\n')
-        os.chmod(tool, 0o755)
-        code, out, rows = run(dict(spec, python=tool, baseline=['x'], select=['x'], mutants=[spec['mutants'][0]]),
-                              '--no-escalate', '--no-setup', env=bare)
-        check(f'runs a program that {label} when asked for a prefix', code == 0 and rows[1]['status'] == 'red')
+            check(f'deletes every file Python can write again of what {label}', not any(os.path.exists(path) for path in gone))
+            check(f'deletes nothing else of what {label}', all(os.path.exists(path) for path in keep))
+    one = dict(spec, baseline=['tests/pinned.py', real], select=['tests/pinned.py', real], mutants=[spec['mutants'][0]])
+    quick = ('--no-escalate', '--no-setup')
+
+    def seed(prefix):
+        env = dict(bare, PYTHONPYCACHEPREFIX=prefix)
+        subprocess.run([sys.executable, 'tests/pinned.py', real], cwd=repo, env=env, check=True)
+        return env
+
+    # An interpreter with no prefix reads bytecode from __pycache__.
+    cached = os.path.join(repo, '__pycache__', f'mod.{sys.implementation.cache_tag}.pyc')
+    os.utime(os.path.join(repo, 'mod.py'), (1e9, 1e9))
+    py_compile.compile(os.path.join(repo, 'mod.py'), cfile=cached, doraise=True)
+    code, out, rows = run(one, *quick, env=bare)
+    check('catches a same-size mutant despite the bytecode in __pycache__', code == 0 and rows[1]['status'] == 'red'
+          and not os.path.exists(cached))
+
+    # Bytecode that cannot be deleted, or listed, stops the run. Root can do both, so root skips this.
+    env = seed(os.path.join(root, 'p5'))
+    folders = [('in a read-only folder', os.path.join(root, 'p5') + real, 0o555, env),
+               ('in a folder that cannot be listed', os.path.join(root, 'p5') + real, 0o111, env),
+               ('in a read-only __pycache__', os.path.dirname(cached), 0o555, bare)]
+    for label, folder, mode, env in folders if os.geteuid() else []:
+        if folder == os.path.dirname(cached):
+            py_compile.compile(os.path.join(repo, 'mod.py'), cfile=cached, doraise=True)
+        os.chmod(folder, mode)
+        code, out, rows = run(one, *quick, env=env)
+        os.chmod(folder, 0o755)
+        check(f'stops before the baseline on old bytecode {label}', code == 5 and 'cannot delete old bytecode' in out
+              and 'BASE' not in out and rows == [])
+    shutil.rmtree(os.path.dirname(cached), ignore_errors=True)
+
+    def program(name, body):
+        path = os.path.join(root, name)
+        with open(path, 'w') as f:
+            f.write(f'#!/bin/sh\n{body}\n')
+        os.chmod(path, 0o755)
+        return path
+
+    noisy = program('python-noisy', f'echo banner; "{sys.executable}" "$@"; code=$?; echo bye; exit $code')
+    code, out, rows = run(dict(one, python=noisy), *quick, env=seed(os.path.join(root, 'p6')))
+    check('reads the prefix among other lines the interpreter prints', code == 0 and rows[1]['status'] == 'red'
+          and 'did not say' not in out)
+    garbled = program('python-garbled', f'[ "$1" = -c ] && printf "\\377" && exit; exec "{sys.executable}" "$@"')
+    code, out, rows = run(dict(one, python=garbled), *quick, env=bare)
+    check('says so when the answer is not text', code == 0 and 'did not say where it keeps bytecode' in out)
+    wrapped = program('run-tests', f'exec "{sys.executable}" "$@"')
+    code, out, rows = run(dict(one, python=wrapped), *quick, env=seed(os.path.join(root, 'p7')))
+    check('uses PYTHONPYCACHEPREFIX for a wrapper it does not ask', code == 0 and rows[1]['status'] == 'red')
+    mute = program('python-mute', f'[ "$1" = -c ] && exit 0; exec "{sys.executable}" "$@"')
+    code, out, rows = run(dict(one, python=mute), *quick, env=bare)
+    check('says when the interpreter does not name its prefix, and goes on', code == 0 and rows[1]['status'] == 'red'
+          and 'did not say where it keeps bytecode' in out)
+    other = program('other-tool', 'echo "$@" >> "$(dirname "$0")/other-args"; grep -q "a + b" mod.py')
+    code, out, rows = run(dict(one, python=other, baseline=['x'], select=['x']), *quick, env=bare)
+    with open(os.path.join(root, 'other-args')) as f:
+        check('runs a program that is not Python only with the commands the spec lists', code == 0
+              and rows[1]['status'] == 'red' and f.read() == 'x\nx\n' and 'WARNING' not in out)
 
     code, out, rows = run(dict(spec, baseline=['tests/crash.py']))
     check('stops on a red baseline', code == 2 and 'baseline is not green' in out)
@@ -1208,6 +1267,10 @@ try:
     mutate.finish(lambda: None)
 except SystemExit as stop:
     print('mid save', stop.code, all(signal.getsignal(s) == signal.SIG_IGN for s in names))
+def hang(*args, **kwargs):
+    raise mutate.subprocess.TimeoutExpired('python', 60)
+mutate.subprocess.run = hang
+print('a hung question', mutate.prefixed_bytecode({'python': '/x/python3'}, mutate.Path('/')))
 '''
 done = subprocess.run([sys.executable, '-c', UNIT, SCRIPT], capture_output=True, text=True)
 lines = done.stdout.splitlines()
@@ -1225,6 +1288,7 @@ check('a signal as the last restore is entered gets a second restore', 'entry wi
 check('a restore that finished is not run a second time', 'done once 143 True 1' in lines)
 check('finish leaves the stop signals ignored once a stop signal has fired', 'stay ignored after a stop True' in lines)
 check('a stop signal halfway through the save leaves every stop signal ignored', 'mid save 143 True' in lines)
+check('an interpreter that hangs when asked for its prefix counts as no answer', 'a hung question None' in lines)
 check("main's last restore runs through last_restore", 'finally:\n        last_restore(restore)\n' in source)
 
 print('all passed' if not failures else f'{failures} failed')

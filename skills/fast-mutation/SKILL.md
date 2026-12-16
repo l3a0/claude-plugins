@@ -19,10 +19,11 @@ docstring gives the spec format. For each mutant it does five things.
 
 1. It applies exact `[old, new]` string edits. Each `old` must occur exactly once, or the mutant
    is reported NOT-APPLIED and nothing is written.
-2. It clears root's old bytecode, because a same-length edit can leave a module's bytecode file
-   looking current, and the tests would then run the old code and fake a survivor. That covers
-   each `__pycache__` folder and the folder named by the interpreter's `sys.pycache_prefix`, where
-   `PYTHONPYCACHEPREFIX` or macOS's own `/usr/bin/python3` puts bytecode instead.
+2. It deletes old bytecode, because a same-length edit can leave a module's bytecode file looking
+   current, and the tests would then run the old code and fake a survivor. That covers each
+   `__pycache__` folder under root, and the bytecode of root's files in the folder named by the
+   interpreter's `sys.pycache_prefix`, where `PYTHONPYCACHEPREFIX` or macOS's own `/usr/bin/python3`
+   puts it instead.
 3. It runs pytest, or the spec's commands for a suite of plain scripts, on the mutant's own selection, or on the spec's default selection.
 4. It restores the file from a byte copy taken before the run, never from git, and checks the
    restore byte for byte. `git checkout --` would also discard uncommitted work.
@@ -108,11 +109,18 @@ test starts. Before, a script test saw only its own folder. A run this breaks fa
 baseline goes red and it stops with exit code 2. The setup mutants cost one baseline run per
 mutated Python file.
 
-The tests also run with `PYTHONDONTWRITEBYTECODE=1`, so no run leaves bytecode for the next one to
-read. The price falls on an interpreter whose installed packages have no bytecode yet, since every
-run then compiles them again. Eleven pytest runs took about 4.5 s instead of 2.1 s there, and 1.8 s
-either way once the packages had bytecode. Running the tests once by hand first writes it. A test
-that asserts Python writes a bytecode file fails under the runner, and a red baseline stops the run.
+The tests also run with `PYTHONDONTWRITEBYTECODE=1`, so a run leaves no bytecode for the next one to
+read. A test's child process that drops that variable still writes some, and the docstring says which
+bytecode can still fake a survivor. The setting has three prices.
+
+1. An interpreter whose installed packages have no bytecode yet compiles them again on every run.
+   Eleven pytest runs took about 4.5 s instead of 2.1 s there, and 1.8 s either way once the packages
+   had bytecode. Running the tests once by hand first writes it.
+2. A test that starts several Python processes compiles root's own modules in each one, and a run by
+   hand does not avoid that. A script that started 30 processes, each importing one 12,000-line
+   module, took 2.6 s instead of 0.7 s.
+3. A test that asserts Python writes a bytecode file fails under the runner, and a red baseline stops
+   the run.
 
 ## Plain test scripts
 
@@ -438,12 +446,12 @@ signals arriving during the last restore is ignored, so it cannot cut the restor
 a normal run they work again once it is done. After a stop signal they stay ignored until the
 runner exits, and when a signal stops the last restore before it has finished, the runner
 calls it again, so the restore still runs. Python runs a signal handler only between bytecodes, so these steps narrow the window in
-which a signal can skip a restore, and cannot close it. After any exit code other than 0, 2, 3 or
-4, compare the worktree with `backup/`. A restore that hangs can still be stopped with Ctrl-\ or
+which a signal can skip a restore, and cannot close it. After any exit code other than 0, 2, 3,
+4 or 5, compare the worktree with `backup/`. A restore that hangs can still be stopped with Ctrl-\ or
 `kill -9`, after which `backup/` holds the copy. The runner also refuses a file with
 a second hard link, because the root check cannot see where the other link sits.
 
-The runner executes code only through pytest, or through the commands a script spec names, in the given worktree. A `tofu test` suite is safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings, as `## An OpenTofu module's tests` says. Like any suite the runner drives, it reads files and starts programs with the reader's own access, so mutate only a module whose tests the reader would run as they stand. A repository whose
+The runner executes code only through pytest, or through the commands a script spec names, in the given worktree, apart from short questions it asks the interpreter itself, such as where it keeps bytecode. A `tofu test` suite is safe to mutate only when every `run` block plans, every provider is mocked and every command runs under the `env -i` settings, as `## An OpenTofu module's tests` says. Like any suite the runner drives, it reads files and starts programs with the reader's own access, so mutate only a module whose tests the reader would run as they stand. A repository whose
 default paths point at live configuration must redirect them in its test setup. Marketlake's
 conftest redirects the config directory. A standalone probe that imports the package before
 redirecting can write to live configuration, which happened on 2026-10-06. Keep every
