@@ -22,6 +22,8 @@ case "$HOURS" in
 esac
 # An exported GIT_DIR, GIT_INDEX_FILE or the like would override `git -C`.
 unset $(git rev-parse --local-env-vars)
+# So `[a-z]` holds no capital, and tools word a refusal one way.
+export LC_ALL=C
 scratch="$1"
 only="$2"
 [ -d "$scratch" ] || { echo "usage: worktrees.sh <scratch> [<path>]" >&2; exit 2; }
@@ -48,11 +50,19 @@ cwds="$(printf '%s\n' "$listed" |
 printf '%s\n' "$listed" | grep -qxF "p$$" || blind=yes
 [ "$open" = failed ] && blind=yes
 ls "$projects" >/dev/null 2>&1 || blind=yes
+# Only -z shows a path with a line break whole.
+git worktree list --porcelain -z >/dev/null 2>&1 || blind=yes
 
 # Whether a ref last moved within HOURS, read from the entry inside its log.
 recent() {
   moved=$(git -C "$1" log -g -1 --date=unix --format=%gd "$2" -- 2>/dev/null | sed -n 's/.*@{\([0-9]*\)}$/\1/p')
   [ "${moved:-0}" -ge "$since" ]
+}
+
+# Whether a log that gave no time holds something, or sits where it cannot be
+# read. A log that is missing or empty is neither.
+closed() {
+  [ -s "$1" ] || ls -d "$1" 2>&1 | grep -q 'Permission denied'
 }
 
 line() {
@@ -71,10 +81,10 @@ line() {
   live=""
   unread="$blind"
   # lsof writes such a path another way, so the process test cannot match it.
-  [ "$(printf '%s' "$w" | LC_ALL=C tr -d '\040-\133\135-\176' | wc -c)" -gt 0 ] && unread=yes
+  [ "$(printf '%s' "$w" | tr -d '\040-\133\135-\176' | wc -c)" -gt 0 ] && unread=yes
 
   # With git's logs off, a push or a commit leaves no time to read.
-  [ "$(git -C "$w" config --type=bool core.logAllRefUpdates)" = false ] && unread=yes
+  [ "$(git -C "$w" config --type=bool core.logAllRefUpdates 2>/dev/null)" = false ] && unread=yes
 
   upstream=$(git -C "$w" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)
   pr=$(printf '%s\n' "$open" | H="$h" B="$b" U="${upstream#origin/}" awk '
@@ -87,11 +97,12 @@ line() {
   # is a recent push. A log that holds something and gave no time is unread.
   pushed=$(git for-each-ref --points-at "$h" --format='%(refname)' refs/remotes/origin/ |
     grep -vxE 'refs/remotes/origin/(HEAD|main)' |
-    while read -r r; do if recent "$w" "$r"; then echo yes; elif [ -z "$moved" ] && [ -s "$(git rev-parse --git-path "logs/$r")" ]; then echo unread; fi; done)
+    while read -r r; do if recent "$w" "$r"; then echo yes; elif [ -z "$moved" ] && closed "$(git rev-parse --git-path "logs/$r")"; then echo unread; fi; done)
   case "$pushed" in *yes*) live="$live pushed" ;; *unread*) unread=yes ;; esac
 
   gitdir=$(git -C "$w" rev-parse --absolute-git-dir)
   { recent "$w" HEAD || [ -n "$(find "$gitdir/HEAD" -mmin -$((HOURS * 60)))" ]; } && live="$live head-moved"
+  [ -z "$moved" ] && closed "$gitdir/logs/HEAD" && unread=yes
 
   # Claude Code shortens a longer name and adds a hash, so it cannot be matched.
   [ ${#w} -gt 200 ] && unread=yes
@@ -103,8 +114,8 @@ line() {
 
   names=$(printf '%s\n' "$cwds" | W="$w" awk -F'\t' '($2 == ENVIRON["W"] || index($2, ENVIRON["W"] "/") == 1) && !seen[$1]++ {o = o "," $1} END {print substr(o, 2)}')
   [ -n "$names" ] && live="$live process:$names"
-  inner=$(git worktree list --porcelain | sed -n 's/^worktree //p' |
-    while IFS= read -r i; do case "$i" in ("$w"/*) [ -e "$i" ] && echo yes ;; esac; done)
+  inner=$(git worktree list --porcelain -z | while IFS= read -r -d '' i; do
+    case "$i" in ("worktree $w"/*) [ -e "${i#worktree }" ] && echo yes ;; esac; done)
   [ -n "$inner" ] && live="$live holds-worktree"
   [ -n "$unread" ] && live="$live unchecked"
 
@@ -112,8 +123,11 @@ line() {
   if changes=$(git -C "$w" status --porcelain --untracked-files=normal 2>&1); then dirty=$(printf '%s' "$changes" | grep -c ''); else dirty=unread; fi
   # git hides edits to a file marked skip-worktree or assume-unchanged, and a
   # removal deletes them, so each such file that is there counts as a change.
-  hidden=$(git -C "$w" ls-files -vz | LC_ALL=C tr '\0' '\n' | LC_ALL=C grep -a '^[a-zS] ' |
-    while IFS= read -r f; do [ -e "$w/${f:2}" ] && echo yes; done | grep -c '')
+  hidden=0
+  if git -C "$w" ls-files -v | grep -q '^[a-zS] '; then
+    hidden=$(git -C "$w" ls-files -vz | while IFS= read -r -d '' f; do
+      case "$f" in ([a-zS]" "*) { [ -e "$w/${f:2}" ] || [ -L "$w/${f:2}" ]; } && echo yes ;; esac; done | grep -c '')
+  fi
   [ "$dirty" = unread ] || dirty=$((dirty + hidden))
   if ignored=$(git -C "$w" status --porcelain --untracked-files=normal --ignored); then
     ignored=$(printf '%s\n' "$ignored" | grep -c '^!!')

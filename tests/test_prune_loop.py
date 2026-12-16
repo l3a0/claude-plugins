@@ -206,10 +206,28 @@ def moves():
     expect("a branch whose log has expired to nothing is no sign", "", log_is(""))
     expect("a branch whose log gives no time clears nothing", "unchecked", log_is("junk\n"))
 
-    def logs_off(repo):
-        repo.git(repo.repo, "config", "core.logAllRefUpdates", "off")
-        return repo.worktree("feat")
-    expect("a repository with git's logs off clears nothing", "unchecked", logs_off)
+    def sealed(repo):
+        tree = pushed(NOW)(repo)
+        (repo.repo / ".git/logs/refs/remotes/origin").chmod(0)
+        return tree
+    if os.geteuid():
+        expect("a log in a folder that cannot be opened clears nothing", "unchecked", sealed)
+
+    def logs_are(value):
+        def build(repo):
+            repo.git(repo.repo, "config", "core.logAllRefUpdates", value)
+            return repo.worktree("feat")
+        return build
+    expect("a repository that logs every ref prints nothing more", "", logs_are("always"))
+
+    def junk_head(repo):
+        tree = repo.worktree("feat")
+        repo.git(tree, "checkout", "-q", "--detach")
+        (repo.gitdir(tree) / "logs/HEAD").write_text("junk\n")
+        repo.age(tree)
+        return tree
+    expect("a log of HEAD that gives no time clears nothing", "unchecked", junk_head)
+    expect("a repository with git's logs off clears nothing", "unchecked", logs_are("off"))
 
     def behind(repo):
         tree = repo.worktree("behind", commit=True)
@@ -344,6 +362,12 @@ def processes():
         return tree
     expect("a worktree that holds another one", "holds-worktree", outer)
 
+    def broken_name(repo):
+        tree = repo.worktree("feat")
+        repo.git(repo.repo, "worktree", "add", "-q", "-b", "in", str(tree / "a\nb"), "main")
+        return tree
+    expect("a worktree that holds one with a line break in its path", "holds-worktree", broken_name)
+
     def emptied(repo):
         tree = outer(repo)
         shutil.rmtree(tree / "in")
@@ -405,17 +429,23 @@ def whole():
         (repo.repo / ".git/info/exclude").write_text("new.txt\n")
         return edited(repo)
 
-    def marked(flag):
+    def marked(flag, name="cfg"):
         def build(repo):
-            (repo.repo / "cfg").write_text("one")
-            repo.git(repo.repo, "add", "cfg")
+            (repo.repo / name).write_text("one")
+            repo.git(repo.repo, "add", name)
             repo.git(repo.repo, "commit", "-q", "-m", "cfg")
             repo.git(repo.repo, "push", "-q", "origin", "main")
             tree = repo.worktree("feat")
-            repo.git(tree, "update-index", flag, "cfg")
-            (tree / "cfg").write_text("two")
+            repo.git(tree, "update-index", flag, name)
+            (tree / name).write_text("two")
             return tree
         return build
+
+    def relinked(repo):
+        tree = marked("--skip-worktree")(repo)
+        (tree / "cfg").unlink()
+        (tree / "cfg").symlink_to("nowhere")
+        return tree
 
     def sparse(repo):
         tree = marked("--skip-worktree")(repo)
@@ -470,6 +500,9 @@ def whole():
     clears("an ignored file the config hides is counted", True, "dirty=0 ignored=1", ignored)
     clears("an edit under skip-worktree exits non-zero", False, "dirty=1", marked("--skip-worktree"))
     clears("an edit under assume-unchanged exits non-zero", False, "dirty=1", marked("--assume-unchanged"))
+    for name in ("caf\u00e9", "a\nb"):
+        clears(f"a hidden edit to {ascii(name)} exits non-zero", False, "dirty=1", marked("--skip-worktree", name))
+    clears("a hidden edit that leaves a link to nothing exits non-zero", False, "dirty=1", relinked)
     clears("a file a sparse checkout left out exits 0", True, "dirty=0", sparse)
     if os.geteuid():
         clears("a folder git status cannot open exits non-zero", False, "dirty=1", closed)
