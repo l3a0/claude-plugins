@@ -229,6 +229,15 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   4. Step 6 of `skills/ask-team/SKILL.md`, steps 6 and 7 of `skills/ask-team/review-round.md`, the `### Cost` section of `skills/ask-team/templates/review-comment.md`, and the `cost` paragraph of `skills/ask-team/scripts/review_post.py`'s docstring.
 
   [README.md](README.md)'s `### sync-prune-next` section and the `loop-cost` item of [SECURITY.md](SECURITY.md)'s scope list summarize who posts, so a change to that checks them too. `tests/test_review_post.py` holds what `review_post.py cost` posts and refuses, and no test holds the four skills together, so that check is by hand.
+- **What `fast-mutation` can drive** is stated in six places. Each names pytest, a suite of plain test scripts, or another program that exits non-zero when a test fails, and most give all three. So a change to which programs the runner can run tests with is checked against all six. Round 1 of the review of [PR #163](https://github.com/l3a0/claude-plugins/pull/163) asked for this entry, and the owner approved it on 2026-12-16.
+  1. `skills/fast-mutation/SKILL.md`, in its `description`, in item 3 of the numbered list under `## The runner`, in the first paragraph of `## Plain test scripts` and of `## An OpenTofu module's tests`, and in the sentence of `## Safety` that starts "The runner executes code only through pytest".
+  2. The docstring of `skills/fast-mutation/scripts/mutate.py`, in the comments of its example spec, which name pytest, and in the paragraph on `"runner": "script"`.
+  3. [README.md](README.md)'s `### fast-mutation` section, in the sentence that starts "It drives pytest".
+  4. The description in `.claude-plugin/plugin.json`.
+  5. The plugin entry's description in `.claude-plugin/marketplace.json`.
+  6. The "Mutate only a copy" check in `scripts/gen_team.py`, which writes the eight role agents' files, in the two sentences that start "For a suite of plain test scripts" and "For another program".
+
+  The `fast-mutation` item of [SECURITY.md](SECURITY.md)'s scope list names `tofu test` as an example of a command that can reach a cloud API, so a new kind of program checks that item too. `python3 scripts/gen_team.py --check` compares the agent files with the generator. `tests/test_fast_mutation.py` pins the commands and safety wording of `## An OpenTofu module's tests`, and the agents' sentence that starts "For `tofu test`". No test holds the six places together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
