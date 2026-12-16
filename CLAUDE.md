@@ -209,19 +209,19 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   2. Item 2 of `## A round after a merge of the base` in `skills/ask-team/review-round.md`, in its numbered list of the five sections.
 
   `tests/test_merge_check.py` holds what each check prints, and no test holds the two descriptions together, so that check is by hand. [README.md](README.md)'s `### ask-team` section says only that a script runs the round's checks and names none of them, so a change to a check leaves it alone.
-- **What `worktrees.sh` checks before a worktree is removed** is stated in four places besides the code in `skills/sync-prune-next/scripts/worktrees.sh`. So a change to a word `live=[...]` can hold, to what makes the script print one, to what it counts in `safe=` or `dirty=`, or to when it exits 0 with a path is checked against all four. The owner approved this entry on 2026-12-16, for [#66](https://github.com/l3a0/claude-plugins/issues/66).
+- **What `worktrees.sh` checks before a worktree is removed** is stated in four places besides the code in `skills/sync-prune-next/scripts/worktrees.sh`. So a change to a word `live=[...]` can hold, to what makes the script print one, to what it counts in `safe=`, `dirty=` or `ignored=`, to when it calls a worktree unreadable, or to when it exits 0 with a path is checked against all four. The owner approved this entry on 2026-12-16, for [#66](https://github.com/l3a0/claude-plugins/issues/66).
   1. That script's comments: its header, which says when it exits 0, and the comments beside its checks.
   2. `skills/sync-prune-next/SKILL.md`, in six passages.
      1. Checks 2 to 5 of the numbered list under `## 2. Remove what is finished, and only that`.
-     2. `### Signs of a session the list leaves out`, whose table says what each word means. Its paragraph that starts "**A live session can still show nothing**" says what the script misses, and the one that starts "The price is that finished worktrees stay longer" says how long each word keeps a worktree.
+     2. `### Signs of a session the list leaves out`, whose table says what each word means. The sentence before the table counts the signs and names the other words. The paragraph that starts "**A live session can still show nothing**" says what the script misses, and the one that starts "The price is that finished worktrees stay longer" says how long each word keeps a worktree.
      3. `### What counts as safe`.
      4. `### Fetch the merged pull requests once`, whose two blocks write the files the script reads.
-     5. `### The loops`, whose branch loop repeats the script's tests for `safe=` as code of its own.
+     5. `### The loops`, which says how the script times a worktree's `HEAD`, what `safe=` holds, and when a line reads unreadable or `unread`. Its branch loop repeats the script's tests for `safe=` as code of its own.
      6. `### Remove, and report`, which chains the removal to the script's exit.
   3. The `update-build-board` and `sync-prune-next` item of [SECURITY.md](SECURITY.md)'s scope list, which names what the script reads and puts a wrong `live=[]` in scope.
   4. The first paragraph of [README.md](README.md)'s `### sync-prune-next` section. It names no word the script prints, so a new one leaves it alone.
 
-  `tests/test_prune_loop.py` holds what the script prints and its exit code with a path, and that the branch loop trusts no local branch named `origin/main`. No test holds the four descriptions together, so that check is by hand.
+  `tests/test_prune_loop.py` holds each word in `live=[...]` and, with a path, `safe=`, `dirty=`, `ignored=`, the unreadable line and the exit code. Of the branch loop it holds only that a local branch named `origin/main` backs no commit, so the loop's other tests are compared with the script's by hand. It runs neither the two blocks that write the script's files nor the removal command. No test holds the four descriptions together, so that check is by hand too.
 - **The rule on `## Cost` and `## Cost total` comments** is stated in four skills, and the owner's global `~/.claude/CLAUDE.md` wins over all four. So a change to either comment's first line, to when one is posted, to what a total sums, or to who posts it is checked against each place. The owner approved this entry on 2026-12-16, for [#55](https://github.com/l3a0/claude-plugins/issues/55).
   1. `## Post it on the issue` in `skills/loop-cost/SKILL.md`, which holds the form of both comments.
   2. Moments 2 and 4 in `skills/update-build-board/SKILL.md`: a decompose loop exits, and a session hands its pull request over.
