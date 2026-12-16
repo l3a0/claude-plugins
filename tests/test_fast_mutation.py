@@ -629,11 +629,13 @@ ROLE_COUNT = len(re.findall(r'^\s*"slug":\s*"', open(os.path.join(HERE, '..', 's
 AGENT_TOFU = ("For `tofu test`, mutate only a suite that section's three checks allow and whose tests you would run as they stand, and run every `tofu` and `mutate.py` "
               "command, a baseline rerun by hand included, under the `env -i` settings it gives rather than the command above.")
 # The JSON spec holds the commands mutate.py runs, under the pinned block's env -i. Any other block that names tofu or
-# mutate.py would be a second set of commands this pin does not read.
-check("the OpenTofu section's only shell block is the one this test pins, every command under env -i; "
-      "change TOFU_BASH_PINNED in tests/test_fast_mutation.py with the block, so review reads the new one",
+# mutate.py as a word of its own would be a second set of commands this pin does not read. A name that only holds the
+# letters, such as a registry.opentofu.org address or an a.tofutest.hcl file, is no command.
+check("the OpenTofu section's only block that names tofu or mutate.py, apart from the JSON spec, is the one this test "
+      "pins, every command under env -i; change TOFU_BASH_PINNED in tests/test_fast_mutation.py with that block, so "
+      "review reads the new one",
       TOFU_BASH == TOFU_BASH_PINNED and '\r' not in TOFU_SECTION
-      and [b for tag, b in TOFU_BLOCKS if tag != 'json' and re.search(r'tofu|mutate\.py', b)] == [TOFU_BASH_PINNED])
+      and [b for tag, b in TOFU_BLOCKS if tag != 'json' and re.search(r'(?<![\w.])tofu(?!\w)|mutate\.py', b)] == [TOFU_BASH_PINNED])
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       all(s in TOFU_SECTION for s in (
           '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
@@ -662,9 +664,10 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'through, and no search finds every way to spell such a read.',
           'So every test file in the copy declares `mock_provider "terraform" {}` with no alias, added in the copy where the '
           "repository's file lacks one.",
-          'The mock replaces whatever the module under test names `terraform`, so no `required_providers` block of any module '
-          'a run reaches gives the name `terraform` another source, or gives `terraform.io/builtin/terraform` another name, '
-          'since the read then stays real.',
+          'The mock replaces whatever the module under test names `terraform`, so that module\'s own `required_providers` '
+          "block gives the name `terraform` no other source and gives `terraform.io/builtin/terraform` no other name, "
+          "since every such read then stays real, a child module's included.",
+          'A child module may rename either one, because it takes the mock by source address.',
           'A read wrapped in `try()` or a null check takes its fallback instead, and the baseline stays green against code the '
           'module does not run for real, so where a module reads remote state, give each read its outputs with `mock_data` '
           'before the baseline.',
