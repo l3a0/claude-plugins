@@ -662,12 +662,13 @@ check("the OpenTofu section's only code blocks are the JSON spec and the bash bl
       '\n```json\n' + TOFU_JSON_PINNED + '```\n' in TOFU_SECTION and '\n```bash\n' + TOFU_BASH_PINNED + '```\n' in TOFU_SECTION
       and '\r' not in TOFU_SECTION and not refused)
 # A span that is only `tofu test` or `mutate.py` names the program. Anything more could be copied and run outside env -i.
+# A `.tofu` after a word or a `*` reads as a file name, so a program given such a name is not refused.
 spans = [s[1] for s in re.findall(r'(`+)(.+?)(?<!`)\1(?!`)', TOFU_PROSE, re.S)]
 refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<![\w*]\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
 for span in refused:
     print('     a command a reader could run outside env -i:', span[:120])
 check("the OpenTofu section's inline code holds no tofu or mutate.py command; name the subcommand or the flag alone, as "
-      "`-filter=tests/<file>.tftest.hcl` does",
+      "`-filter=tests/<file>.tftest.hcl` does, and put a file name or a glob that holds tofu in a span of its own",
       not refused)
 check("the OpenTofu section runs up to the next one, so no heading inside it ends what these checks read",
       skill_text.split("## An OpenTofu module's tests\n")[1][len(TOFU_SECTION):].startswith('\n## A sentence a test pins in a document\n'))
@@ -683,95 +684,109 @@ def lacking(text, sentences):
 
 check("the OpenTofu section mutates only a suite in which every run block plans and every provider is mocked",
       not lacking(TOFU_SECTION, (
-          '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs under `env -i`.**',
+          '**Mutate a suite only when every `run` block plans, every provider is mocked and every command runs '
+          'under `env -i`.**',
           "for every module the spec's baseline and `escalate` commands run",
-          '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line applies. '
-          'A plan creates no resource and runs no provisioner, and an apply can do both.',
+          '1. **Every `run` block in every test file says `command = plan`.** A block with no `command` line '
+          'applies. A plan creates no resource and runs no provisioner, and an apply can do both.',
           'A suite whose blocks apply, even against mocks, is not mutated this way.',
-          'Read every test file the module runs to confirm it, the `.tftest.json` and `.tofutest.json` kinds included, since `tofu test` runs those too.',
-          '2. **Every provider in the lock file is named by the module under test and mocked by that name.** A plan still reads '
-          'every data source, and a data source through a real provider can write or run a program',
-          "rg -o '^provider \"[^\"]+\"' <module folder>/.terraform.lock.hcl` lists the full source address of every provider "
-          'the module and its child modules use, including one no block declares, such as `registry.opentofu.org/hashicorp/http`.',
-          'A `source` that leaves out the host means `registry.opentofu.org`, so `hashicorp/http` names that address and not '
-          '`registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own.',
-          'A `mock_provider` replaces a provider by the name the module under test gives it in its own `required_providers` block, '
-          'and a child module takes that mock whatever name the child gives the same source address.',
-          "So mutate the suite only when the module under test's own `required_providers` block names every address the lock "
-          'file lists, compared in full, and every test file declares a `mock_provider` with each of those names and no alias, one '
-          'more for each alias the module under test declares, used or not, and no `provider` block of its own.',
-          'A module that declares `web = { source = "hashicorp/http" }` needs `mock_provider "web"`, and a mock named `http` '
-          'leaves that provider real.',
-          'A provider the lock file lists and the module under test does not name, such as one only a child module uses, can stay '
-          'real under every mock, so such a suite is not mutated this way.',
-          "Nor is a suite with a `run` block that names a setup module in a `module` block, because a setup module's providers "
-          "take their mocks by the setup module's own names, which this check does not read.",
+          'Read every test file the module runs to confirm it. `rg --files -uu -L --max-depth 1 <module folder> '
+          "<module folder>/tests | rg '\\.(tftest|tofutest)\\.(hcl|json)$'` lists them, since `tofu test` reads both "
+          'folders and both kinds of file, and no command here passes `-test-directory`.',
+          '2. **Every provider a run uses is mocked.** A plan still reads every data source, and a data source '
+          'through a real provider can write or run a program, such as an `http` one that posts or an `external` '
+          'one. Mutate a suite only when it meets all six rules below, read after `init`.',
+          "1. **Every configuration file is a plain `.tf` file.** `jq -r '.Modules[].Dir' <module "
+          'folder>/.terraform/modules/modules.json` lists the folder of every module a run reaches, relative to '
+          'the module folder: the module itself and its children, with a registry module under the hidden '
+          "`.terraform/modules` folder. Where `init` wrote no such file, read the module's own folder. In each of "
+          'those folders, `rg --files -uu -L --max-depth 1 <folder> | rg '
+          "'\\.tofu$|\\.(tf|tofu)\\.json$|(^|[/_])override\\.tf$'` has to print nothing. OpenTofu ignores "
+          '`versions.tf` when `versions.tofu` sits beside it, and an override file replaces entries of the others, '
+          'so a reader could check a block that OpenTofu does not use. A JSON file can write a key in a form that '
+          'no search of its text matches.',
+          '2. **No child module declares a provider block of its own**, because a test file cannot mock it. In '
+          "each of those folders, `rg -n -a -uu -L --max-depth 1 -g '*.tf' -w 'provider|alias|required_providers' "
+          '<folder>` prints every line that holds a provider block, an alias or a `required_providers` block, '
+          'since HCL has no escape for a block type or an argument name. `--max-depth 1` keeps the search to the '
+          'files OpenTofu reads in that folder, and `-a` reads a file that holds a zero byte, which `rg` otherwise '
+          'skips.',
+          '3. **The module under test names every provider the lock file lists.** `rg -a -w provider <module '
+          'folder>/.terraform.lock.hcl` prints the full source address of every provider the module and its child '
+          'modules use, including one no block declares, such as `registry.opentofu.org/hashicorp/http`. The '
+          "module under test's own `required_providers` block has to name every one of them, compared in full. A "
+          '`source` that leaves out the host means `registry.opentofu.org`, so `hashicorp/http` names that address '
+          'and not `registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own. A '
+          '`required_providers` entry with no `source` means `hashicorp/<name>` on that same host, except '
+          '`terraform`, which means the built-in provider. A provider the module under test does not name, such as '
+          'one only a child module uses, can stay real under every mock.',
+          '4. **Every test file mocks each of those names.** A `mock_provider` replaces a provider by the name the '
+          'module under test gives it, and a child module takes that mock whatever name the child gives the same '
+          'source address. So a module that declares `web = { source = "hashicorp/http" }` needs `mock_provider '
+          '"web"`, and a mock named `http` leaves that provider real. Every test file declares a `mock_provider` '
+          'with each name and no alias, and one more for each alias the module under test declares, used or not. '
+          'An alias nothing uses still needs its mock, so that this check does not depend on finding every use of '
+          'an alias.',
+          '5. **No test file brings in a provider another way.** It declares no `provider` block of its own. No '
+          '`run` block sets `providers`, because a provider its map leaves out runs for real under its mock. No '
+          "`run` block names a setup module in a `module` block, because a setup module's providers take their "
+          "mocks by the setup module's own names, which this check does not read.",
+          '6. **Every test file mocks the built-in `terraform` provider too.** A `terraform_remote_state` data '
+          'source reads through it, the lock file leaves it out, and no search finds every way to spell such a '
+          'read. So every test file in the copy declares `mock_provider "terraform" {}` with no alias, added in '
+          "the copy where the repository's file lacks one, and one more for each alias the module under test gives "
+          'a `provider "terraform"` block. The mock replaces whatever the module under test names `terraform`, so '
+          "that module's own `required_providers` block gives the name `terraform` no other source. Every other "
+          'name in that block has a source the lock file lists, compared in full. The lock file never lists the '
+          'built-in provider, so this refuses a second name for it however its address is spelled, and a read '
+          "through a second name stays real, a child module's included. A child module may use any names, because "
+          'it takes the mocks by source address. The mock is harmless where no module reads remote state. It gives '
+          'a read no `outputs`, so a run that reads them fails until a `mock_data "terraform_remote_state"` block '
+          'gives them, and a red baseline stops the runner before any mutant. A read wrapped in `try()` or a null '
+          'check takes its fallback instead, and the baseline stays green, so a mutant of code behind that read is '
+          'judged against the fallback unless `mock_data` gives the read its outputs.',
           'A mutant of a `.py` file the module reads needs `--no-setup`, because `tofu` imports no Python, so the '
           "runner's setup mutant would stop the run with exit code 4.",
-          'No `run` block sets `providers` either, because a provider its map leaves out runs for real under its mock.',
-          'The lock file also leaves out the built-in `terraform` provider, which a `terraform_remote_state` data source reads '
-          'through, and no search finds every way to spell such a read.',
-          'So every test file in the copy declares `mock_provider "terraform" {}` with no alias, added in the copy where the '
-          "repository's file lacks one, and one more for each alias the module under test gives a `provider \"terraform\"` block.",
-          'The mock replaces whatever the module under test names `terraform`, so that module\'s own `required_providers` '
-          'block gives the name `terraform` no other source. Every other name in that block has a source the lock file lists, '
-          'compared in full. The lock file never lists the built-in provider, so this refuses a second name for it however its '
-          "address is spelled, and a read through a second name stays real, a child module's included.",
-          'A child module may use any names, because it takes the mocks by source address.',
-          'A read wrapped in `try()` or a null check takes its fallback instead, and the baseline stays green, so a mutant '
-          'of code behind that read is judged against the fallback unless `mock_data` gives the read its outputs.',
-          'Between the `init` loop and `mutate.py`, add `mock_provider "terraform" {}` to each test file in the copy that lacks '
-          'one, as the second check below says.',
-          'The mock is harmless where no module reads remote state. It gives a read no `outputs`, so a run that reads them '
-          'fails until a `mock_data "terraform_remote_state"` block gives them, and a red baseline stops the runner before any mutant.',
-          "To find each module's `required_providers` block, and a child's `provider` block or an alias, read every "
-          'configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.',
-          'prints every such line of a `.tf` or `.tofu` file, since HCL has no escape for a block type or an argument name. '
-          '`--max-depth 1` keeps the search to the files OpenTofu reads in that folder, and `-a` reads a file that holds a zero '
-          'byte, which `rg` otherwise skips.',
-          'A child module that declares a provider block of its own cannot be mocked from a test file, so a suite that reaches '
-          'one is not mutated this way either.',
-          'An alias nothing uses still needs its mock, so that this check does not depend on finding every use of an alias.',
-          'A `required_providers` entry with no `source` means `hashicorp/<name>` on that same host, except `terraform`, which '
-          'means the built-in provider.',
-          "read every configuration file of every module a run reaches, its `.tf.json` and `.tofu.json` files included.",
-          "jq -r '.Modules[].Dir' <module folder>/.terraform/modules/modules.json",
-          "Where `init` wrote no such file, read the module's own folder.",
-          "rg -n -a -uu -L --max-depth 1 -g '*.tf' -g '*.tofu' -w 'provider|alias|required_providers' <folder>",
-          'the module itself and its children, with a registry module under the hidden `.terraform/modules` folder',
-          "so read it, or search its decoded keys and values, a repeated key's included, with `jq -r --stream '.[0][], .[1]? | strings' <file> | rg -w "
-          "'provider|alias|required_providers'`",
-          'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no data source.',
-          'It also adds or changes no `required_providers` block, module `source`, `providers` map of a `module` block, '
-          '`provider` block, `provider` argument, `command` line or call to a provider-defined function. It adds no call to a '
-          'function that reads a file, such as `file()`, and changes no path or pattern that such a function reads.',
+          'Between the `init` loop and `mutate.py`, add `mock_provider "terraform" {}` to each test file in the '
+          'copy that lacks one, as the second check below says.',
+          'The checks read the files as they stand before any mutant, so a mutant edits no test file and adds no '
+          'data source.',
+          'It also adds or changes no `required_providers` block, module `source`, `providers` map of a `module` '
+          'block, `provider` block, `provider` argument, `command` line or call to a provider-defined function. It '
+          'adds no call to a function that reads a file, such as `file()`, and changes no path or pattern that '
+          'such a function reads.',
           'For the drift module and both callers, every `run` block in the four test files says `command = plan`, '
           'and each lock file lists `registry.opentofu.org/hashicorp/aws` alone.',
-          'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a provider, and '
-          'each suite stays green with `mock_provider "terraform" {}` added to its test files.',
-          "No check stops the code of a module or its tests from reading a file, or a provider's program from running.",
-          "A mock does not stop a provider's program from starting. `tofu test` starts every provider the lock file lists on "
-          'every run, and a mock only keeps it from being configured, so it is given no credentials.',
-          "A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code as well.",
-          'A provider the repository ships starts the same way, whether from a `terraform.d/plugins` folder, which `init` marks '
-          '`(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, which `init` reuses with no '
-          'mark, and either can be a symbolic link.',
-          "`git -C <checkout> ls-tree -rz --name-only <head> | LC_ALL=C tr '\\0' '\\n' | rg -i '(^|/)(\\.terraform|terraform\\.d)(/|$)'` "
-          'lists every such path in the commit the copy is taken from, a link included, in any letter case, since macOS opens '
-          '`Terraform.D` as `terraform.d`.',
-          'A run that times out is killed outright. That run, or one that crashes `tofu`, such as a test that reaches an '
-          '`import` block, can leave provider processes running, which `pgrep -fl terraform-provider` lists.',
-          'A `file()` or `fileset()` call, a symbolic link or a module `source` that climbs out of the copy can read any file '
-          'the reader can, a credentials file included, and a failed assertion or an error prints what it read.',
-
-          'The `env -i` settings keep credentials out of the environment, not out of reach, and `tofu test`, like every suite '
-          "this skill drives, runs with the reader's own file access.",
+          'No module reads a `terraform_remote_state` data source, calls a provider-defined function or ships a '
+          'provider, and each suite stays green with `mock_provider "terraform" {}` added to its test files.',
+          "No check stops the code of a module or its tests from reading a file, or a provider's program from "
+          'running.',
+          "A mock does not stop a provider's program from starting. `tofu test` starts every provider the lock "
+          'file lists on every run, and a mock only keeps it from being configured, so it is given no credentials.',
+          "A call to a provider-defined function, such as `provider::aws::arn_parse`, runs that program's own code "
+          'as well.',
+          'A provider the repository ships starts the same way, whether from a `terraform.d/plugins` folder, which '
+          '`init` marks `(unauthenticated)`, or from a tracked `.terraform` folder whose hash the lock file holds, '
+          'which `init` reuses with no mark, and either can be a symbolic link.',
+          "`git -C <checkout> ls-tree -rz --name-only <head> | LC_ALL=C tr '\\0' '\\n' | rg -i "
+          "'(^|/)(\\.terraform|terraform\\.d)(/|$)'` lists every such path in the commit the copy is taken from, a "
+          'link included, in any letter case, since macOS opens `Terraform.D` as `terraform.d`.',
+          'A run that times out is killed outright. That run, or one that crashes `tofu`, such as a test that '
+          'reaches an `import` block, can leave provider processes running, which `pgrep -fl terraform-provider` '
+          'lists.',
+          'A `file()` or `fileset()` call, a symbolic link or a module `source` that climbs out of the copy can '
+          'read any file the reader can, a credentials file included, and a failed assertion or an error prints '
+          'what it read.',
+          'The `env -i` settings keep credentials out of the environment, not out of reach, and `tofu test`, like '
+          "every suite this skill drives, runs with the reader's own file access.",
           'No search bounds this, since a path built from `path.module` and `..` reaches the same files.',
           'So mutate only a module whose tests the reader would run as they stand.',
-          'Every `required_providers` block of the modules those runs reach names it `aws`, and each test file mocks `aws`.',
-          'No child module declares a provider block, no module declares an alias or has a JSON configuration file, and no '
-          'test file declares a `provider` block, a setup module or a `providers` map.',
-          'A provider block that names its own credentials, such as a literal `access_key`, wins over the environment.',
+          'Every `required_providers` block of the modules those runs reach names it `aws`, and each test file '
+          'mocks `aws`.',
+          'No child module declares a provider block, no module declares an alias or has a `.tofu`, JSON or '
+          'override file, and no test file declares a `provider` block, a setup module or a `providers` map.',
+          'A provider block that names its own credentials, such as a literal `access_key`, wins over the '
+          'environment.',
           '3. **Every `tofu` and `mutate.py` command runs under the `env -i` settings in the bash block**, `init` and a '
           'baseline rerun by hand included.',
           'The settings cover AWS alone.',
