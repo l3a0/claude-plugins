@@ -21,6 +21,12 @@ import tempfile
 import time
 from pathlib import Path
 
+# An inherited GIT_DIR, as a git hook sets, would point every git call here at a real repository.
+for name in [name for name in os.environ if name.startswith("GIT_")]:
+    del os.environ[name]
+if not shutil.which("jq"):
+    sys.exit("jq is not installed, and the gh stand-in runs the script's filter with it")
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "skills/sync-prune-next/scripts/worktrees.sh"
 SKILL = (ROOT / "skills/sync-prune-next/SKILL.md").read_text()
@@ -189,11 +195,21 @@ def moves():
     expect("an old commit pushed 23 hours ago", "pushed", pushed(INSIDE))
     expect("a push 25 hours ago is no sign", "", pushed(OUTSIDE))
 
-    def unlogged(repo):
-        tree = pushed(NOW)(repo)
-        (repo.repo / ".git/logs/refs/remotes/origin/renamed").unlink()
-        return tree
-    expect("a pushed branch with no log clears nothing", "unchecked", unlogged)
+    def log_is(text):
+        def build(repo):
+            tree = pushed(NOW)(repo)
+            log = repo.repo / ".git/logs/refs/remotes/origin/renamed"
+            log.unlink() if text is None else log.write_text(text)
+            return tree
+        return build
+    expect("a branch with no log, as git clone leaves it, is no sign", "", log_is(None))
+    expect("a branch whose log has expired to nothing is no sign", "", log_is(""))
+    expect("a branch whose log gives no time clears nothing", "unchecked", log_is("junk\n"))
+
+    def logs_off(repo):
+        repo.git(repo.repo, "config", "core.logAllRefUpdates", "off")
+        return repo.worktree("feat")
+    expect("a repository with git's logs off clears nothing", "unchecked", logs_off)
 
     def behind(repo):
         tree = repo.worktree("behind", commit=True)
@@ -209,7 +225,7 @@ def moves():
         tree = repo.worktree("feat", commit=True)
         for ref in ("refs/remotes/origin/main", "refs/remotes/pr/7"):
             repo.git(repo.repo, "update-ref", "--create-reflog", ref, "feat", when=NOW)
-        repo.git(repo.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        repo.git(repo.repo, "symbolic-ref", "-m", "set", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", when=NOW)
         return tree
     expect("main, origin/HEAD or a ref outside origin at the commit is no sign", "", not_a_branch)
 
@@ -232,6 +248,7 @@ def moves():
         return build
     expect("a worktree made 23 hours ago with no log of HEAD", "head-moved", made(INSIDE))
     expect("a worktree made 25 hours ago is no sign", "", made(OUTSIDE))
+    expect("a worktree made 25 hours ago, when HOURS asks for 26", "head-moved", made(OUTSIDE), HOURS="26")
 
     def rewritten(repo):
         tree = repo.worktree("feat")
@@ -250,6 +267,7 @@ def transcripts():
         return build
     expect("a transcript written 23 hours ago", "transcript", wrote(INSIDE))
     expect("a transcript written 25 hours ago is no sign", "", wrote(OUTSIDE))
+    expect("a transcript written 25 hours ago, when HOURS asks for 26", "transcript", wrote(OUTSIDE), HOURS="26")
     expect("a sub-agent's transcript", "transcript", wrote(NOW, "a/subagents/agent-b.jsonl"))
     expect("a file that is no transcript is no sign", "", wrote(NOW, "a.txt"))
 
@@ -326,6 +344,12 @@ def processes():
         return tree
     expect("a worktree that holds another one", "holds-worktree", outer)
 
+    def emptied(repo):
+        tree = outer(repo)
+        shutil.rmtree(tree / "in")
+        return tree
+    expect("a worktree that held one whose folder is gone", "", emptied)
+
     if shutil.which("lsof"):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repo(tmp)
@@ -358,13 +382,14 @@ def whole():
         got = repo.live(quiet, GIT_DIR=str(repo.repo / ".git"))
         check("an exported GIT_DIR changes nothing, and each worktree has its line", got == "", got)
 
-    def clears(name, want, build):
+    def clears(name, want, shows, build, **extra):
         with tempfile.TemporaryDirectory() as tmp:
             repo = Repo(tmp)
             tree = build(repo)
-            done = repo.run("bash", str(SCRIPT), str(repo.scratch), str(tree))
-            check(f"with a path, {name}", (done.returncode == 0) == want and done.stdout.count("live=[") <= 1,
-                  f"exit {done.returncode}\n{done.stdout}{done.stderr}")
+            done = repo.run("bash", str(SCRIPT), str(repo.scratch), str(tree), **extra)
+            out = done.stdout + done.stderr
+            check(f"with a path, {name}", (done.returncode == 0) == want and shows in out and out.count("live=[") <= 1,
+                  f"exit {done.returncode}, wanted {shows!r}\n{out}")
 
     def edited(repo):
         tree = repo.worktree("feat")
@@ -374,6 +399,28 @@ def whole():
     def hidden(repo):
         repo.git(repo.repo, "config", "status.showUntrackedFiles", "no")
         return edited(repo)
+
+    def ignored(repo):
+        repo.git(repo.repo, "config", "status.showUntrackedFiles", "no")
+        (repo.repo / ".git/info/exclude").write_text("new.txt\n")
+        return edited(repo)
+
+    def marked(flag):
+        def build(repo):
+            (repo.repo / "cfg").write_text("one")
+            repo.git(repo.repo, "add", "cfg")
+            repo.git(repo.repo, "commit", "-q", "-m", "cfg")
+            repo.git(repo.repo, "push", "-q", "origin", "main")
+            tree = repo.worktree("feat")
+            repo.git(tree, "update-index", flag, "cfg")
+            (tree / "cfg").write_text("two")
+            return tree
+        return build
+
+    def sparse(repo):
+        tree = marked("--skip-worktree")(repo)
+        (tree / "cfg").unlink()
+        return tree
 
     def closed(repo):
         tree = repo.worktree("feat")
@@ -385,11 +432,16 @@ def whole():
         (repo.gitdir(tree) / "index").write_text("junk")
         return tree
 
-    def held(repo, ref):
-        tree = repo.worktree("feat", commit=True)
-        repo.git(repo.repo, "update-ref", ref, "feat")
-        (repo.scratch / "merged-prs.txt").write_text("8\n")
-        return tree
+    def held(ref, *listed):
+        def build(repo):
+            tree = repo.worktree("feat", commit=True)
+            if ref:
+                repo.git(repo.repo, "update-ref", ref, "feat")
+            commits = {"own": repo.git(tree, "rev-parse", "HEAD"), "other": repo.git(tree, "rev-parse", "main")}
+            (repo.scratch / "merged-commits.txt").write_text("".join(f"{commits[name]}\n" for name in listed))
+            (repo.scratch / "merged-prs.txt").write_text("8\n")
+            return tree
+        return build
 
     def broken(repo):
         tree = repo.repo / "inner"
@@ -403,21 +455,38 @@ def whole():
         tree = repo.worktree("feat")
         repo.processes(("claude", str(tree)))
         return tree
-    clears("a finished worktree exits 0", True, lambda repo: repo.worktree("feat"))
-    clears("a sign of a session exits non-zero", False, used)
-    clears("an unpushed commit exits non-zero", False, lambda repo: repo.worktree("feat", commit=True))
-    clears("a commit only a remote other than origin holds exits non-zero", False, lambda repo: held(repo, "refs/remotes/pr/7"))
-    clears("a commit only an unmerged pull request holds exits non-zero", False, lambda repo: held(repo, "refs/pr-heads/7"))
-    clears("a commit a merged pull request holds exits 0", True, lambda repo: held(repo, "refs/pr-heads/8"))
-    clears("a worktree inside the checkout with its .git file gone exits non-zero", False, broken)
-    clears("an uncommitted file exits non-zero", False, edited)
-    clears("an untracked file the config hides exits non-zero", False, hidden)
+    clears("a finished worktree exits 0", True, "live=[] safe=[main] dirty=0 ignored=0", lambda repo: repo.worktree("feat"))
+    clears("a sign of a session exits non-zero", False, "live=[process:claude]", used)
+    clears("an unpushed commit exits non-zero", False, "safe=[]", held(None))
+    clears("a commit only local main holds exits non-zero", False, "safe=[]", held("refs/heads/main"))
+    clears("a commit only a remote other than origin holds exits non-zero", False, "safe=[]", held("refs/remotes/pr/7"))
+    clears("a commit only an unmerged pull request holds exits non-zero", False, "safe=[]", held("refs/pr-heads/18"))
+    clears("a commit a merged pull request holds exits 0", True, "safe=[merged-pr/8]", held("refs/pr-heads/8"))
+    clears("a commit listed as merged exits 0", True, "safe=[merged-pr]", held(None, "other", "own"))
+    clears("another commit listed as merged exits non-zero", False, "safe=[]", held(None, "other"))
+    clears("a worktree inside the checkout with its .git file gone exits non-zero", False, "unreadable", broken)
+    clears("an uncommitted file exits non-zero", False, "dirty=1", edited)
+    clears("an untracked file the config hides exits non-zero", False, "dirty=1", hidden)
+    clears("an ignored file the config hides is counted", True, "dirty=0 ignored=1", ignored)
+    clears("an edit under skip-worktree exits non-zero", False, "dirty=1", marked("--skip-worktree"))
+    clears("an edit under assume-unchanged exits non-zero", False, "dirty=1", marked("--assume-unchanged"))
+    clears("a file a sparse checkout left out exits 0", True, "dirty=0", sparse)
     if os.geteuid():
-        clears("a folder git status cannot open exits non-zero", False, closed)
-    clears("a git status that fails exits non-zero", False, corrupt)
-    clears("a sign of a session in a path with a line break exits non-zero", False, lambda repo: repo.worktree("feat", folder="a\nb"))
-    clears("a folder that is gone exits non-zero", False, lambda repo: repo.root / "gone")
-    clears("an empty path exits non-zero", False, lambda repo: "")
+        clears("a folder git status cannot open exits non-zero", False, "dirty=1", closed)
+    clears("a git status that fails exits non-zero", False, "dirty=unread ignored=unread", corrupt)
+    clears("a path with a line break exits non-zero", False, "live=[unchecked]", lambda repo: repo.worktree("feat", folder="a\nb"))
+    clears("a folder that is gone exits non-zero", False, "unreadable", lambda repo: repo.root / "gone")
+    clears("an empty path exits non-zero", False, "unreadable", lambda repo: "")
+    for hours in ("72h", "1.5", "08", "0", "-5", "week", "2 4", "99999"):
+        clears(f"HOURS={hours} exits non-zero", False, "HOURS must be", lambda repo: repo.worktree("feat"), HOURS=hours)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        tree = repo.worktree("feat")
+        repo.git(repo.repo, "worktree", "lock", "--reason", "an agent", str(tree))
+        done = repo.run("bash", str(SCRIPT), str(repo.scratch))
+        check("a whole run lists a locked worktree and its reason",
+              f"worktree {tree}\n" in done.stdout and "locked an agent" in done.stdout, done.stdout)
 
 
 def caller(shell):

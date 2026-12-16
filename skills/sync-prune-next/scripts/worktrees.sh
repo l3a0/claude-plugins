@@ -9,13 +9,19 @@
 # fetch blocks write. `live=[...]` holds the signs that a session is using the
 # worktree or one inside it, and SKILL.md's table says what each word means.
 # With a path, the exit code is 0 only when live is empty, safe is not, and
-# dirty is 0, so a removal can be chained to it. It does not read the
-# list_sessions tool or whether the worktree is locked, and `ignored=` is only a
-# count to look at. It changes nothing but the index files `git status`
-# refreshes. Set HOURS to look back further than 24 hours.
+# dirty is 0, so a removal can be chained to it. The exit code does not cover
+# the list_sessions tool, a lock, which a whole run prints at the end, or the
+# count in `ignored=`. The script changes nothing but the index files
+# `git status` refreshes. Set HOURS to look back further than 24 hours. It
+# reads only the remote named origin.
 
 HOURS=${HOURS:-24}
-unset GIT_DIR GIT_WORK_TREE
+# Any other value would switch the timed signs off and clear a worktree in use.
+case "$HOURS" in
+  0* | *[!0-9]* | ?????*) echo "HOURS must be a whole number from 1 to 9999" >&2; exit 2 ;;
+esac
+# An exported GIT_DIR, GIT_INDEX_FILE or the like would override `git -C`.
+unset $(git rev-parse --local-env-vars)
 scratch="$1"
 only="$2"
 [ -d "$scratch" ] || { echo "usage: worktrees.sh <scratch> [<path>]" >&2; exit 2; }
@@ -67,6 +73,9 @@ line() {
   # lsof writes such a path another way, so the process test cannot match it.
   [ "$(printf '%s' "$w" | LC_ALL=C tr -d '\040-\133\135-\176' | wc -c)" -gt 0 ] && unread=yes
 
+  # With git's logs off, a push or a commit leaves no time to read.
+  [ "$(git -C "$w" config --type=bool core.logAllRefUpdates)" = false ] && unread=yes
+
   upstream=$(git -C "$w" rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)
   pr=$(printf '%s\n' "$open" | H="$h" B="$b" U="${upstream#origin/}" awk '
     $1 == ENVIRON["H"] {head = $3}
@@ -74,9 +83,11 @@ line() {
     END {print head ? head : name}')
   [ -n "$pr" ] && live="$live open-pr/$pr"
 
+  # A branch `git clone` copied has no log, and an old log can be empty. Neither
+  # is a recent push. A log that holds something and gave no time is unread.
   pushed=$(git for-each-ref --points-at "$h" --format='%(refname)' refs/remotes/origin/ |
     grep -vxE 'refs/remotes/origin/(HEAD|main)' |
-    while read -r r; do if recent "$w" "$r"; then echo yes; elif [ -z "$moved" ]; then echo unread; fi; done)
+    while read -r r; do if recent "$w" "$r"; then echo yes; elif [ -z "$moved" ] && [ -s "$(git rev-parse --git-path "logs/$r")" ]; then echo unread; fi; done)
   case "$pushed" in *yes*) live="$live pushed" ;; *unread*) unread=yes ;; esac
 
   gitdir=$(git -C "$w" rev-parse --absolute-git-dir)
@@ -92,13 +103,22 @@ line() {
 
   names=$(printf '%s\n' "$cwds" | W="$w" awk -F'\t' '($2 == ENVIRON["W"] || index($2, ENVIRON["W"] "/") == 1) && !seen[$1]++ {o = o "," $1} END {print substr(o, 2)}')
   [ -n "$names" ] && live="$live process:$names"
-  git worktree list --porcelain | W="worktree $w/" awk 'index($0, ENVIRON["W"]) == 1 {found = 1} END {exit !found}' && live="$live holds-worktree"
+  inner=$(git worktree list --porcelain | sed -n 's/^worktree //p' |
+    while IFS= read -r i; do case "$i" in ("$w"/*) [ -e "$i" ] && echo yes ;; esac; done)
+  [ -n "$inner" ] && live="$live holds-worktree"
   [ -n "$unread" ] && live="$live unchecked"
 
   # A warning counts as a change, because git then skipped part of the folder.
   if changes=$(git -C "$w" status --porcelain --untracked-files=normal 2>&1); then dirty=$(printf '%s' "$changes" | grep -c ''); else dirty=unread; fi
-  printf '%s head=%s branch=%s live=[%s] safe=[%s] dirty=%s ignored=%s\n' "$w" "${h:0:7}" "$b" "${live# }" "${safe# }" "$dirty" \
-    "$(git -C "$w" status --porcelain --ignored | grep -c '^!!')"
+  # git hides edits to a file marked skip-worktree or assume-unchanged, and a
+  # removal deletes them, so each such file that is there counts as a change.
+  hidden=$(git -C "$w" ls-files -vz | LC_ALL=C tr '\0' '\n' | LC_ALL=C grep -a '^[a-zS] ' |
+    while IFS= read -r f; do [ -e "$w/${f:2}" ] && echo yes; done | grep -c '')
+  [ "$dirty" = unread ] || dirty=$((dirty + hidden))
+  if ignored=$(git -C "$w" status --porcelain --untracked-files=normal --ignored); then
+    ignored=$(printf '%s\n' "$ignored" | grep -c '^!!')
+  else ignored=unread; fi
+  printf '%s head=%s branch=%s live=[%s] safe=[%s] dirty=%s ignored=%s\n' "$w" "${h:0:7}" "$b" "${live# }" "${safe# }" "$dirty" "$ignored"
   [ -z "$live" ] && [ -n "$safe" ] && [ "$dirty" = 0 ]
 }
 
