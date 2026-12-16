@@ -662,13 +662,12 @@ check("the OpenTofu section's only code blocks are the JSON spec and the bash bl
       '\n```json\n' + TOFU_JSON_PINNED + '```\n' in TOFU_SECTION and '\n```bash\n' + TOFU_BASH_PINNED + '```\n' in TOFU_SECTION
       and '\r' not in TOFU_SECTION and not refused)
 # A span that is only `tofu test` or `mutate.py` names the program. Anything more could be copied and run outside env -i.
-# A `.tofu` after a word or a `*` reads as a file name, so a program given such a name is not refused.
 spans = [s[1] for s in re.findall(r'(`+)(.+?)(?<!`)\1(?!`)', TOFU_PROSE, re.S)]
-refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''(?<![\w*]\.)tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
+refused = [s for s in spans if s not in ('tofu test', 'mutate.py') and re.search(r'''tofu(?:[-_][\w.]+)?["')}]*\s+\S|mutate\.py''', s)]
 for span in refused:
     print('     a command a reader could run outside env -i:', span[:120])
 check("the OpenTofu section's inline code holds no tofu or mutate.py command; name the subcommand or the flag alone, as "
-      "`-filter=tests/<file>.tftest.hcl` does, and put a file name or a glob that holds tofu in a span of its own",
+      "`-filter=tests/<file>.tftest.hcl` does, and put a .tofu file name in a span of its own, or change this check for a command that has to hold one",
       not refused)
 check("the OpenTofu section runs up to the next one, so no heading inside it ends what these checks read",
       skill_text.split("## An OpenTofu module's tests\n")[1][len(TOFU_SECTION):].startswith('\n## A sentence a test pins in a document\n'))
@@ -692,19 +691,20 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'A suite whose blocks apply, even against mocks, is not mutated this way.',
           'Read every test file the module runs to confirm it. `rg --files -uu -L --max-depth 1 <module folder> '
           "<module folder>/tests | rg '\\.(tftest|tofutest)\\.(hcl|json)$'` lists them, since `tofu test` reads both "
-          'folders and both kinds of file, and no command here passes `-test-directory`.',
+          'folders and both kinds of file, and no command here passes `-test-directory`. Where the module has no '
+          '`tests` folder, it prints an error for that folder and still lists the rest.',
           '2. **Every provider a run uses is mocked.** A plan still reads every data source, and a data source '
           'through a real provider can write or run a program, such as an `http` one that posts or an `external` '
           'one. Mutate a suite only when it meets all six rules below, read after `init`.',
-          "1. **Every configuration file is a plain `.tf` file.** `jq -r '.Modules[].Dir' <module "
-          'folder>/.terraform/modules/modules.json` lists the folder of every module a run reaches, relative to '
-          'the module folder: the module itself and its children, with a registry module under the hidden '
-          "`.terraform/modules` folder. Where `init` wrote no such file, read the module's own folder. In each of "
-          'those folders, `rg --files -uu -L --max-depth 1 <folder> | rg '
-          "'\\.tofu$|\\.(tf|tofu)\\.json$|(^|[/_])override\\.tf$'` has to print nothing. OpenTofu ignores "
-          '`versions.tf` when `versions.tofu` sits beside it, and an override file replaces entries of the others, '
-          'so a reader could check a block that OpenTofu does not use. A JSON file can write a key in a form that '
-          'no search of its text matches.',
+          '1. **Every configuration file is a plain `.tf` file.** `jq -r \'.Modules[] | "<module folder>/" + .Dir\' '
+          '<module folder>/.terraform/modules/modules.json` lists the folder of every module a run reaches: the '
+          'module itself and its children, with a registry module under the hidden `.terraform/modules` folder. '
+          "Where `init` wrote no such file, read the module's own folder. In each of those folders, `rg --files "
+          "-uu -L --max-depth 1 <folder> | rg '\\.tofu$|\\.(tf|tofu)\\.json$|(^|[/_])override\\.tf$'` has to print "
+          'nothing. OpenTofu ignores `versions.tf` when `versions.tofu` sits beside it, and an override file '
+          'replaces entries of the others, so a reader could check a block that OpenTofu does not use. A `.tofu` '
+          'file with no `.tf` file beside it is refused too, so that the searches below read one kind of file. A '
+          'JSON file can write a key in a form that no search of its text matches.',
           '2. **No child module declares a provider block of its own**, because a test file cannot mock it. In '
           "each of those folders, `rg -n -a -uu -L --max-depth 1 -g '*.tf' -w 'provider|alias|required_providers' "
           '<folder>` prints every line that holds a provider block, an alias or a `required_providers` block, '
@@ -714,9 +714,11 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           '3. **The module under test names every provider the lock file lists.** `rg -a -w provider <module '
           'folder>/.terraform.lock.hcl` prints the full source address of every provider the module and its child '
           'modules use, including one no block declares, such as `registry.opentofu.org/hashicorp/http`. The '
-          "module under test's own `required_providers` block has to name every one of them, compared in full. A "
-          '`source` that leaves out the host means `registry.opentofu.org`, so `hashicorp/http` names that address '
-          'and not `registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own. A '
+          "module under test's own `required_providers` block has to name every one of them, compared in full. "
+          'Where it lacks one, add the entry to the copy and run `init` again. Where `init` succeeded and wrote no '
+          'lock file, the module uses no provider but the built-in one. A `source` that leaves out the host means '
+          '`registry.opentofu.org`, so `hashicorp/http` names that address and not '
+          '`registry.terraform.io/hashicorp/http`, which the lock file lists as a provider of its own. A '
           '`required_providers` entry with no `source` means `hashicorp/<name>` on that same host, except '
           '`terraform`, which means the built-in provider. A provider the module under test does not name, such as '
           'one only a child module uses, can stay real under every mock.',
@@ -725,8 +727,10 @@ check("the OpenTofu section mutates only a suite in which every run block plans 
           'source address. So a module that declares `web = { source = "hashicorp/http" }` needs `mock_provider '
           '"web"`, and a mock named `http` leaves that provider real. Every test file declares a `mock_provider` '
           'with each name and no alias, and one more for each alias the module under test declares, used or not. '
-          'An alias nothing uses still needs its mock, so that this check does not depend on finding every use of '
-          'an alias.',
+          'Every `provider` block in the module under test is labelled with a name its `required_providers` block '
+          'gives, or `terraform`, and the mock of its alias takes that same name. OpenTofu treats any other label '
+          'as a second name for a provider, which can stay real under these mocks. An alias nothing uses still '
+          'needs its mock, so that this check does not depend on finding every use of an alias.',
           '5. **No test file brings in a provider another way.** It declares no `provider` block of its own. No '
           '`run` block sets `providers`, because a provider its map leaves out runs for real under its mock. No '
           "`run` block names a setup module in a `module` block, because a setup module's providers take their "
