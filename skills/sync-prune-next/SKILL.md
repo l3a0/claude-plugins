@@ -56,18 +56,54 @@ M=$(git worktree list | head -1 | cut -d' ' -f1)
 A worktree is removable only when all five of these hold.
 
 1. **It is not the worktree this round runs in.** `list_sessions` leaves out the current session, so nothing else protects it, and git removes a worktree from inside it without complaint. Compare against `git rev-parse --show-toplevel`.
-2. **No unarchived session has it as its `cwd`.** Read `cwd`, not `branch`. `branch` is the branch a session started on, and a session that switched branches reports one it no longer uses. Read `isRunning` as no evidence either way. An open session between turns reports `false`, and so does one waiting on its own background sub-agents. Pass a `limit` above the default of 20 so no session is missed.
-3. **Its `HEAD` commit is safe.** Test the worktree's `HEAD` itself, not only its branch, because a worktree with no branch checked out holds commits that no branch names. The commit is safe when `origin/main` contains it, when a branch on `origin` contains it, or when a merged pull request still holds it on GitHub. The text before the loops below says what counts as each and which refs do not.
-4. **It holds no uncommitted changes.** `git status --porcelain` is empty. That listing omits ignored files, which `git worktree remove` deletes silently. `--ignored` shows them. Caches such as `.venv/` and `.pytest_cache/` are expected, and anything else is a reason to keep the worktree.
+2. **No session is using it.** Read this from two places, and keep the worktree when either shows a session.
+   - **`list_sessions` shows no unarchived session with it as its `cwd`.** Read `cwd`, not `branch`. `branch` is the branch a session started on, and a session that switched branches reports one it no longer uses. Read `isRunning` as no evidence either way. An open session between turns reports `false`, and so does one waiting on its own background sub-agents. Pass a `limit` above the default of 20 so the limit cuts none. The list can still leave out a live session, so finding none there proves nothing.
+   - **The loop below prints `live=[]` for it.** Those brackets hold the signs of a session that the list can miss, and `### Signs of a session the list leaves out` says what each one means.
+3. **Its `HEAD` commit is safe.** Test the worktree's `HEAD` itself, not only its branch, because a worktree with no branch checked out holds commits that no branch names. The commit is safe when `origin/main` contains it, when a branch on `origin` contains it, or when a merged pull request still holds it on GitHub. The text before the loops says what counts as each and which refs do not.
+4. **It holds no uncommitted changes.** `git status --porcelain` is empty. That listing omits ignored files, which `git worktree remove` deletes silently. `--ignored` shows them. Caches such as `.venv/` and `.pytest_cache/` are expected, and anything else is a reason to keep the worktree. It also omits edits to a file marked `skip-worktree` or `assume-unchanged`, so the loop counts each such file that is on disk as a change, edited or not.
 5. **It is not locked.** `git worktree list --porcelain` prints `locked` with a reason for a sub-agent's worktree. The pid in that reason belongs to the host session's `claude` process, not to the agent, so a live pid shows only that the host is alive. Leave a locked worktree alone. If its pid is gone and the other checks pass, `git worktree unlock` it first, because `git worktree remove` refuses any locked worktree.
 
 `isRunning` cost something once already. On 2026-10-05 UTC the session building [l3a0/quantitative-trading#335](https://github.com/l3a0/quantitative-trading/issues/335) reported `isRunning: false`, and its branch sat at `main` with no commits of its own. Its worktree held seven modified files. Minutes later it opened [l3a0/quantitative-trading PR #369](https://github.com/l3a0/quantitative-trading/pull/369) from that branch, and the files turned out to be review fixes in progress. Check 4 is what kept the worktree.
 
 The same evidence does not show that work has stalled. Before reporting a session as stuck, re-run `gh pr list --state open --limit 1000` and read its latest events with `list_events`, because a pull request may have opened since the worktree was classified.
 
+### Signs of a session the list leaves out
+
+`list_sessions` has missed live sessions in two rounds of l3a0/ithildin-runtime, and [#66](https://github.com/l3a0/claude-plugins/issues/66) records both.
+
+1. On 2026-10-29 a round removed a worktree that had passed every check. A session the list did not show had pushed its branch, the head of [l3a0/ithildin-runtime PR #15](https://github.com/l3a0/ithildin-runtime/pull/15), about ten minutes earlier. The commits were on GitHub, so the round could restore them, but not the ignored `.venv/` and `.pytest_cache/`.
+2. On 2026-11-03 four worktrees passed the same checks, and three of them held branches of open pull requests pushed minutes earlier. The list showed no session for any of the four, even with archived ones included and 300 sessions read.
+
+So the loop looks for five other signs and prints each one it finds in `live=[...]`. It prints `unchecked` there when it could not read what a sign needs, `holds-worktree` when another worktree sits inside this one, and `unfinished` when a rebase or the like is paused there.
+
+**Table:** What each word in `live=[...]` means
+
+| Printed | What the loop found |
+| --- | --- |
+| `open-pr/N` | The worktree's `HEAD` is the head of open pull request N, or the branch it has checked out, or the one that branch tracks on `origin`, has the same name as that pull request's branch. A pull request from a fork matches by its head only. |
+| `pushed` | A branch on `origin` other than `main` sits at the worktree's `HEAD`, and this clone pushed or fetched it there in the last 24 hours. |
+| `head-moved` | The worktree was created, or had a commit, a checkout or a reset, in the last 24 hours. |
+| `transcript` | A session started in this folder has a transcript under `~/.claude/projects/`, or under `projects` in `CLAUDE_CONFIG_DIR` where that is set, written in the last 24 hours. |
+| `process:NAMES` | Processes with these names are running with the worktree, or a folder inside it, as their working directory. |
+| `holds-worktree` | Another worktree sits in a folder inside it, and `git worktree remove` would delete that one too where git ignores its folder. Judge the inner one first. |
+| `unfinished` | A rebase, merge, cherry-pick, revert, bisect, `git am` or merge of notes is paused there. Git can keep edits it set aside for one only in the folder a removal deletes. |
+| `unchecked` | The open pull requests, the processes, the transcripts or git's log of a push or a commit could not be read. Or the worktree's path holds a backslash or a character outside plain ASCII, which `lsof` writes another way, or runs past 200 characters, where Claude Code shortens the transcript folder's name. So a missing sign means nothing. |
+
+**Any word there keeps the worktree, and empty brackets never clear one on their own.** Keeping a worktree loses nothing, so each test leans that way. The other four checks still have to pass, and so does the list.
+
+Each sign covers sessions the others miss.
+
+- **A worktree made by a session that started somewhere else** has no transcript and often no process of its own. On 2026-12-16 a session that started in this repository had just made a worktree of l3a0/marketlake in its scratch folder. It sat at `main` with nothing changed, so the checks on lost work passed, and `head-moved` was the only sign of it.
+- **A session waiting on the owner** can go a day without writing, and while the app keeps its `claude` process open, that process still has the folder as its working directory.
+- **A session whose process has ended** can be resumed, so no process proves nothing. Its open pull request or its transcript is what still shows.
+
+**A live session can still show nothing**, and check 2 then passes when the list misses it too. That takes a worktree with no open pull request the loop can match, no process in it whose folder `lsof` can read, and no push, commit, checkout or transcript of its own that git or Claude Code recorded in the last 24 hours. The session can still be active, when it started in another folder and has only read files in this one. The loop cannot match a pull request whose branch has another name on `origin` when the local branch does not track it and the pull request sits at another commit. Git also keeps no record of some pushes and fetches, such as a fetch run inside a bare repository or one whose log `git reflog expire` then emptied. A session started in a folder inside the worktree leaves no `transcript` sign either. What a removal can cost such a session is its checkout, its ignored files and the log of where its `HEAD` has been. Checks 3 and 4 still protect its edits and the commit it sits at. They do not protect a commit it made with no branch checked out and then left, which only that log names.
+
+The price is that finished worktrees stay longer. `pushed`, `head-moved` and `transcript` keep one for up to a day after its last activity, `open-pr/N` for as long as the pull request is open, and `process:NAMES` until the process ends. `unfinished` keeps one until somebody ends the operation there, such as with `git bisect reset` or `git rebase --abort`, and git can leave its files behind after a `git reset --hard`. Report that worktree rather than ending the operation, because the edits it set aside belong to whoever paused it. `unchecked` on every line means `gh` failed, `lsof` is missing or failed, the transcripts folder cannot be read, `git` is older than 2.36, the repository turns `core.logAllRefUpdates` off, or every worktree sits under a path the table describes, so fix that and run the loop again. A transcript can also look newer than it is, because the app sometimes rewrites the times of many at once. On 2026-11-03 all four transcripts carried one identical time. For a longer window, run the script with `HOURS` set, as in `HOURS=72 bash ...`. It takes whole hours only. Never lower it to clear a worktree.
+
 ### What counts as safe
 
-**Only refs GitHub backs count for check 3.** After step 1, every ref under `refs/remotes/origin/` names a branch on GitHub. When `origin` is the checkout's only remote, a ref elsewhere under `refs/remotes/` was made locally, for example by `git fetch origin pull/N/head:refs/remotes/pr/N`, and proves nothing. Yet `git branch -r --contains` lists it like any remote branch, so both loops keep only that command's `origin/` lines. On 2026-10-07 l3a0/marketlake's checkout held five such refs, among them `refs/remotes/pr/492` and `refs/remotes/audit/pr697`, and [l3a0/marketlake#758](https://github.com/l3a0/marketlake/issues/758) found 34 clean worktrees whose only evidence was a ref like these. If a second remote is ever added, add its prefix beside `origin/` in both loops, or the round treats that remote's refs as unbacked.
+**Only refs GitHub backs count for check 3.** After step 1, every ref under `refs/remotes/origin/` names a branch on GitHub. When `origin` is the checkout's only remote, a ref elsewhere under `refs/remotes/` was made locally, for example by `git fetch origin pull/N/head:refs/remotes/pr/N`, and proves nothing. Yet `git branch -r --contains` lists it like any remote branch, so both loops keep only that command's `origin/` lines. On 2026-10-07 l3a0/marketlake's checkout held five such refs, among them `refs/remotes/pr/492` and `refs/remotes/audit/pr697`, and [l3a0/marketlake#758](https://github.com/l3a0/marketlake/issues/758) found 34 clean worktrees whose only evidence was a ref like these. If a second remote is ever added, the round treats that remote's refs as unbacked until `scripts/worktrees.sh` and the branch loop both learn its name. The script names `origin` in its tests for `safe`, `pushed` and `open-pr/N`.
 
 **A merged pull request still holds its commits.** Squash merges make this case common, because the branch's commits never reach `main`, and deleting the branch on merge leaves no remote branch to contain them either. GitHub keeps every commit of a merged pull request, and keeps `refs/pull/N/head` for every pull request through the merge and the deletion of its branch. So any of its commits is safe, not only the head. That matters for a review lens's worktree detached at an earlier commit of the pull request, or a sub-agent's branch left there. On 2026-10-10 GitHub deleted the branches of [l3a0/quantitative-trading PR #433](https://github.com/l3a0/quantitative-trading/pull/433) and [l3a0/quantitative-trading PR #447](https://github.com/l3a0/quantitative-trading/pull/447) as they merged. Five sub-agent worktrees there sat at earlier commits of the two, such as `d88745a` in the first, whose head is `886754e`. After the next prune no remote branch contained them, and a test of the head alone would have kept all five.
 
@@ -87,7 +123,7 @@ Check 4 still catches uncommitted files.
 
 ### Fetch the merged pull requests once
 
-Both tests need the merged pull requests. Fetch them once into files, so both loops below read the same ones. A shell variable would not reach the second loop, because each Bash tool call starts a new shell. Replace `<scratch>` with the round's scratch directory in this block and the two loops after it.
+Both tests need the merged pull requests. Fetch them once into files, so both loops below read the same ones. A shell variable would not reach the second loop, because each Bash tool call starts a new shell. In every command below, replace `<scratch>` with the round's scratch directory and `<this skill>` with the folder that holds this file.
 
 The commit list:
 
@@ -129,33 +165,26 @@ If the fetch fails, find why and rerun the block before removing anything. The l
 
 ### The loops
 
-This prints what checks 3 to 5 need for every worktree.
+This prints what checks 2 to 5 need for every worktree, apart from what `list_sessions` shows. Run it from the checkout, with the scratch directory the two blocks above wrote to.
 
 ```bash
-MERGED="<scratch>/merged-commits.txt"
-MERGEDPRS="<scratch>/merged-prs.txt"
-git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r w; do
-  if ! h=$(git -C "$w" rev-parse HEAD 2>/dev/null) || [ "$(git -C "$w" rev-parse --show-toplevel 2>/dev/null)" != "$w" ]; then
-    echo "$w unreadable, skipped"; continue
-  fi
-  safe=$( { git merge-base --is-ancestor "$h" origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
-  grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
-  pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
-  [ -n "$pr" ] && safe="$safe merged-pr/$pr"
-  echo "$w head=${h:0:7} branch=$(git -C "$w" branch --show-current) safe=[${safe}] dirty=$(git -C "$w" status --porcelain | wc -l | tr -d ' ') ignored=$(git -C "$w" status --porcelain --ignored | grep -c '^!!')"
-done
-git worktree list --porcelain | grep -B3 '^locked'
+bash <this skill>/scripts/worktrees.sh <scratch>
 ```
 
-`merged-pr` is the list test, and `merged-pr/N` is the ancestry test against pull request N. `git for-each-ref --contains` runs the ancestry test of `git merge-base --is-ancestor` against every fetched head in one call, rather than one process per head. The `grep -xF -f "$MERGEDPRS"` keeps only the merged numbers, so an open pull request's head that someone fetched into `refs/pr-heads/` does not count.
+`live` holds the signs of a session, from the table above. Two choices in how the loop reads them matter.
+
+1. It takes the time of `HEAD`'s last move from the entry inside git's log of `HEAD` rather than from the log file's own time, because `git gc` rewrites every such file and would make each worktree look active. A worktree the desktop app makes has no such log until something moves its `HEAD`, so the loop also reads the time of the worktree's `HEAD` file, which git writes when it makes the worktree and `git gc` leaves alone.
+2. It leaves out the time of the worktree's `index` file, because `git status` can rewrite that file, and the loop runs `git status` in every worktree.
+
+In `safe`, `merged-pr` is the list test, and `merged-pr/N` is the ancestry test against pull request N. `git for-each-ref --contains` runs the ancestry test of `git merge-base --is-ancestor` against every fetched head in one call, rather than one process per head. The script keeps only the merged numbers, so an open pull request's head that someone fetched into `refs/pr-heads/` does not count.
 
 A worktree printed as unreadable usually has a directory that is gone or a `.git` file that is broken. Git cannot reach its files, so check 4 cannot pass, and the loop skips it rather than test an empty commit. Report it as kept. Before this guard, an empty `HEAD` reached `gh pr list --search ""`, which returns the most recently created merged pull request, so the line called an unchecked worktree safe.
 
 The `--show-toplevel` comparison catches a quieter case. Worktrees can sit inside the main checkout, so a worktree directory with no `.git` file at all resolves to the main checkout, and without the comparison it reports the main checkout's `HEAD` as its own. The comparison also flags a worktree registered under a path whose letter case differs from the one on disk. Nothing is lost by keeping that one, so it is still reported as kept.
 
-A `fatal:` or `warning:` line from the loop means some check could not run. A corrupt index, for one, makes `git status` fail and the line print `dirty=0`. Keep any worktree whose line came with one.
+Any error line from the loop means some check could not run. A corrupt index, for one, makes `git status` fail, and the line then prints `dirty=unread`, or `ignored=unread` for the count of ignored files. Keep any worktree whose line came with one.
 
-A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. This loop runs the same tests as the one above. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
+A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. This loop runs the same tests for `safe` as the one above. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
 
 ```bash
 MERGED="<scratch>/merged-commits.txt"
@@ -164,11 +193,11 @@ MERGEDPRS="<scratch>/merged-prs.txt"
   git for-each-ref --format='%(refname)' refs/remotes/ | grep -v -e '^refs/remotes/origin/'
 } | while read -r b; do
   h=$(git rev-parse "$b")
-  safe=$( { git merge-base --is-ancestor "$h" origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  safe=$( { git merge-base --is-ancestor "$h" refs/remotes/origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
   grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"
-  echo "$b ${h:0:7} ahead=$(git rev-list --count origin/main.."$h") safe=[${safe}]"
+  echo "$b ${h:0:7} ahead=$(git rev-list --count refs/remotes/origin/main.."$h") safe=[${safe}]"
 done
 ```
 
@@ -178,10 +207,10 @@ Write one `-e` per pattern rather than joining them with `\|`. macOS's `/usr/bin
 
 ### Remove, and report
 
-Remove with the commands that refuse to lose work. `git worktree remove` without `--force` refuses a worktree holding modified or untracked files, and that refusal is a check worth keeping. Use `git branch -D` only on a branch whose head passed check 3. A name the branch loop printed with the `refs/remotes/` prefix is a ref, not a branch. Delete it with `git update-ref -d` on the same evidence, and keep and report one whose commit fails check 3.
+Remove with the commands that refuse to lose work. Give the script the worktree's path and chain the removal to it, as below. With a path it reads every sign again for that worktree alone, and exits 0 only when `live` is empty, `dirty` is 0 and `safe` is not empty. It does not stop on ignored files, so look at what `ignored=` counts first, as check 4 says. A whole run took 94 seconds over 127 worktrees in l3a0/marketlake on 2026-12-16, and a session can start in a worktree after its line printed. A session that starts in the seconds between the second read and the removal is still missed. `git worktree remove` without `--force` refuses a worktree holding modified or untracked files, and that refusal is a check worth keeping. Use `git branch -D` only on a branch whose head passed check 3. A name the branch loop printed with the `refs/remotes/` prefix is a ref, not a branch. Delete it with `git update-ref -d` on the same evidence, and keep and report one whose commit fails check 3.
 
 ```bash
-git worktree remove <path>
+bash <this skill>/scripts/worktrees.sh <scratch> "<path>" && git worktree remove "<path>"
 git branch -D <branch>
 git update-ref -d <refs/remotes/...>
 git worktree prune --dry-run -v
@@ -191,17 +220,31 @@ Run `git worktree prune` only when that dry run names no worktree the loop print
 
 Archive a finished session only when the owner has asked for it in this conversation. Archiving stops the session and is the owner's call, even when the board says its loop exited.
 
-Report what was removed, and what was kept with the reason for each. Include stash entries from `git stash list`, which survive every removal above and which nothing else surfaces. The kept list is where the owner learns about work in progress that nothing else announces, such as the worktree check 4 kept.
+Report what was removed, and what was kept with the reason for each. For a worktree check 2 kept, name the words `live=[...]` printed for it, with the pull request linked, and say whether `list_sessions` showed a session there. A worktree kept by those words alone may hold a session the owner cannot see in the list. Include stash entries from `git stash list`, which survive every removal above and which nothing else surfaces. The kept list is where the owner learns about work in progress that nothing else announces, such as the worktree check 4 kept.
 
 ## 3. Check the build board
 
-A GitHub Action rebuilds the board from GitHub on most changes, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. The step runs in this order.
+A GitHub Action rebuilds the board from GitHub on most changes, so a round writes nothing to it. Run the setup block in the `update-build-board` skill's `## Which board this repository runs` first, so `$REPO`, `$BOARD` and `template` are set in the same call as the commands below. `### Read the caller from origin/main` gives the lines that go before it. The step runs in this order.
 
 1. It starts a run of the Action.
 2. It checks that the Action's last finished run succeeded.
 3. It builds the same `board.json` into a scratch directory, so step 4 reads GitHub as it stands rather than as the last run saw it.
 4. It reports what that build listed, any marker a session left unset, and any stale `working:` label.
 5. It confirms the page drew the published board.
+
+### Read the caller from origin/main
+
+The setup block and the build command both read `.github/workflows/board.yml` from the current folder, and a checkout can hold an old copy or none. On 2026-12-16 the main checkouts of l3a0/ithildin-runtime and l3a0/repo-template each sat on a branch with no such file, and a round may not switch them. So put these lines at the top of every call that runs the setup block or the build, with `<checkout>` as the repository's absolute path. They copy the file from `origin/main` into the scratch directory and run the rest of the call there, in place of the repository root that `update-build-board` names.
+
+```bash
+cd <checkout>
+mkdir -p <scratch>/caller/.github/workflows
+git show origin/main:.github/workflows/board.yml > <scratch>/caller/.github/workflows/board.yml
+export GIT_DIR="$(git rev-parse --absolute-git-dir)"
+cd <scratch>/caller
+```
+
+End the call with `cd <checkout>`, because the Bash tool can keep a `cd` for the next command and the scratch folder is no repository. `GIT_DIR` tells `gh` and `git` which repository the scratch folder stands in for. It also overrides `git -C`, so run no command on another checkout in that call. A `git show` that fails leaves the copied file empty, so the setup block then prints `board=none`. That means the repository has no board only when `git show` said the path does not exist in `origin/main`.
 
 ### Start a run, and check the last one
 
@@ -341,7 +384,7 @@ Say which candidates only the owner can act on, and which a new session can star
 
 ### Post the cost totals a merge left owed
 
-The owner's rule on cost has the session that hands over work post a `## Cost` comment on its issue, and has a `## Cost total` posted once the issue closes. A merge that closes an issue leaves nobody to post the total, so the round posts it. This prints each issue closed in the last 14 days that has a `## Cost` comment newer than its newest `## Cost total`, or no total at all.
+The owner's rule on cost has the session that hands over work post a `## Cost` comment on its issue, and has a `## Cost total` posted once the issue closes. The `l3a0:loop-cost` skill prices a loop and gives the form of a `## Cost` comment. A merge that closes an issue leaves nobody to post the total, so the round posts it. This prints each issue closed in the last 14 days that has a `## Cost` comment newer than its newest `## Cost total`, or no total at all.
 
 ```bash
 since=$(date -v-14d +%Y-%m-%d 2>/dev/null || date -d '14 days ago' +%Y-%m-%d)

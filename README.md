@@ -169,7 +169,7 @@ A build board is a GitHub Pages page that answers what is in flight and what to 
 
 ### sync-prune-next
 
-A status round for a repository where many sessions work at once. It fetches, removes only the worktrees and branches whose work GitHub provably holds, checks the build board, recommends what to take next, and posts the cost totals a merge left owed. Most of it is about telling finished work from unpushed work by evidence, since removing the wrong worktree loses work nobody can recover.
+A status round for a repository where many sessions work at once. It fetches, removes only the branches whose work GitHub provably holds and the worktrees that also show no sign of a session still using them, checks the build board, recommends what to take next, and posts the cost totals a merge left owed. Most of it is about telling finished work from unpushed work by evidence, since removing the wrong worktree loses work nobody can recover.
 
 Both board skills began as copies in four repositories that drifted apart. [Issue 28](https://github.com/l3a0/claude-plugins/issues/28) maps every capability of each copy to the section of the merged skill that holds it.
 
