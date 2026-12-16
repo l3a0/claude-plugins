@@ -50,7 +50,8 @@ cwds="$(printf '%s\n' "$listed" |
 printf '%s\n' "$listed" | grep -qxF "p$$" || blind=yes
 [ "$open" = failed ] && blind=yes
 ls "$projects" >/dev/null 2>&1 || blind=yes
-# Only -z shows a path with a line break whole.
+# Only -z shows an inner worktree's path whole when it holds a line break. The
+# list at the end reads lines, so it prints such a path cut short, as unreadable.
 git worktree list --porcelain -z >/dev/null 2>&1 || blind=yes
 
 # Whether a ref last moved within HOURS, read from the entry inside its log.
@@ -73,7 +74,7 @@ line() {
   fi
   b=$(git -C "$w" branch --show-current)
 
-  safe=$( { git merge-base --is-ancestor "$h" origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  safe=$( { git merge-base --is-ancestor "$h" refs/remotes/origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
   grep -qxF "$h" "$merged" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$merged_prs" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"
@@ -117,6 +118,11 @@ line() {
   inner=$(git worktree list --porcelain -z | while IFS= read -r -d '' i; do
     case "$i" in ("worktree $w"/*) [ -e "${i#worktree }" ] && echo yes ;; esac; done)
   [ -n "$inner" ] && live="$live holds-worktree"
+  # An unfinished rebase or merge can hold edits git set aside, in this folder
+  # alone, and a removal deletes the folder.
+  for f in rebase-merge rebase-apply sequencer MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do
+    [ -e "$gitdir/$f" ] && { live="$live unfinished"; break; }
+  done
   [ -n "$unread" ] && live="$live unchecked"
 
   # A warning counts as a change, because git then skipped part of the folder.

@@ -80,7 +80,9 @@ class Repo:
         self.git(self.root, "init", "-q", "--bare", "-b", "main", "origin.git")
         self.git(self.root, "init", "-q", "-b", "main", "repo")
         self.git(self.repo, "remote", "add", "origin", str(self.root / "origin.git"))
-        self.git(self.repo, "commit", "-q", "--allow-empty", "-m", "first")
+        (self.repo / "readme").write_text("tracked")
+        self.git(self.repo, "add", "readme")
+        self.git(self.repo, "commit", "-q", "-m", "first")
         self.git(self.repo, "push", "-q", "origin", "main")
         self.open_prs()
         self.processes()
@@ -441,6 +443,33 @@ def whole():
             return tree
         return build
 
+    def paused(repo):
+        tree = repo.worktree("feat", commit=True)
+        repo.git(tree, "push", "-q", "origin", "feat")
+        (tree / "readme").write_text("edited")
+        repo.git(tree, "-c", "sequence.editor=echo break >", "rebase", "-q", "-i", "--autostash", "main")
+        repo.git(tree, "checkout", "-q", "--detach", "feat")
+        repo.age(tree)
+        return tree
+
+    def marker(name):
+        def build(repo):
+            tree = repo.worktree("feat")
+            (repo.gitdir(tree) / name).write_text("")
+            return tree
+        return build
+
+    def namesake(repo):
+        tree = repo.worktree("feat", commit=True)
+        repo.git(repo.repo, "update-ref", "refs/heads/origin/main", "feat")
+        return tree
+
+    def stubbed(name, body):
+        def build(repo):
+            repo.stub(name, f'{body}\nexec {shutil.which(name)} "$@"')
+            return repo.worktree("feat")
+        return build
+
     def relinked(repo):
         tree = marked("--skip-worktree")(repo)
         (tree / "cfg").unlink()
@@ -489,6 +518,7 @@ def whole():
     clears("a sign of a session exits non-zero", False, "live=[process:claude]", used)
     clears("an unpushed commit exits non-zero", False, "safe=[]", held(None))
     clears("a commit only local main holds exits non-zero", False, "safe=[]", held("refs/heads/main"))
+    clears("a commit only a local branch named origin/main holds exits non-zero", False, "safe=[]", namesake)
     clears("a commit only a remote other than origin holds exits non-zero", False, "safe=[]", held("refs/remotes/pr/7"))
     clears("a commit only an unmerged pull request holds exits non-zero", False, "safe=[]", held("refs/pr-heads/18"))
     clears("a commit a merged pull request holds exits 0", True, "safe=[merged-pr/8]", held("refs/pr-heads/8"))
@@ -500,6 +530,15 @@ def whole():
     clears("an ignored file the config hides is counted", True, "dirty=0 ignored=1", ignored)
     clears("an edit under skip-worktree exits non-zero", False, "dirty=1", marked("--skip-worktree"))
     clears("an edit under assume-unchanged exits non-zero", False, "dirty=1", marked("--assume-unchanged"))
+    clears("a rebase paused with edits set aside exits non-zero", False, "live=[unfinished] safe=[origin/feat] dirty=0", paused)
+    for name in ("rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+        clears(f"a worktree with {name} exits non-zero", False, "unfinished]", marker(name))
+    clears("a git too old for worktree list -z exits non-zero", False, "live=[unchecked]",
+           stubbed("git", 'case "$*" in "worktree list --porcelain -z") exit 129 ;; esac'))
+    clears("a finished worktree exits 0 when ls words errors in another language", True, "live=[]",
+           stubbed("ls", '[ "$LC_ALL" = C ] || exit 1'))
+    clears("a finished worktree exits 0 with GIT_INDEX_FILE exported", True, "dirty=0",
+           lambda repo: repo.worktree("feat"), GIT_INDEX_FILE="/nowhere")
     for name in ("caf\u00e9", "a\nb"):
         clears(f"a hidden edit to {ascii(name)} exits non-zero", False, "dirty=1", marked("--skip-worktree", name))
     clears("a hidden edit that leaves a link to nothing exits non-zero", False, "dirty=1", relinked)
@@ -510,8 +549,10 @@ def whole():
     clears("a path with a line break exits non-zero", False, "live=[unchecked]", lambda repo: repo.worktree("feat", folder="a\nb"))
     clears("a folder that is gone exits non-zero", False, "unreadable", lambda repo: repo.root / "gone")
     clears("an empty path exits non-zero", False, "unreadable", lambda repo: "")
-    for hours in ("72h", "1.5", "08", "0", "-5", "week", "2 4", "99999"):
+    for hours in ("72h", "1.5", "08", "0", "-5", "week", "2 4", "10000"):
         clears(f"HOURS={hours} exits non-zero", False, "HOURS must be", lambda repo: repo.worktree("feat"), HOURS=hours)
+    clears("HOURS=1 is accepted", True, "live=[]", lambda repo: repo.worktree("feat"), HOURS="1")
+    clears("HOURS=9999 is accepted, and keeps more", False, "live=[head-moved]", lambda repo: repo.worktree("feat"), HOURS="9999")
 
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)

@@ -60,7 +60,7 @@ A worktree is removable only when all five of these hold.
    - **`list_sessions` shows no unarchived session with it as its `cwd`.** Read `cwd`, not `branch`. `branch` is the branch a session started on, and a session that switched branches reports one it no longer uses. Read `isRunning` as no evidence either way. An open session between turns reports `false`, and so does one waiting on its own background sub-agents. Pass a `limit` above the default of 20 so the limit cuts none. The list can still leave out a live session, so finding none there proves nothing.
    - **The loop below prints `live=[]` for it.** Those brackets hold the signs of a session that the list can miss, and `### Signs of a session the list leaves out` says what each one means.
 3. **Its `HEAD` commit is safe.** Test the worktree's `HEAD` itself, not only its branch, because a worktree with no branch checked out holds commits that no branch names. The commit is safe when `origin/main` contains it, when a branch on `origin` contains it, or when a merged pull request still holds it on GitHub. The text before the loops says what counts as each and which refs do not.
-4. **It holds no uncommitted changes.** `git status --porcelain` is empty. That listing omits ignored files, which `git worktree remove` deletes silently. `--ignored` shows them. Caches such as `.venv/` and `.pytest_cache/` are expected, and anything else is a reason to keep the worktree. It also omits edits to a file marked `skip-worktree` or `assume-unchanged`, so the loop counts each such file as a change.
+4. **It holds no uncommitted changes.** `git status --porcelain` is empty. That listing omits ignored files, which `git worktree remove` deletes silently. `--ignored` shows them. Caches such as `.venv/` and `.pytest_cache/` are expected, and anything else is a reason to keep the worktree. It also omits edits to a file marked `skip-worktree` or `assume-unchanged`, so the loop counts each such file that is on disk as a change, edited or not.
 5. **It is not locked.** `git worktree list --porcelain` prints `locked` with a reason for a sub-agent's worktree. The pid in that reason belongs to the host session's `claude` process, not to the agent, so a live pid shows only that the host is alive. Leave a locked worktree alone. If its pid is gone and the other checks pass, `git worktree unlock` it first, because `git worktree remove` refuses any locked worktree.
 
 `isRunning` cost something once already. On 2026-10-05 UTC the session building [l3a0/quantitative-trading#335](https://github.com/l3a0/quantitative-trading/issues/335) reported `isRunning: false`, and its branch sat at `main` with no commits of its own. Its worktree held seven modified files. Minutes later it opened [l3a0/quantitative-trading PR #369](https://github.com/l3a0/quantitative-trading/pull/369) from that branch, and the files turned out to be review fixes in progress. Check 4 is what kept the worktree.
@@ -74,7 +74,7 @@ The same evidence does not show that work has stalled. Before reporting a sessio
 1. On 2026-10-29 a round removed a worktree that had passed every check. A session the list did not show had pushed its branch, the head of [l3a0/ithildin-runtime PR #15](https://github.com/l3a0/ithildin-runtime/pull/15), about ten minutes earlier. The commits were on GitHub, so the round could restore them, but not the ignored `.venv/` and `.pytest_cache/`.
 2. On 2026-11-03 four worktrees passed the same checks, and three of them held branches of open pull requests pushed minutes earlier. The list showed no session for any of the four, even with archived ones included and 300 sessions read.
 
-So the loop looks for five other signs and prints each one it finds in `live=[...]`. It prints `unchecked` there when it could not read what a sign needs, and `holds-worktree` when another worktree sits inside this one.
+So the loop looks for five other signs and prints each one it finds in `live=[...]`. It prints `unchecked` there when it could not read what a sign needs, `holds-worktree` when another worktree sits inside this one, and `unfinished` when a rebase or the like is paused there.
 
 **Table:** What each word in `live=[...]` means
 
@@ -86,6 +86,7 @@ So the loop looks for five other signs and prints each one it finds in `live=[..
 | `transcript` | A session started in this folder has a transcript under `~/.claude/projects/`, or under `projects` in `CLAUDE_CONFIG_DIR` where that is set, written in the last 24 hours. |
 | `process:NAMES` | Processes with these names are running with the worktree, or a folder inside it, as their working directory. |
 | `holds-worktree` | Another worktree sits in a folder inside it, and `git worktree remove` would delete that one too where git ignores its folder. Judge the inner one first. |
+| `unfinished` | A rebase, merge, cherry-pick, revert or bisect is paused there. Git can keep edits it set aside for one only in the folder a removal deletes. |
 | `unchecked` | The open pull requests, the processes, the transcripts or git's log of a push or a commit could not be read. Or the worktree's path holds a backslash or a character outside plain ASCII, which `lsof` writes another way, or runs past 200 characters, where Claude Code shortens the transcript folder's name. So a missing sign means nothing. |
 
 **Any word there keeps the worktree, and empty brackets never clear one on their own.** Keeping a worktree loses nothing, so each test leans that way. The other four checks still have to pass, and so does the list.
@@ -98,7 +99,7 @@ Each sign covers sessions the others miss.
 
 **A live session can still show nothing**, and check 2 then passes when the list misses it too. That takes a worktree with no open pull request the loop can match, no process in it whose folder `lsof` can read, and no push, commit, checkout or transcript of its own that git or Claude Code recorded in the last 24 hours. The session can still be active, when it started in another folder and has only read files in this one. The loop cannot match a pull request whose branch has another name on `origin` when the local branch does not track it and the pull request sits at another commit. Git also keeps no record of some pushes and fetches, such as a fetch run inside a bare repository or one whose log `git reflog expire` then emptied. A session started in a folder inside the worktree leaves no `transcript` sign either. What a removal can cost such a session is its checkout, its ignored files and the log of where its `HEAD` has been, because checks 3 and 4 still protect its commits and edits.
 
-The price is that finished worktrees stay longer. `pushed`, `head-moved` and `transcript` keep one for up to a day after its last activity, `open-pr/N` for as long as the pull request is open, and `process:NAMES` until the process ends. `unchecked` on every line means `gh` failed, `lsof` is missing or failed, the transcripts folder cannot be read, `git` is older than 2.36, or the repository turns `core.logAllRefUpdates` off, so fix that and run the loop again. A transcript can also look newer than it is, because the app sometimes rewrites the times of many at once. On 2026-11-03 all four transcripts carried one identical time. For a longer window, run the script with `HOURS` set, as in `HOURS=72 bash ...`. It takes whole hours only. Never lower it to clear a worktree.
+The price is that finished worktrees stay longer. `pushed`, `head-moved` and `transcript` keep one for up to a day after its last activity, `open-pr/N` for as long as the pull request is open, and `process:NAMES` until the process ends. `unchecked` on every line means `gh` failed, `lsof` is missing or failed, the transcripts folder cannot be read, `git` is older than 2.36, the repository turns `core.logAllRefUpdates` off, or every worktree sits under a path the table describes, so fix that and run the loop again. A transcript can also look newer than it is, because the app sometimes rewrites the times of many at once. On 2026-11-03 all four transcripts carried one identical time. For a longer window, run the script with `HOURS` set, as in `HOURS=72 bash ...`. It takes whole hours only. Never lower it to clear a worktree.
 
 ### What counts as safe
 
@@ -181,7 +182,7 @@ A worktree printed as unreadable usually has a directory that is gone or a `.git
 
 The `--show-toplevel` comparison catches a quieter case. Worktrees can sit inside the main checkout, so a worktree directory with no `.git` file at all resolves to the main checkout, and without the comparison it reports the main checkout's `HEAD` as its own. The comparison also flags a worktree registered under a path whose letter case differs from the one on disk. Nothing is lost by keeping that one, so it is still reported as kept.
 
-Any error line from the loop means some check could not run. A corrupt index, for one, makes `git status` fail, and the line then prints `dirty=unread`. Keep any worktree whose line came with one.
+Any error line from the loop means some check could not run. A corrupt index, for one, makes `git status` fail, and the line then prints `dirty=unread`, or `ignored=unread` for the count of ignored files. Keep any worktree whose line came with one.
 
 A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. This loop runs the same tests for `safe` as the one above. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
 
@@ -192,7 +193,7 @@ MERGEDPRS="<scratch>/merged-prs.txt"
   git for-each-ref --format='%(refname)' refs/remotes/ | grep -v -e '^refs/remotes/origin/'
 } | while read -r b; do
   h=$(git rev-parse "$b")
-  safe=$( { git merge-base --is-ancestor "$h" origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  safe=$( { git merge-base --is-ancestor "$h" refs/remotes/origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
   grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"
