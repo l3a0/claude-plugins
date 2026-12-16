@@ -544,12 +544,30 @@ def whole():
         tree = repo.worktree("feat")
         repo.git(tree, "update-ref", "MERGE_AUTOSTASH", "HEAD")
         return tree
+
+    def by_uri(repo):
+        tree = set_aside(repo)
+        repo.git(repo.repo, "config", "extensions.refStorage", f"reftable://{repo.repo}/.git")
+        return tree
+
+    def lookalike(repo):
+        repo.git(repo.repo, "branch", "MERGE_AUTOSTASH")
+        return repo.worktree("feat")
     os.environ["GIT_DEFAULT_REF_FORMAT"] = "reftable"
     try:
         with tempfile.TemporaryDirectory() as tmp:
             stored = Repo(tmp).git(Path(tmp).resolve() / "repo", "config", "--default", "", "extensions.refStorage")
         if stored == "reftable":
             clears("a merge paused with edits set aside, in reftable storage, exits non-zero", False, "live=[unfinished]", set_aside)
+            clears("a branch named like a marker, in reftable storage, exits 0", True, "live=[]", lookalike)
+            with tempfile.TemporaryDirectory() as tmp:
+                repo = Repo(tmp)
+                by_uri(repo)
+                uri = repo.run("git", "status").returncode == 0
+            if uri:
+                clears("the same paused merge, with the storage named by a URI, exits non-zero", False, "live=[unfinished]", by_uri)
+            else:
+                print("skip storage named by a URI: this git does not read it")
             clears("a finished worktree in reftable storage exits 0", True, "live=[]", lambda repo: repo.worktree("feat"))
         else:
             print("skip reftable storage: this git does not make it")

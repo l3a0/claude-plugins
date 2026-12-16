@@ -54,7 +54,7 @@ ls "$projects" >/dev/null 2>&1 || blind=yes
 # list at the end reads lines, so it prints such a path cut short, as unreadable.
 git worktree list --porcelain -z >/dev/null 2>&1 || blind=yes
 
-reftable=$(git config extensions.refStorage | grep -x reftable)
+reftable=$(git rev-parse --show-ref-format 2>/dev/null | grep -x reftable)
 
 # Whether a ref last moved within HOURS, read from the entry inside its log.
 recent() {
@@ -127,9 +127,10 @@ line() {
   for f in rebase-merge rebase-apply sequencer BISECT_LOG $paused; do
     [ -e "$gitdir/$f" ] && unfinished=yes
   done
-  # git's reftable storage keeps the last five as refs, with no file.
+  # git's reftable storage keeps most of the last five as refs, with no file.
+  # show-ref takes the exact name, so a branch named like one does not match.
   [ -n "$reftable" ] && for f in $paused; do
-    git -C "$w" rev-parse -q --verify "$f" >/dev/null && unfinished=yes
+    git -C "$w" show-ref -q --verify "$f" && unfinished=yes
   done
   [ -n "$unfinished" ] && live="$live unfinished"
   [ -n "$unread" ] && live="$live unchecked"
