@@ -103,6 +103,21 @@ A repo drifts when two surfaces describe the same thing and only one gets update
 
   A run that recovers none of its blocked highlights, like the sixth, adds its figures to `SKILL.md` and moves neither total.
 - **Each team role's protects line and always-asks question** sit in `ROLES` in `scripts/gen_team.py` and in the table of roles in `skills/ask-team/SKILL.md`. The list of roles in [README.md](README.md)'s `### ask-team` section restates each always-asks question in its own words. `python3 scripts/gen_team.py --check` compares only the agent files with `ROLES`, so a change to a role's line checks the other two places by hand.
+- **Each board seat's title, what it optimizes and its always-asks question, and the count of ten seats,** sit in `SEATS` in `scripts/gen_seats.py`, which writes the ten seat files. The Board checks workflow runs `python3 scripts/gen_seats.py --check`, which compares only those files with the generator. So a change to a seat's line, or a seat added or removed, checks these places by hand. Removing a seat also deletes its `agents/board-<seat>.md` by hand, because `--check` passes with the old file still there.
+  1. The table of seats in `skills/ask-board/SKILL.md` repeats each title and question word for word, and gives what each seat optimizes, often shortened. Step 2 of the sitting in the same file names seats by short title in its typical sittings.
+  2. The numbered list of seats in [README.md](README.md)'s `### ask-board` section repeats each title and restates each question in its own words.
+  3. The count also sits in the prose of both files, in the docstring and `--help` text of `scripts/gen_seats.py`, in item 2 of the list of skills at the top of this file, which says eleven board agents because it counts the secretary, and in the descriptions in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`. The limit of twenty-two agent runs in a sitting is worked out from it, under `## A sitting, in seven steps` in `skills/ask-board/SKILL.md`. That file's `## Limits` and the README repeat it.
+- **The rules the board's guard hook enforces** are described in eight places besides the code in `hooks/board_guard.py` and `hooks/board-guard.sh`, and the `matcher` in `hooks/hooks.json` that sends every tool call to them. So a change to which agents the hook checks, to which tools, folders, searches or sites it allows, or to what it leaves uncovered, is checked against all eight.
+  1. The two scripts' own comments: the numbered rules in the docstring of `board_guard.py`, the comments on its lists of tools and sites, its refusal message, and the header of `board-guard.sh`.
+  2. The `description` in `hooks/hooks.json`.
+  3. `skills/ask-board/SKILL.md`, from the paragraph that starts "A hook enforces the file rules" through the list under "What the hook does not cover", the sentences on the hook in steps 1 and 4 of the sitting, and the marker file's item under `## Where the files live`. Its ten rules are numbered differently from the docstring's ten, so match them by what they say.
+  4. [README.md](README.md)'s `### ask-board` section, from the paragraph that starts "The seats can read and search files" through the paragraph that starts "The price of seat notes".
+  5. The `ask-board` item of [SECURITY.md](SECURITY.md)'s scope list.
+  6. `ADVICE` and `TAIL` in `scripts/gen_seats.py`, which tell each seat what the hook refuses, and each seat's `tools` line there.
+  7. The sentences that say the hook leaves the team's agents alone, in `skills/ask-team/SKILL.md`, in the README's `### ask-team` section and in the `ask-team` item of `SECURITY.md`'s scope list. `skills/ask-team/SKILL.md` also says the board's seats read only inside the session's working directory.
+  8. Item 2 of the list of skills at the top of this file, which says the hook limits the board's agents to a short list of tools and folders.
+
+  `tests/test_board_guard.sh` runs sample calls and checks which ones the hook blocks. It does not cover every rule and never reads `hooks/hooks.json`, so it can pass on a hook that allows more than it should. No test holds the eight descriptions together, so that check is by hand.
 - **The faults a Mermaid diagram can pass a render check with** are listed in step 6 of `skills/clear-wall-of-text/SKILL.md` and under step 2 of `skills/ask-team/SKILL.md`, and `skills/ask-team/scripts/diagram_words.py` looks for each one. `tests/test_diagram_words.py` holds what the script finds, and no test holds the two lists together, so a fault added to one is added to the other by hand.
 - **The `book-to-rules` counts.** `skills/book-to-rules/SKILL.md` carries how many books have run through the pipeline, a table of their pull requests, and the numbered checks with how many came from reviews. [README.md](README.md)'s `### book-to-rules` section states the book count and both check figures in words. A new book or a new check moves every place that states them.
 - **The capture receiver's guards** are described in three places besides `receiver.py` itself, so a change to what the receiver accepts changes all three.
@@ -204,11 +219,12 @@ A mechanical consequence of an edit is part of that edit, not a separate decisio
 
 This repo is public. Tracked files never carry secrets or machine-specific paths. Sweep for leaks before any publish.
 
-The repo holds no secrets today, and no skill needs a credential of its own. The `kindle-highlights` skill works through the user's existing Amazon session in Chrome and the Mac Kindle app's local files, so three things stay out of tracked files.
+The repo holds no secrets today, and no skill needs a credential of its own. The `kindle-highlights` skill works through the user's existing Amazon session in Chrome and the Mac Kindle app's local files, and the `ask-board` skill keeps the user's finances in files on their machine. So four things stay out of tracked files.
 
 1. **Extracted highlights, captures and run directories.** They hold copyrighted book text, and [README.md](README.md) asks that extracted notes stay private.
 2. **Amazon account identifiers.** The Kindle app's annotation database sits under a folder named for the account, so a tracked file writes that segment as a wildcard, the way `skills/kindle-highlights/SKILL.md` writes `amzn1.account.*`.
-3. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
+3. **The board's files under `~/.config/board/`, each seat's notes under `~/.claude/agent-memory/l3a0-board-<seat>/`, and any figure from the brief.** The brief is the file that describes the user's venture and finances. Together they hold the user's finances and the seats' reasoning about the venture, so none of them goes into an issue, a pull request or a comment either. `skills/ask-board/SKILL.md` lists each file under `## Where the files live`.
+4. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
 
 ## Committing
 
