@@ -54,6 +54,8 @@ ls "$projects" >/dev/null 2>&1 || blind=yes
 # list at the end reads lines, so it prints such a path cut short, as unreadable.
 git worktree list --porcelain -z >/dev/null 2>&1 || blind=yes
 
+reftable=$(git config extensions.refStorage | grep -x reftable)
+
 # Whether a ref last moved within HOURS, read from the entry inside its log.
 recent() {
   moved=$(git -C "$1" log -g -1 --date=unix --format=%gd "$2" -- 2>/dev/null | sed -n 's/.*@{\([0-9]*\)}$/\1/p')
@@ -120,9 +122,16 @@ line() {
   [ -n "$inner" ] && live="$live holds-worktree"
   # An unfinished rebase or merge can hold edits git set aside, in this folder
   # alone, and a removal deletes the folder.
-  for f in rebase-merge rebase-apply sequencer MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG NOTES_MERGE_WORKTREE; do
-    [ -e "$gitdir/$f" ] && { live="$live unfinished"; break; }
+  paused="MERGE_HEAD MERGE_AUTOSTASH CHERRY_PICK_HEAD REVERT_HEAD NOTES_MERGE_PARTIAL"
+  unfinished=""
+  for f in rebase-merge rebase-apply sequencer BISECT_LOG $paused; do
+    [ -e "$gitdir/$f" ] && unfinished=yes
   done
+  # git's reftable storage keeps the last five as refs, with no file.
+  [ -n "$reftable" ] && for f in $paused; do
+    git -C "$w" rev-parse -q --verify "$f" >/dev/null && unfinished=yes
+  done
+  [ -n "$unfinished" ] && live="$live unfinished"
   [ -n "$unread" ] && live="$live unchecked"
 
   # A warning counts as a change, because git then skipped part of the folder.

@@ -54,6 +54,7 @@ def block(first_line):
 
 
 CALLER = block("cd <checkout>\n")
+BRANCHES = block('MERGED="<scratch>/merged-commits.txt"\nMERGEDPRS=')
 
 
 class Repo:
@@ -531,8 +532,29 @@ def whole():
     clears("an edit under skip-worktree exits non-zero", False, "dirty=1", marked("--skip-worktree"))
     clears("an edit under assume-unchanged exits non-zero", False, "dirty=1", marked("--assume-unchanged"))
     clears("a rebase paused with edits set aside exits non-zero", False, "live=[unfinished] safe=[origin/feat] dirty=0", paused)
-    for name in ("rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "NOTES_MERGE_WORKTREE"):
+    for name in ("rebase-apply", "sequencer", "MERGE_HEAD", "MERGE_AUTOSTASH", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "NOTES_MERGE_PARTIAL"):
         clears(f"a worktree with {name} exits non-zero", False, "unfinished]", marker(name))
+    def notes_merged(repo):
+        tree = repo.worktree("feat")
+        (repo.gitdir(tree) / "NOTES_MERGE_WORKTREE").mkdir()
+        return tree
+    clears("the empty folder a finished notes merge leaves exits 0", True, "live=[]", notes_merged)
+
+    def set_aside(repo):
+        tree = repo.worktree("feat")
+        repo.git(tree, "update-ref", "MERGE_AUTOSTASH", "HEAD")
+        return tree
+    os.environ["GIT_DEFAULT_REF_FORMAT"] = "reftable"
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            stored = Repo(tmp).git(Path(tmp).resolve() / "repo", "config", "--default", "", "extensions.refStorage")
+        if stored == "reftable":
+            clears("a merge paused with edits set aside, in reftable storage, exits non-zero", False, "live=[unfinished]", set_aside)
+            clears("a finished worktree in reftable storage exits 0", True, "live=[]", lambda repo: repo.worktree("feat"))
+        else:
+            print("skip reftable storage: this git does not make it")
+    finally:
+        del os.environ["GIT_DEFAULT_REF_FORMAT"]
     clears("a git too old for worktree list -z exits non-zero", False, "live=[unchecked]",
            stubbed("git", 'case "$*" in "worktree list --porcelain -z") exit 129 ;; esac'))
     clears("a finished worktree exits 0 when ls words errors in another language", True, "live=[]",
@@ -563,6 +585,17 @@ def whole():
               f"worktree {tree}\n" in done.stdout and "locked an agent" in done.stdout, done.stdout)
 
 
+def branches(shell):
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        tree = repo.worktree("side", commit=True)
+        head = repo.git(tree, "rev-parse", "HEAD")
+        repo.git(repo.repo, "update-ref", "refs/heads/origin/main", "side")
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)))
+        check(f"{shell}: the branch loop finds nothing backing a commit only a local origin/main holds",
+              f"side {head[:7]} ahead=1 safe=[]\n" in done.stdout, done.stdout + done.stderr)
+
+
 def caller(shell):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)
@@ -589,6 +622,7 @@ transcripts()
 processes()
 for name in ("bash", "zsh"):
     if shutil.which(name):
+        branches(name)
         caller(name)
     else:
         print(f"skip {name}: not installed")

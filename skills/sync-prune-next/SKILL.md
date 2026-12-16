@@ -86,7 +86,7 @@ So the loop looks for five other signs and prints each one it finds in `live=[..
 | `transcript` | A session started in this folder has a transcript under `~/.claude/projects/`, or under `projects` in `CLAUDE_CONFIG_DIR` where that is set, written in the last 24 hours. |
 | `process:NAMES` | Processes with these names are running with the worktree, or a folder inside it, as their working directory. |
 | `holds-worktree` | Another worktree sits in a folder inside it, and `git worktree remove` would delete that one too where git ignores its folder. Judge the inner one first. |
-| `unfinished` | A rebase, merge, cherry-pick, revert, bisect or merge of notes is paused there. Git can keep edits it set aside for one only in the folder a removal deletes. |
+| `unfinished` | A rebase, merge, cherry-pick, revert, bisect, `git am` or merge of notes is paused there. Git can keep edits it set aside for one only in the folder a removal deletes. |
 | `unchecked` | The open pull requests, the processes, the transcripts or git's log of a push or a commit could not be read. Or the worktree's path holds a backslash or a character outside plain ASCII, which `lsof` writes another way, or runs past 200 characters, where Claude Code shortens the transcript folder's name. So a missing sign means nothing. |
 
 **Any word there keeps the worktree, and empty brackets never clear one on their own.** Keeping a worktree loses nothing, so each test leans that way. The other four checks still have to pass, and so does the list.
@@ -197,7 +197,7 @@ MERGEDPRS="<scratch>/merged-prs.txt"
   grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"
-  echo "$b ${h:0:7} ahead=$(git rev-list --count origin/main.."$h") safe=[${safe}]"
+  echo "$b ${h:0:7} ahead=$(git rev-list --count refs/remotes/origin/main.."$h") safe=[${safe}]"
 done
 ```
 
