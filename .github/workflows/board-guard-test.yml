@@ -10,7 +10,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install ripgrep for the leak test
-        run: sudo apt-get install -y --no-install-recommends ripgrep
+        timeout-minutes: 10
+        run: sh .github/scripts/apt-install.sh ripgrep
       - name: Guard hook tests
         run: sh tests/test_board_guard.sh
       - name: Seat files match their generator
@@ -33,6 +34,8 @@ jobs:
         run: python3 tests/test_removed_tests.py
       - name: Test the merge-check script
         run: python3 tests/test_merge_check.py
+      - name: Test the apt install script
+        run: python3 tests/test_apt_install.py
       - name: next_version tests
         run: python3 tests/test_next_version.py
       - name: The plugin manifest describes every skill
