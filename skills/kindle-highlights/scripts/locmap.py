@@ -31,6 +31,14 @@ def norm(s):
     return re.sub(r'[^a-z0-9]', '', s.lower())
 
 
+def same_file(a, b):
+    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
+    a hard link gives one file two names. Otherwise the resolved paths are compared."""
+    if os.path.exists(a) and os.path.exists(b):
+        return os.path.samefile(a, b)
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
 def rising(pins):
     """The longest run of screens, in screen order, whose pinned locations strictly rise."""
     screens = sorted(pins)
@@ -57,7 +65,7 @@ def main(book='book.txt', highlights=None, out='book_loc.txt', force=False):
         if len(found) != 1:
             sys.exit(f'name the highlights file: found {len(found)} *_highlights.json in pages/ or here')
         highlights = found[0]
-    if os.path.realpath(out) in (os.path.realpath(book), os.path.realpath(highlights)):
+    if same_file(out, book) or same_file(out, highlights):
         sys.exit(f'refusing to write {out} over an input')
     if os.path.exists(out) and not force:
         sys.exit(f'{out} exists: pass --force to replace it, or name another output')

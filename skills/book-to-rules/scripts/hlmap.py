@@ -26,6 +26,14 @@ from booktext import load, squash  # noqa: E402
 MAX_COPIES = 50
 
 
+def same_file(a, b):
+    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
+    a hard link gives one file two names. Otherwise the resolved paths are compared."""
+    if os.path.exists(a) and os.path.exists(b):
+        return os.path.samefile(a, b)
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
 def matches(cat, n):
     """Every position of the first probe that matches anywhere, or []."""
     for k in (50, 35, 22):
@@ -67,7 +75,7 @@ def location(h):
 def main(argv):
     if len(argv) != 3:
         sys.exit(__doc__)
-    if os.path.realpath(argv[2]) in {os.path.realpath(p) for p in argv[:2]}:
+    if any(same_file(argv[2], p) for p in argv[:2]):
         sys.exit('the output path is one of the inputs, so it would overwrite them')
     blocks = load(argv[0])
     cat, starts = '', []

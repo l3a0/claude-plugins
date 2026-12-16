@@ -206,6 +206,25 @@ with tempfile.TemporaryDirectory() as d:
           and not any(h.get('check') for h in rows[:7]))
     code, out, err = run('hlmap.py', pages, hl, hl)
     check('hlmap refuses to write over its input', code != 0 and 'overwrite' in err)
+    # A hard link is a second name for one file on every filesystem, so it shows on Linux what a change of case shows
+    # on macOS.
+    for name, path in (('book text', pages), ('highlights', hl)):
+        with open(path, 'rb') as f:
+            before = f.read()
+        link = os.path.join(d, 'second_name')
+        os.link(path, link)
+        code, out, err = run('hlmap.py', pages, hl, link)
+        with open(path, 'rb') as f:
+            kept = f.read() == before
+        check(f'hlmap refuses to write over a hard link to its {name}', code != 0 and 'overwrite' in err and kept)
+        os.unlink(link)
+        with open(path, 'wb') as f:
+            f.write(before)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, os.path.join(d, 'missing.txt'))
+    check('hlmap refuses an output named as an input that does not exist yet', code != 0 and 'overwrite' in err)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json)
+    check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
+          and 'missing.txt' in err)
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')

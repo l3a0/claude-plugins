@@ -34,6 +34,34 @@ def run(*args, cwd=None):
     return subprocess.run([sys.executable, '-I', *map(str, args)], cwd=cwd, capture_output=True, text=True)
 
 
+def check_inputs_kept(script, d, inputs):
+    """Run script with --force and each input as the output, under a second name, and check that the input survives.
+
+    A hard link is a second name on every filesystem. A change of case is one only where the filesystem ignores case,
+    as macOS does by default and CI's Linux runner does not, so that check skips there.
+    """
+    for k, name in enumerate(inputs):
+        before = (d / name).read_bytes()
+        os.link(d / name, d / f'link{k}')
+        other_case = str(pathlib.Path(name).with_name(pathlib.Path(name).name.swapcase()))
+        for kind, out in (('hard link', f'link{k}'), ('change of case', other_case)):
+            if not (d / out).exists():
+                print(f'skip {script} on a {kind} of {name}: this filesystem respects case')
+                continue
+            r = run(SCRIPTS / script, *inputs, out, '--force', cwd=d)
+            check(f'{script} refuses to write over a {kind} of {name}', r.returncode != 0
+                  and 'over an input' in r.stderr and (d / name).read_bytes() == before, r.stderr or r.stdout)
+            (d / name).write_bytes(before)
+        (d / f'link{k}').unlink()
+    r = run(SCRIPTS / script, 'missing.txt', inputs[1], 'missing.txt', cwd=d)
+    check(f'{script} refuses an output named as an input that does not exist yet',
+          r.returncode != 0 and 'over an input' in r.stderr, r.stderr)
+    (d / 'old_output').write_text('an earlier run')
+    r = run(SCRIPTS / script, 'missing.txt', inputs[1], 'old_output', cwd=d)
+    check(f'{script} compares an existing output with a missing input without a traceback',
+          r.returncode != 0 and 'old_output exists' in r.stderr, r.stderr)
+
+
 PAGES = """===== pdf 1 | front =====
 Contents
 Sandwich Integration Strategy Overview
@@ -81,6 +109,7 @@ def test_hlmap(d):
           r.returncode != 0 and json.loads((d / 'hl.json').read_text()) == HIGHLIGHTS, r.stderr)
     r = run(SCRIPTS / 'hlmap.py', 'book_pages.txt', 'hl.json', '--force', cwd=d)
     check('hlmap replaces an existing output with --force', r.returncode == 0, r.stderr)
+    check_inputs_kept('hlmap.py', d, ['book_pages.txt', 'hl.json'])
 
 
 BOOK = """front matter before the first screen
@@ -122,6 +151,7 @@ def test_locmap(d):
     check('locmap refuses to replace an existing output', r.returncode != 0 and 'exists' in r.stderr, r.stderr)
     r = run(SCRIPTS / 'locmap.py', 'book.txt', 'pages/B000TEST01_highlights.json', 'book.txt', '--force', cwd=d)
     check('locmap refuses to write over an input', r.returncode != 0 and (d / 'book.txt').read_text() == BOOK, r.stderr)
+    check_inputs_kept('locmap.py', d, ['book.txt', 'pages/B000TEST01_highlights.json'])
     (d / 'odd.txt').write_text(BOOK.replace('===== b3 | Page 4', '===== b3 extra | Page 4'))
     r = run(SCRIPTS / 'locmap.py', 'odd.txt', 'pages/B000TEST01_highlights.json', 'odd_loc.txt', cwd=d)
     check('locmap stops on a header it cannot parse', r.returncode != 0 and 'header-like' in r.stderr, r.stderr)

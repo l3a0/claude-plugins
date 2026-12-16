@@ -46,6 +46,14 @@ def norm(s):
     return re.sub(r'[^a-z0-9]', '', s.lower())
 
 
+def same_file(a, b):
+    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
+    a hard link gives one file two names. Otherwise the resolved paths are compared."""
+    if os.path.exists(a) and os.path.exists(b):
+        return os.path.samefile(a, b)
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
 def candidates(text, starts, n):
     """Page indices, in book order, of every place the first window that matches occurs."""
     for k in (50, 35, 22):
@@ -65,8 +73,7 @@ def candidates(text, starts, n):
 
 
 def main(pages_path, highlights_path, out_path='highlights_pages.json', force=False):
-    out_real = os.path.realpath(out_path)
-    if out_real in (os.path.realpath(pages_path), os.path.realpath(highlights_path)):
+    if same_file(out_path, pages_path) or same_file(out_path, highlights_path):
         sys.exit(f'refusing to write {out_path} over an input')
     if os.path.exists(out_path) and not force:
         sys.exit(f'{out_path} exists: pass --force to replace it, or name another output')
