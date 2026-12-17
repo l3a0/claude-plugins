@@ -75,6 +75,12 @@ exact access). Reports of particular interest:
   `cdn.jsdelivr.net`. A content security policy on the page confines it. In
   scope is any way a diagram runs a script there or sends data off the machine,
   or any way the script reads a file outside the repository.
+- `scan-branch-image.md`, in `ask-team`, tells a session to push a scratch
+  branch that builds and scans a pull request's image in GitHub Actions, and
+  to delete that branch afterwards. Its workflow has read access and names no
+  secret. In scope is any way its steps run a fork's code on the repository's
+  own branches, start a workflow that publishes, deploys or reads a secret, or
+  push to or delete any other branch.
 - `update-build-board` and `sync-prune-next` act on GitHub as the user's
   `gh` login, setting labels, posting comments, dispatching a workflow, and
   deleting local worktrees and branches. To tell whether a session is still
