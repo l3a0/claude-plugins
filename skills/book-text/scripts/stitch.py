@@ -62,7 +62,7 @@ def main(argv=None):
         sys.exit(f'{crops} has no body crop for {"any page" if len(uncropped) == len(pages) else f"PDF pages {uncropped}"}, so it cannot show which pages have a margin. '
                  'Pass --crops with the folder prep.py wrote, or rerun prep.py')
     # One remedy for both stops below. Reading only some crops again, or naming another folder, can mix two cuts.
-    again = f'Empty {crops} and {ocr}, then rerun prep.py and ocr_pages.py'
+    again = f'Delete the _body and _margin files in {crops} and {ocr}, then rerun prep.py and ocr_pages.py'
     other = [n for n, s in pages.items()
              if (ocr / f'{s}_margin.ocr.tsv').exists() and not (crops / f'{s}_margin.png').exists()]
     if other:

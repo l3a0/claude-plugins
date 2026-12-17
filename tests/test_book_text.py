@@ -424,9 +424,10 @@ with tempfile.TemporaryDirectory() as tmp:
     (clean / 'p-002_margin.png').unlink()
     check('a page with no margin crop needs no margin OCR file', stitch_run()[0] == 0)
     margin.write_bytes(rows)
+    again = f"Delete the _body and _margin files in {clean} and {tmp / 'text2'}, then rerun prep.py and ocr_pages.py"
     code, err = stitch_run()
     check('stitch stops on OCR of a margin crop the folder does not hold', code not in (0, None)
-          and 'no margin crop for PDF pages [3]' in err and f'Empty {clean} and' in err)
+          and 'no margin crop for PDF pages [3]' in err and err.strip().endswith(again))
     (clean / 'p-002_margin.png').write_bytes(b'')
     for name in ('margin', 'body'):
         text, crop = tmp / 'text2' / f'p-002_{name}.ocr.tsv', clean / f'p-002_{name}.png'
@@ -434,7 +435,7 @@ with tempfile.TemporaryDirectory() as tmp:
         os.utime(crop, (at + 9, at + 9))
         code, err = stitch_run()
         check(f'stitch stops on {name} OCR older than its crop', code not in (0, None)
-              and f'no {name} OCR for PDF pages [3], or it is older' in err and f'Empty {clean} and' in err)
+              and f'no {name} OCR for PDF pages [3], or it is older' in err and err.strip().endswith(again))
         os.utime(crop, (at, at))
         check(f'stitch takes {name} OCR as old as its crop', stitch_run()[0] == 0)
     margin.write_bytes(b'')
