@@ -14,7 +14,9 @@
  * Control_Chrome.switch_to_tab to make it active, then re-run. Chrome also blocks
  * the SECOND automatic download from an origin: fallback is to stash the payload on
  * window.__khl (this script does) and POST it to scripts/receiver.py:
- *   fetch('http://127.0.0.1:8931/json?name=<asin>_highlights', {method:'POST', body: window.__khl})
+ *   window.__khSaved = null; fetch('http://127.0.0.1:8931/json?name=<asin>_highlights', {method:'POST', body: window.__khl})
+ *     .then(r => r.text()).then(t => window.__khSaved = t, e => window.__khSaved = String(e))
+ * Then read window.__khSaved until it is not null. Only "saved ..." means the file is on disk, because the receiver keeps an earlier file.
  *
  * Set window.__khNoDownload = true first to skip the download and only stash the payload. Do that when the
  * download is sure to fail, such as from the cjs.sh runner or with Chrome's "ask where to save each file" on,
