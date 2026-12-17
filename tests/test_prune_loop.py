@@ -6,9 +6,10 @@ that the loop misses can cost that session its checkout. Each check builds a
 worktree that shows one sign and no other, and reads what the loop prints for
 it. `gh` and `lsof` are stand-ins that fail unless they are called with the
 arguments the script needs, and `gh` runs the script's own `--jq` filter on JSON.
-One check runs the real `lsof` where it is installed. The lines in SKILL.md that
-read the board's caller run under bash, and under zsh too where it is installed,
-because a Claude Code session on macOS pastes them into zsh.
+One check runs the real `lsof` where it is installed. Two blocks in SKILL.md, the
+branch loop and the lines that read the board's caller, run under bash, and under
+zsh too where it is installed, because a Claude Code session on macOS pastes them
+into zsh.
 """
 
 import json
@@ -614,6 +615,91 @@ def branches(shell):
               f"side {head[:7]} ahead=1 safe=[]\n" in done.stdout, done.stdout + done.stderr)
 
 
+def branch_list(shell):
+    """`git branch -D` acts on this list, so every line is compared, and so is the set of names."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        want = {}
+
+        def commit(parent, name):
+            return repo.git(repo.repo, "commit-tree", f"{parent}^{{tree}}", "-p", parent, "-m", name)
+
+        def ref(name, at):
+            repo.git(repo.repo, "update-ref", name, at)
+
+        def case(name, at, ahead, safe, says):
+            ref(name if name.startswith("refs/") else f"refs/heads/{name}", at)
+            want[name] = (f"{name} {at[:7]} ahead={ahead} safe=[{safe}]", says)
+
+        first = repo.git(repo.repo, "rev-parse", "main")
+        main = commit(first, "second")
+        ref("refs/remotes/origin/main", main)
+        # One commit further than GitHub's main, and a branch at that commit.
+        local = commit(main, "local")
+        ref("refs/heads/main", local)
+        case("main-local", local, 1, "", "a commit only local main holds is not safe")
+        case("main-old", first, 0, "main merged-pr/8", "an older commit of origin/main is safe")
+
+        pushed = commit(main, "pushed")
+        later = commit(pushed, "pushed later")
+        for name in ("renamed", "renamed-2"):
+            ref(f"refs/remotes/origin/{name}", later)
+        case("pushed", pushed, 1, "origin/renamed", "a commit two branches on origin hold is safe, and the first is named")
+
+        elsewhere = commit(main, "elsewhere")
+        case("elsewhere", elsewhere, 1, "", "a commit only another remote holds is not safe")
+        case("refs/remotes/fork/origin/x", elsewhere, 1, "", "a ref outside origin is listed by its full name, and is not safe")
+        sibling = commit(main, "sibling")
+        case("sibling", sibling, 1, "", "a commit only a remote named origin-fork holds is not safe")
+        case("refs/remotes/origin-fork/x", sibling, 1, "", "a ref of a remote named origin-fork is listed, and is not safe")
+
+        # git prints such a branch as heads/tagged, and plain `tagged` would read the tag.
+        tagged = commit(main, "tagged")
+        ref("refs/tags/tagged", main)
+        ref("refs/heads/tagged", tagged)
+        want["heads/tagged"] = (f"heads/tagged {tagged[:7]} ahead=1 safe=[]", "a branch that shares a tag's name is judged by its own commit")
+        case("domain", commit(main, "domain"), 1, "", "a branch whose name ends in main is listed")
+
+        # Pull requests 8 and 9 are merged. 18 is not, and its number holds an 8.
+        (repo.scratch / "merged-prs.txt").write_text("8\n9\n")
+        unmerged = commit(main, "unmerged")
+        ref("refs/pr-heads/18", unmerged)
+        case("unmerged", unmerged, 1, "", "a commit only an unmerged pull request holds is not safe")
+        merged = commit(main, "merged")
+        head = commit(merged, "merged later")
+        for number in (8, 9):
+            ref(f"refs/pr-heads/{number}", head)
+        case("merged", merged, 1, " merged-pr/8", "a commit two merged pull requests hold is safe, and the first is named")
+        case("8", commit(main, "8"), 1, "", "a local branch named like a merged pull request's number backs no commit")
+        case("onward", commit(head, "onward"), 3, "", "a commit made after a merged pull request's head is not safe")
+
+        listed = commit(main, "listed")
+        (repo.scratch / "merged-commits.txt").write_text(f"{main}\n{listed}\n")
+        case("listed", listed, 1, " merged-pr", "a commit listed as merged is safe")
+
+        script = BRANCHES.replace("<scratch>", str(repo.scratch))
+        done = repo.run(shell, "-c", script)
+        for line, says in want.values():
+            check(f"{shell}: in the branch loop, {says}", line in done.stdout.splitlines(), f"wanted {line!r}\n{done.stdout}{done.stderr}")
+
+        def names(says, shown):
+            done = repo.run(shell, "-c", script)
+            got = sorted(line.split(" ")[0] for line in done.stdout.splitlines())
+            row = repo.run("git", "branch").stdout.splitlines()[0]
+            check(f"{shell}: the branch loop leaves out main and {says}",
+                  got == sorted(want) and row.startswith(shown) and not done.stderr,
+                  f"git branch starts {row!r}\n{done.stdout}{done.stderr}")
+        names("nothing else", "")
+        repo.git(repo.repo, "checkout", "-q", "--detach")
+        names("a detached HEAD", "* (HEAD detached at ")
+        repo.git(repo.repo, "commit", "-q", "--allow-empty", "-m", "on no branch")
+        names("a detached HEAD that has moved", "* (HEAD detached from ")
+        (repo.repo / ".git/logs/HEAD").unlink()
+        names("a HEAD whose log does not record the detach", "* (no branch)")
+        repo.git(repo.repo, "bisect", "start")
+        names("a HEAD during a bisect", "* (no branch, bisect started on ")
+
+
 def caller(shell):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)
@@ -641,6 +727,7 @@ processes()
 for name in ("bash", "zsh"):
     if shutil.which(name):
         branches(name)
+        branch_list(name)
         caller(name)
     else:
         print(f"skip {name}: not installed")
