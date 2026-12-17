@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Print what the sync-prune-next skill's checks 2 to 5 need for every worktree.
+# Print what the sync-prune-next skill's checks 2 to 5 need for every worktree,
+# or what check 3 needs for one commit.
 #
 #     worktrees.sh <scratch>           one line for every worktree
 #     worktrees.sh <scratch> <path>    one line for that worktree, and exit 0
 #                                      only when the line clears it
+#     worktrees.sh <scratch> --safe <commit>
+#                                      safe=[...] for that commit's full hash,
+#                                      and exit 0 only when it is not empty
 #
 # <scratch> holds merged-commits.txt and merged-prs.txt, which the skill's two
 # fetch blocks write. `live=[...]` holds the signs that a session is using the
@@ -13,7 +17,8 @@
 # the list_sessions tool, a lock, which a whole run prints at the end, or the
 # count in `ignored=`. The script changes nothing but the index files
 # `git status` refreshes. Set HOURS to look back further than 24 hours. It
-# reads only the remote named origin.
+# reads only the remote named origin. The branch loop in SKILL.md uses --safe,
+# so a worktree and a branch at one commit are judged by the same tests.
 
 HOURS=${HOURS:-24}
 # Any other value would switch the timed signs off and clear a worktree in use.
@@ -26,12 +31,30 @@ unset $(git rev-parse --local-env-vars)
 export LC_ALL=C
 scratch="$1"
 only="$2"
-[ -d "$scratch" ] || { echo "usage: worktrees.sh <scratch> [<path>]" >&2; exit 2; }
+[ -d "$scratch" ] || { echo "usage: worktrees.sh <scratch> [<path> | --safe <commit>]" >&2; exit 2; }
 
 merged="$scratch/merged-commits.txt"
 merged_prs="$scratch/merged-prs.txt"
 projects="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 since=$(( $(date +%s) - HOURS * 3600 ))
+
+# Set `safe` to what on GitHub holds the commit $1, or to nothing.
+find_safe() {
+  safe=$( { git merge-base --is-ancestor "$1" refs/remotes/origin/main && echo main; } || git branch -r --contains "$1" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  grep -qxF "$1" "$merged" && safe="$safe merged-pr"
+  pr=$(git for-each-ref --contains "$1" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$merged_prs" | head -1)
+  [ -n "$pr" ] && safe="$safe merged-pr/$pr"
+}
+
+# This runs once for each branch, so it ends before the slow calls below. It
+# takes a full hash alone, because git can read a branch's name as another commit.
+if [ "$only" = --safe ]; then
+  [ -n "$3" ] && [ "$(git rev-parse --verify --quiet "$3^{commit}")" = "$3" ] || { echo "--safe needs the full hash of a commit here, not '$3'" >&2; exit 2; }
+  find_safe "$3"
+  echo "safe=[$safe]"
+  [ -n "$safe" ]
+  exit
+fi
 
 # One line for each open pull request: head commit, branch, number. A fork's
 # branch prints as `-`, because it shares no name with a branch here.
@@ -76,10 +99,7 @@ line() {
   fi
   b=$(git -C "$w" branch --show-current)
 
-  safe=$( { git merge-base --is-ancestor "$h" refs/remotes/origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
-  grep -qxF "$h" "$merged" && safe="$safe merged-pr"
-  pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$merged_prs" | head -1)
-  [ -n "$pr" ] && safe="$safe merged-pr/$pr"
+  find_safe "$h"
 
   live=""
   unread="$blind"

@@ -103,7 +103,7 @@ The price is that finished worktrees stay longer. `pushed`, `head-moved` and `tr
 
 ### What counts as safe
 
-**Only refs GitHub backs count for check 3.** After step 1, every ref under `refs/remotes/origin/` names a branch on GitHub. When `origin` is the checkout's only remote, a ref elsewhere under `refs/remotes/` was made locally, for example by `git fetch origin pull/N/head:refs/remotes/pr/N`, and proves nothing. Yet `git branch -r --contains` lists it like any remote branch, so both loops keep only that command's `origin/` lines. On 2026-10-07 l3a0/marketlake's checkout held five such refs, among them `refs/remotes/pr/492` and `refs/remotes/audit/pr697`, and [l3a0/marketlake#758](https://github.com/l3a0/marketlake/issues/758) found 34 clean worktrees whose only evidence was a ref like these. If a second remote is ever added, the round treats that remote's refs as unbacked until `scripts/worktrees.sh` and the branch loop both learn its name. The script names `origin` in its tests for `safe`, `pushed` and `open-pr/N`.
+**Only refs GitHub backs count for check 3.** After step 1, every ref under `refs/remotes/origin/` names a branch on GitHub. When `origin` is the checkout's only remote, a ref elsewhere under `refs/remotes/` was made locally, for example by `git fetch origin pull/N/head:refs/remotes/pr/N`, and proves nothing. Yet `git branch -r --contains` lists it like any remote branch, so the script keeps only that command's `origin/` lines. On 2026-10-07 l3a0/marketlake's checkout held five such refs, among them `refs/remotes/pr/492` and `refs/remotes/audit/pr697`, and [l3a0/marketlake#758](https://github.com/l3a0/marketlake/issues/758) found 34 clean worktrees whose only evidence was a ref like these. If a second remote is ever added, the round treats that remote's refs as unbacked until `scripts/worktrees.sh` and the branch loop both learn its name. The script names `origin` in its tests for `safe`, `pushed` and `open-pr/N`.
 
 **A merged pull request still holds its commits.** Squash merges make this case common, because the branch's commits never reach `main`, and deleting the branch on merge leaves no remote branch to contain them either. GitHub keeps every commit of a merged pull request, and keeps `refs/pull/N/head` for every pull request through the merge and the deletion of its branch. So any of its commits is safe, not only the head. That matters for a review lens's worktree detached at an earlier commit of the pull request, or a sub-agent's branch left there. On 2026-10-10 GitHub deleted the branches of [l3a0/quantitative-trading PR #433](https://github.com/l3a0/quantitative-trading/pull/433) and [l3a0/quantitative-trading PR #447](https://github.com/l3a0/quantitative-trading/pull/447) as they merged. Five sub-agent worktrees there sat at earlier commits of the two, such as `d88745a` in the first, whose head is `886754e`. After the next prune no remote branch contained them, and a test of the head alone would have kept all five.
 
@@ -184,24 +184,19 @@ The `--show-toplevel` comparison catches a quieter case. Worktrees can sit insid
 
 Any error line from the loop means some check could not run. A corrupt index, for one, makes `git status` fail, and the line then prints `dirty=unread`, or `ignored=unread` for the count of ignored files. Keep any worktree whose line came with one.
 
-A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. This loop runs the same tests for `safe` as the one above. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
+A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
+
+The loop calls the script with `--safe` for each commit, so one copy of the tests judges worktrees and branches alike. A line that ends without `safe=[...]` means the script could not run or could not read the commit, so keep that branch. The loop takes each hash from git's listing, because `git rev-parse` reads a branch named with 40 hex characters as the commit those characters spell.
 
 ```bash
-MERGED="<scratch>/merged-commits.txt"
-MERGEDPRS="<scratch>/merged-prs.txt"
-{ git branch --format='%(refname:short)' | grep -v -e '^main$' -e '^(HEAD' -e '^(no branch'
-  git for-each-ref --format='%(refname)' refs/remotes/ | grep -v -e '^refs/remotes/origin/'
-} | while read -r b; do
-  h=$(git rev-parse "$b")
-  safe=$( { git merge-base --is-ancestor "$h" refs/remotes/origin/main && echo main; } || git branch -r --contains "$h" | grep -e '^ *origin/' | head -1 | tr -d ' ')
-  grep -qxF "$h" "$MERGED" && safe="$safe merged-pr"
-  pr=$(git for-each-ref --contains "$h" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$MERGEDPRS" | head -1)
-  [ -n "$pr" ] && safe="$safe merged-pr/$pr"
-  echo "$b ${h:0:7} ahead=$(git rev-list --count refs/remotes/origin/main.."$h") safe=[${safe}]"
+{ git branch --format='%(objectname) %(refname:short)' | grep -v -e ' main$' -e ' (HEAD' -e ' (no branch'
+  git for-each-ref --format='%(objectname) %(refname)' refs/remotes/ | grep -v -e ' refs/remotes/origin/'
+} | while read -r h b; do
+  echo "$b ${h:0:7} ahead=$(git rev-list --count refs/remotes/origin/main.."$h") $(bash "<this skill>/scripts/worktrees.sh" "<scratch>" --safe "$h")"
 done
 ```
 
-When the loop runs from a worktree with no branch checked out, `git branch` adds a line for that worktree's `HEAD`. The line usually reads `(HEAD detached at <sha>)`. It reads `(no branch)` instead when the `HEAD` reflog does not record the detach, which is what `git worktree add --detach` leaves. It reads `(no branch, rebasing <branch>)` during a rebase and `(no branch, bisect started on <branch>)` during a bisect. The `^(HEAD` pattern misses all three, so the third pattern removes them.
+When the loop runs from a worktree with no branch checked out, `git branch` adds a line for that worktree's `HEAD`. The line usually reads `(HEAD detached at <sha>)`. It reads `(no branch)` instead when the `HEAD` reflog does not record the detach, which is what `git worktree add --detach` leaves. It reads `(no branch, rebasing <branch>)` during a rebase and `(no branch, bisect started on <branch>)` during a bisect. The pattern that looks for `(HEAD` misses all three, so the third pattern removes them.
 
 Write one `-e` per pattern rather than joining them with `\|`. macOS's `/usr/bin/grep` reads the `$` before `\|` as a literal character, so the joined form keeps `main` in the list, and `main` then reads as safe to delete.
 
