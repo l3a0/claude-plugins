@@ -265,11 +265,52 @@ check("SKILL.md's description and step 4, and review-round.md's step 1, point at
 fences = [(lang, textwrap.dedent(body)) for lang, body in re.findall(r"^ *```(\w+)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
 workflow, fault = [body for lang, body in fences if lang == "yaml"]
 commands = [re.sub(r" &&$", "", line) for lang, body in fences if lang == "bash" for line in body.splitlines()]
-uses = re.findall(r"uses: (.*)", workflow)
-check("the scratch workflow copies every action and scan input from the repository, so none can drift", uses[0] == "./.github/workflows/<the reusable build>" and len(uses) == 3 and all(u.startswith("<copy: ") for u in uses[1:]) and "<copy: every other input of the scan step, unchanged>" in workflow)
-check("the scratch workflow runs on its own branch, with read access and no secret", "  push:\n    branches: [claude/scratch-<issue>-scan]\n" in workflow and workflow.count("permissions:\n") == workflow.count("contents: read\n") == 2 and ": write" not in workflow and "secrets" not in workflow)
+# The whole template is pinned, so a typed-in pin, threshold, trigger, scope or secret fails here.
+TEMPLATE_WORKFLOW = """\
+name: Scratch scan for <issue>
+on:
+  push:
+    branches: [claude/scratch-<issue>-scan]
+permissions:
+  contents: read
+jobs:
+  image:
+    uses: ./.github/workflows/<the reusable build>
+    permissions:
+      contents: read
+  scan:
+    needs: image
+    runs-on: <copy: the scan workflow's runner>
+    timeout-minutes: <copy: the scan workflow's limit>
+    steps:
+      - uses: <copy: the download-artifact line and its commit, from a workflow that has one>
+        with:
+          name: <copy: the artifact the build saves the image as>
+      - run: docker load --input <copy: the file in that artifact>
+      - uses: <copy: the scan action's line and its commit, from the scan workflow>
+        with:
+          image: <copy: the tag the build gives the image>
+          <copy: every other input of the scan step, unchanged>
+"""
+check("the scratch workflow copies what can drift, runs on its own branch alone, and holds read access and no secret", workflow == TEMPLATE_WORKFLOW)
 check("scan-branch-image.md pushes and deletes the scratch branch alone, and forces nothing", [c for c in commands if c.startswith("git push")] == ["git push origin claude/scratch-<issue>-scan", "git push origin --delete claude/scratch-<issue>-scan"] and "git worktree add --no-track -b claude/scratch-<issue>-scan <scratch folder> origin/<pull request branch>" in commands and not any("--force" in c or " -f" in c for c in commands) and "git worktree remove <scratch folder> &&\ngit push origin --delete" in IMAGE)
-check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "never push a fork's commits" in IMAGE and "git diff --name-only origin/<pull request branch> HEAD" in commands and "Then run every check above again, push," in IMAGE)
+check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "git diff --no-renames --name-only origin/<pull request branch> HEAD" in commands and "Then run every check above again, push," in IMAGE)
+for stop in (
+    "must say `false`",
+    "never push a fork's commits",
+    "**The scratch branch starts nothing that publishes, deploys or reads a secret.**",
+    "Stop if one would start.",
+    "Name no secret in either job.",
+    "so stop, and neither force the push nor delete the branch",
+    "Run check 2 in the scratch worktree once more",
+    "never pass it `--force`",
+    "Leave out the `git push` line where no push from this worktree succeeded",
+    "any workflow those start through another one, such as by `workflow_run`",
+    "**The build publishes nothing.**",
+    "and stop if the scan cannot run without it",
+    "where the merge conflicts, after `git merge --abort`",
+):
+    check(f"scan-branch-image.md keeps its stop: {stop}", stop in IMAGE)
 
 check("SKILL.md's step 4 refuses a scratch run that built an older head", "It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
 

@@ -17,10 +17,10 @@ The scratch branch runs the pull request's code and workflows, and each merge in
 2. **The scratch branch adds its one workflow and nothing else.** This must print `.github/workflows/scratch-scan.yml` alone once that file is committed. Any other file means the run would not build the pull request's head.
 
    ```bash
-   git diff --name-only origin/<pull request branch> HEAD
+   git diff --no-renames --name-only origin/<pull request branch> HEAD
    ```
 
-3. **No other workflow acts on the push.** Read the `on:` block of each file in `.github/workflows/`, on the scratch branch and on the default branch, because GitHub reads some triggers from each. Stop if one that publishes, deploys or reads a secret would run when the scratch branch is created, pushed to or deleted, or on `workflow_run` after the scratch workflow.
+3. **The scratch branch starts nothing that publishes, deploys or reads a secret.** That covers its creation, each push and its deletion, and any workflow those start through another one, such as by `workflow_run`. Read every `on:` block in `.github/workflows/`, on the scratch branch and on the default branch, because GitHub reads some triggers from each. Stop if one would start.
 4. **The build publishes nothing.** Read every step of the reusable build that can run on a `push` event, which is the event it sees here.
 5. **The two scan steps match.** Only the `image` line may differ, and an input left out because it reads a secret.
 
@@ -92,7 +92,9 @@ git fetch origin
 git merge origin/<pull request branch>
 ```
 
-Then run every check above again, push, pick the run and update the link, as steps 3 to 5 say. If check 2 prints another file, either the pull request's branch was rewritten or a fix was committed on the scratch branch by mistake. Move any such fix to the pull request's branch, delete the scratch branch with the commands under [At handover](#at-handover), and start again at step 1.
+Then run every check above again, push, pick the run and update the link, as steps 3 to 5 say.
+
+Start again from step 1 where the merge conflicts, after `git merge --abort`, or where check 2 prints another file. First move any fix committed here by mistake to the pull request's branch, and delete the scratch branch as [At handover](#at-handover) says.
 
 ## Show that a check catches a fault
 
@@ -120,7 +122,7 @@ A check that runs a script from the repository needs the build's checkout step b
 
 ## At handover
 
-Run check 2 in the scratch worktree once more, because a commit made there by mistake goes with the branch. Then, in the pull request's checkout, delete the scratch worktree and the scratch branch. If `git worktree remove` refuses, run `git status` in the scratch worktree to see what it would lose, and never pass it `--force`.
+Run check 2 in the scratch worktree once more, because a commit made there by mistake goes with the branch. Then, in the pull request's checkout, delete the scratch worktree and the scratch branch. If `git worktree remove` refuses, run `git status` in the scratch worktree to see what it would lose, and never pass it `--force`. Leave out the `git push` line where no push from this worktree succeeded, because the branch on GitHub is then missing or another session's.
 
 ```bash
 git worktree remove <scratch folder> &&
