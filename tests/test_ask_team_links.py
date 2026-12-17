@@ -256,4 +256,10 @@ check("the verifier prompt asks whether a planned fix holds and what it breaks",
 check("the role prompt has a slot for the charter or its absence", "<The charter's path and commit, or: No `docs/team-charter.md`, so use your agent file's defaults.>" in blocks["role"] and "`docs/team-charter.md` and its commit, or that it has none" in SKILL)
 check("SKILL.md names the prompt template", "and the prompts for a round's lenses, roles and verifiers" in SKILL)
 
+IMAGE = (ROOT / "skills/ask-team/scan-branch-image.md").read_text()
+check("SKILL.md's description and step 4, and review-round.md's step 1, point at scan-branch-image.md", "scan-branch-image.md" in SKILL.split("---")[1] and "`scan-branch-image.md`" in SKILL.split("### 4. Verify")[1].split("### 5. ")[0] and "(scan-branch-image.md)" in ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0])
+check("scan-branch-image.md pins no action commit and no scan input, so neither can drift", not re.search(r"@[0-9a-f]{7,}|@v\d|severity-cutoff|only-fixed|fail-build", IMAGE))
+check("scan-branch-image.md pushes by name from a branch with no upstream", "git worktree add --no-track -b " in IMAGE and not re.search(r"^\s*git push *$", IMAGE, re.M) and "git push origin claude/scratch-<issue>-scan" in IMAGE)
+check("scan-branch-image.md gives the scratch workflow read access alone", re.search(r"permissions:\n\s+contents: read\n\s*jobs:", IMAGE) and ": write" not in IMAGE)
+
 sys.exit(1 if failures else 0)
