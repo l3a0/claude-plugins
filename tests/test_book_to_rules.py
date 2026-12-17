@@ -183,6 +183,23 @@ with tempfile.TemporaryDirectory() as d:
     check('split refuses a repeated start', code != 0 and 'book order' in err)
     code, out, _ = run('pg.py', os.path.join(parts, '1-ch1.txt'), '3:margin quote the owner')
     check('a part file is itself checkable', code == 0)
+    # The book's text can be the output of any part. A hard link shows on Linux what a change of case shows on macOS.
+    home = os.path.join(d, 'same_folder')
+    os.mkdir(home)
+    book, other = os.path.join(home, 'book_pages.txt'), os.path.join(home, 'second_name.txt')
+    shutil.copy(pages, book)
+    os.link(book, other)
+    for part, kind in (('book_pages', 'its own name'), ('second_name', 'a hard link'), ('BOOK_PAGES', 'a change of case')):
+        if not os.path.exists(os.path.join(home, part + '.txt')):
+            print(f'skip split on {kind}: this filesystem respects case')
+            continue
+        code, out, err = run('split_parts.py', book, home, '1-first=1', part + '=4')
+        check(f'split refuses a part that would replace the book text under {kind}, before it writes any part',
+              code != 0 and 'refusing to write' in err and open(book, encoding='utf-8').read() == PAGES
+              and not os.path.exists(os.path.join(home, '1-first.txt')))
+        shutil.copy(pages, book)
+        if os.path.exists(os.path.join(home, '1-first.txt')):
+            os.unlink(os.path.join(home, '1-first.txt'))
 
     hl = write('hl.json', json.dumps({'highlights': [
         {'loc': '10', 'text': 'Chapter one opens with a claim about one writer per fact', 'note': 'keep'},
@@ -204,6 +221,35 @@ with tempfile.TemporaryDirectory() as d:
     check('hlmap flags a match that breaks location order, and not two highlights at one location on two pages',
           rows[7].get('check') == 'out of location order' and '1 out of location order' in out
           and not any(h.get('check') for h in rows[:7]))
+    with open(out_json, 'rb') as f:
+        earlier = f.read()
+    with open(out_json, 'ab') as f:
+        f.write(b' ')
+    code, out, err = run('hlmap.py', pages, hl, out_json)
+    with open(out_json, 'rb') as f:
+        check('hlmap refuses to replace an existing output without --force', code != 0 and 'pass --force' in err
+              and f.read() == earlier + b' ')
+    code, out, err = run('hlmap.py', pages, hl, out_json, '--force')
+    with open(out_json, 'rb') as f:
+        check('hlmap replaces an existing output with --force', code == 0 and f.read() == earlier)
+    code, out, err = run('hlmap.py', pages, hl, hl, '--force')
+    check('hlmap refuses to write over its input even with --force', code != 0 and 'overwrite' in err)
+    # A 300-byte limit on every file makes the write fail part way, as a full disk would.
+    small = ("import resource, runpy, sys\nresource.setrlimit(resource.RLIMIT_FSIZE, (300, 300))\n"
+             "sys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+    for script, args, kept_path in (('hlmap.py', [pages, hl, out_json, '--force'], out_json),
+                                    ('split_parts.py', [pages, parts, '1-ch1=1', '2-ch2=4'],
+                                     os.path.join(parts, '1-ch1.txt'))):
+        with open(kept_path, 'rb') as f:
+            before = f.read()
+        names = os.listdir(os.path.dirname(kept_path))
+        r = subprocess.run([sys.executable, '-I', '-c', small, os.path.join(SCRIPTS, script), *args],
+                           capture_output=True, text=True)
+        with open(kept_path, 'rb') as f:
+            check(f'{script} exits non-zero on a failed write and keeps the earlier output', r.returncode != 0
+                  and 'File too large' in r.stderr and f.read() == before)
+        check(f'{script} leaves no temporary file after a failed write',
+              sorted(os.listdir(os.path.dirname(kept_path))) == sorted(names))
     code, out, err = run('hlmap.py', pages, hl, hl)
     check('hlmap refuses to write over its input', code != 0 and 'overwrite' in err)
     # A hard link and a symlink are second names for one file on every filesystem, so they show on Linux what a change
@@ -227,7 +273,8 @@ with tempfile.TemporaryDirectory() as d:
                 ('stops on a disk error while comparing the output with', os.link, ['-c', disk_error, link],
                  'injected disk error')):
             make(path, link)
-            r = subprocess.run([sys.executable, '-I', *wrap, script, pages, hl, link], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, '-I', *wrap, script, pages, hl, link, '--force'], capture_output=True,
+                               text=True)
             with open(path, 'rb') as f:
                 kept = f.read() == before
             check(f'hlmap {kind} its {name}', r.returncode != 0 and want in r.stderr and kept)
@@ -236,9 +283,19 @@ with tempfile.TemporaryDirectory() as d:
                 f.write(before)
     code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, os.path.join(d, '.', 'missing.txt'))
     check('hlmap refuses an output named as an input that does not exist yet', code != 0 and 'overwrite' in err)
-    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json, '--force')
     check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
           and 'missing.txt' in err)
+
+    # safe_output.py ships in two skills, and diagram_words.py carries same_file alone, so nothing else keeps them level.
+    skills = os.path.join(HERE, '..', 'skills')
+    with open(os.path.join(SCRIPTS, 'safe_output.py'), encoding='utf-8') as f, \
+            open(os.path.join(skills, 'kindle-highlights', 'scripts', 'safe_output.py'), encoding='utf-8') as g, \
+            open(os.path.join(skills, 'ask-team', 'scripts', 'diagram_words.py'), encoding='utf-8') as h:
+        ours, theirs, diagram = f.read(), g.read(), h.read()
+    check("the two skills' copies of safe_output.py are the same", ours == theirs)
+    helper = ours[ours.index('def same_file'):ours.index('def write_text')]
+    check('diagram_words.py carries the same same_file', helper in diagram)
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')

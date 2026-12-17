@@ -12,11 +12,15 @@ Usage:
   row has text=null, hidden=true) the value is the FULL text.
 
 Fill EDITION / PUBLISHER / YEAR below, or pass the flags, for a complete citation (not on the notebook page).
-Re-run any time; it's deterministic.
+Re-run any time; it's deterministic. It refuses to write over an input, and a write that fails leaves the earlier
+notes as they were.
 """
 import json
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import same_file, write_text  # noqa: E402
 
 EDITION = ""    # e.g. "2nd ed."
 PUBLISHER = ""  # e.g. "McGraw-Hill"
@@ -44,6 +48,9 @@ def main():
         sys.exit(__doc__)
     src, out = argv[0], argv[1]
     comp_path = argv[2] if len(argv) > 2 else None
+
+    if any(same_file(out, p) for p in (src, comp_path) if p):
+        sys.exit(f'refusing to write {out} over an input')
 
     payload = json.load(open(src))
     book = payload.get("book", {})
@@ -127,7 +134,7 @@ def main():
 
     content = "\n".join(L).rstrip() + "\n"
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    open(out, "w").write(content)
+    write_text(out, content)
     print(f"wrote {out}")
     print(f"total={n} truncated={n_trunc} hidden={n_hidden} recovered={n_rec} pending={n_pending}")
 

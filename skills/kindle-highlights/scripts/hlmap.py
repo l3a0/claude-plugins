@@ -30,7 +30,8 @@ the row takes the first and lists the rest under "also".
 
 Writes highlights_pages.json, one {loc, page, text, note, truncated, hidden} per highlight in location order,
 with page "?" where none matched. It refuses to write over an input, and over an existing output unless --force
-is given, since a run's notes may cite the pages an earlier output gave. Prints the match count, every
+is given, since a run's notes may cite the pages an earlier output gave. A write that fails leaves the earlier
+output as it was. Prints the match count, every
 unmatched highlight and every one still ambiguous.
 """
 import bisect
@@ -39,21 +40,14 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import same_file, write_text  # noqa: E402
+
 HEADER = re.compile(r'(?m)^===== (.*?) \| (.*?) =====\n')
 
 
 def norm(s):
     return re.sub(r'[^a-z0-9]', '', s.lower())
-
-
-def same_file(a, b):
-    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
-    the disk stops the script, because it does not show that the file is absent."""
-    try:
-        return os.path.samefile(a, b)
-    except FileNotFoundError:
-        return os.path.realpath(a) == os.path.realpath(b)
 
 
 def candidates(text, starts, n):
@@ -122,8 +116,7 @@ def main(pages_path, highlights_path, out_path='highlights_pages.json', force=Fa
             row['also'] = [labels[p] for p in c[1:]]
             ambiguous.append(row)
         out.append(row)
-    with open(out_path, 'w', encoding='utf-8') as f:
-        json.dump(out, f, indent=1, ensure_ascii=False)
+    write_text(out_path, json.dumps(out, indent=1, ensure_ascii=False))
     print(f'mapped {len(out) - len(missed)} of {len(out)} -> {out_path} '
           f'({len(in_margin)} only in margin text, {resolved} found on several pages and settled by location order, '
           f'{len(ambiguous)} still ambiguous)')

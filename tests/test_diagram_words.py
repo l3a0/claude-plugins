@@ -780,6 +780,22 @@ with tempfile.TemporaryDirectory() as root:
     code, out = run('page', repo, page)
     check('page refuses a folder that holds anything else', code == 2 and 'holds other files' in out)
     os.remove(os.path.join(folder, 'brief.md'))
+    # A Markdown file alone in its folder passes the check above, so only comparing the output with what is read saves it.
+    os.mkdir(os.path.join(repo, 'alone'))
+    lone = os.path.join(repo, 'alone', 'd.md')
+    with open(lone, 'w') as f:
+        f.write('```mermaid\nflowchart TD\n    a --> b\n```\n')
+    os.link(lone, os.path.join(folder, 'linked.html'))
+    os.remove(page)
+    for name, target in (('by name', lone), ('through a hard link', os.path.join(folder, 'linked.html'))):
+        code, out = run('page', repo, target)
+        with open(lone) as f:
+            check(f'page refuses to write over a Markdown file it reads, {name}', code == 2
+                  and 'refusing to write' in out and 'a --> b' in f.read(200) and os.path.getsize(lone) < 200)
+        with open(lone, 'w') as f:
+            f.write('```mermaid\nflowchart TD\n    a --> b\n```\n')
+    os.remove(os.path.join(folder, 'linked.html'))
+    shutil.rmtree(os.path.join(repo, 'alone'))
     code, out = run('page', setup(root, 'empty', 'no diagrams\n'), page)
     check('page with no block stops', code == 2 and 'no Mermaid block' in out)
 

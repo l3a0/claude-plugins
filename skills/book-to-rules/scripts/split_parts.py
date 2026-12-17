@@ -6,13 +6,15 @@
 Each NAME=KEY starts a part at the block KEY names (a printed page, front2 or loc487), and the part runs to the
 next start. The last part runs to the end of the text. Blocks before the first start are left out and counted, so
 front matter a reader should see needs a start of its own. Each part keeps its block headers, so a reader cites
-from them. The word count per part is printed to balance the readers' loads.
+from them. The word count per part is printed to balance the readers' loads. A part whose file would be the book's
+text itself is refused before any part is written.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from booktext import find, header, load  # noqa: E402
+from safe_output import same_file, write_text  # noqa: E402
 
 
 def main(argv):
@@ -28,15 +30,17 @@ def main(argv):
         starts.append((span[0], name))
     if [i for i, _ in starts] != sorted(i for i, _ in starts) or len({i for i, _ in starts}) < len(starts):
         sys.exit('part starts must be in book order with no repeats')
+    paths = [os.path.join(out, f'{name}.txt') for _, name in starts]
+    for path in paths:
+        if same_file(path, argv[0]):
+            sys.exit(f'refusing to write {path} over the book text it is split from')
     os.makedirs(out, exist_ok=True)
     if starts[0][0]:
         print(f'left out {starts[0][0]} blocks before {starts[0][1]}')
     for n, (i, name) in enumerate(starts):
         end = starts[n + 1][0] if n + 1 < len(starts) else len(blocks)
         part = blocks[i:end]
-        with open(os.path.join(out, f'{name}.txt'), 'w', encoding='utf-8') as f:
-            for b in part:
-                f.write(header(b.source, b.label) + b.text)
+        write_text(paths[n], ''.join(header(b.source, b.label) + b.text for b in part))
         words = sum(len(b.text.split()) for b in part)
         print(f'{name}: {part[0].cite()} to {part[-1].cite()}, {len(part)} blocks, {words} words')
 
