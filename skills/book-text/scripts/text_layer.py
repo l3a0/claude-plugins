@@ -3,8 +3,8 @@
 
     python3 text_layer.py BOOK.pdf RUN_DIR [--offset N] [--drop REGEX ...] [--part NAME:FIRST-LAST ...]
 
-Runs `pdftotext -enc UTF-8` into RUN_DIR/book.txt and splits it into pages at the form feeds pdftotext writes
-after every page. Without --offset, the offset comes from the page numbers in each page's first and last lines.
+Runs `pdftotext -enc UTF-8`, writes its text to RUN_DIR/book.txt and splits it into pages at the form feeds pdftotext
+writes after every page. Without --offset, the offset comes from the page numbers in each page's first and last lines.
 Each --drop removes every line that matches it, such as a watermark repeated across pages, and the script prints
 each distinct line it dropped with the pages it came from. Writes RUN_DIR/book_pages.txt and RUN_DIR/parts/NAME.txt.
 It also prints every line that is left on two or more pages and carries a web address, because a download site's
@@ -14,6 +14,7 @@ import argparse, collections, pathlib, re, subprocess, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import booktext  # noqa: E402
+from safe_output import write_text  # noqa: E402
 
 WEB = re.compile(r'www\.|https?://|\.(com|org|net)\b', re.I)
 
@@ -36,8 +37,11 @@ def main(argv=None):
 
     run = booktext.run_dir(a.run_dir)
     pdf = pathlib.Path(a.pdf).resolve()  # an absolute path cannot be read as a pdftotext option
-    subprocess.run(['pdftotext', '-enc', 'UTF-8', str(pdf), str(run / 'book.txt')], check=True)
-    pages = split_pages((run / 'book.txt').read_text(encoding='utf-8'))
+    # pdftotext exits 0 even when its own write fails, so its text comes through a pipe and Python writes it.
+    text = subprocess.run(['pdftotext', '-enc', 'UTF-8', str(pdf), '-'], stdout=subprocess.PIPE, encoding='utf-8',
+                          check=True).stdout
+    write_text(run / 'book.txt', text)
+    pages = split_pages(text)
 
     drops = [re.compile(d) for d in a.drop]
     dropped = collections.defaultdict(list)

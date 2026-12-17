@@ -6,7 +6,7 @@
 The fixture is invented text in every header form booktext.py reads, printed pages and Kindle screens, so it holds
 no book text and runs on the Linux CI runner. fine_merge.py runs on invented paragraphs in throwaway repositories.
 """
-import json, os, shutil, stat, subprocess, sys, tempfile
+import glob, json, os, shutil, stat, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPTS = os.path.join(HERE, '..', 'skills', 'book-to-rules', 'scripts')
@@ -322,11 +322,13 @@ with tempfile.TemporaryDirectory() as d:
     check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
           and 'missing.txt' in err)
 
-    # safe_output.py ships in two skills, and nothing else keeps the copies level.
-    skills = os.path.join(HERE, '..', 'skills')
-    with open(os.path.join(SCRIPTS, 'safe_output.py'), encoding='utf-8') as f, \
-            open(os.path.join(skills, 'kindle-highlights', 'scripts', 'safe_output.py'), encoding='utf-8') as g:
-        check("the two skills' copies of safe_output.py are the same", f.read() == g.read())
+    # safe_output.py ships in four skills, and nothing else keeps the copies level.
+    copies = {}
+    for path in glob.glob(os.path.join(HERE, '..', 'skills', '*', 'scripts', 'safe_output.py')):
+        with open(path, encoding='utf-8') as f:
+            copies[os.path.basename(os.path.dirname(os.path.dirname(path)))] = f.read()
+    check("the four skills' copies of safe_output.py are the same", len(set(copies.values())) == 1
+          and set(copies) == {'ask-team', 'book-text', 'book-to-rules', 'kindle-highlights'})
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')

@@ -100,7 +100,8 @@ check('split_pages drops only the empty piece after the final form feed',
 
 def write_pdf(path, pages):
     """Write a PDF with one Helvetica text line per entry in each page's list, top to bottom."""
-    objs = [None, '<< /Type /Catalog /Pages 2 0 R >>', None, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    objs = [None, '<< /Type /Catalog /Pages 2 0 R >>', None, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+            '/Encoding /WinAnsiEncoding >>']
     kids = []
     for lines in pages:
         esc = [ln.replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)') for ln in lines]
@@ -129,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         book = [['A Made-Up Book'], ['Contents']]
         for printed in range(1, 6):
-            book.append([str(printed), f'Chapter text on printed page {printed}.', 'A plain closing line.'])
+            book.append([str(printed), f'Chapter text on printed page {printed}, invent\u00e9.', 'A plain closing line.'])
         book[3].append(MARK)
         book[5].append(MARK)
         book[4] += ['see www.once.org', 'and www.twice.org', 'again www.twice.org']  # on one page each
@@ -152,7 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('the watermark is gone', MARK not in text)
         got = booktext.read_book(tmp / 'run' / 'book_pages.txt')
         check('read_book keys pages by printed number', sorted(got) == [1, 2, 3, 4, 5])
-        check('read_book keeps the page text', 'printed page 4.' in got[4] and 'printed page 5' not in got[4])
+        check('read_book keeps the page text', 'printed page 4, invent\u00e9.' in got[4] and 'printed page 5' not in got[4])
         first = (tmp / 'run' / 'parts' / 'first.txt').read_text(encoding='utf-8')
         check('a part holds exactly its printed range', first.count('=====\n') == 2 and '| p. 3 ' not in first)
         code, out = run(text_layer.main, [str(tmp / 'book.pdf'), str(tmp / 'run2'), '--offset', '1'])
@@ -171,6 +172,108 @@ with tempfile.TemporaryDirectory() as tmp:
         write_pdf(tmp / 'bare.pdf', [['no numbers'], ['anywhere here']])
         code, _ = run(text_layer.main, [str(tmp / 'bare.pdf'), str(tmp / 'run3')])
         check('text_layer stops when no page carries a number', code not in (0, None))
+
+
+# --- a write that fails --------------------------------------------------------------------------------------------
+
+# Runs a script with a limit in bytes on every file it writes, so a longer write fails part way. Python ignores the
+# signal the limit sends, so the write raises OSError instead. The word "part" sets the limit at the first part, which
+# is never larger than book_pages.txt, so no limit on the whole run fails a part alone.
+SMALL_FILES = f"""import resource, runpy, sys
+sys.path.insert(0, {str(SCRIPTS)!r})
+import booktext
+limit, when = int(sys.argv[1]), sys.argv[2]
+set_limit = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+printed_page = booktext.printed_page
+def at_the_first_part(block):
+    set_limit()
+    return printed_page(block)
+if when == 'part':
+    booktext.printed_page = at_the_first_part
+else:
+    set_limit()
+sys.argv = sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+def check_failed_write(script, args, run_dir, changed, limit, when='run'):
+    """Run script over earlier outputs with a write that fails part way. Only the outputs in changed may differ."""
+    files = lambda: {p.relative_to(run_dir).as_posix(): p.read_bytes() for p in run_dir.rglob('*') if p.is_file()}
+    before = files()
+    r = subprocess.run([sys.executable, '-I', '-c', SMALL_FILES, str(limit), when, str(SCRIPTS / script),
+                        *map(str, args)], capture_output=True, text=True)
+    after = files()
+    what = 'a part' if when == 'part' else 'the first output'
+    check(f'{script} exits non-zero when the write of {what} fails part way',
+          r.returncode != 0 and 'File too large' in r.stderr)
+    check(f'{script} keeps every earlier output that write had not replaced, and leaves no temporary file',
+          after.keys() == before.keys() and {k for k in before if after[k] != before[k]} == changed)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    (tmp / 'pages').mkdir()
+    (tmp / 'ocr').mkdir()
+    for n in (1, 2):
+        (tmp / 'pages' / f'p-{n:03d}-000.png').write_bytes(b'')
+        (tmp / 'ocr' / f'p-{n:03d}-000_body.ocr.tsv').write_text(f'0.1\t0.3\tInvented text of page {n}.\n')
+    args = [str(tmp / 'pages'), str(tmp / 'ocr'), str(tmp / 'run'), '--offset', '0']
+    code, _ = run(stitch.main, args + ['--part', 'all:1-2', '--part', 'old:1-1'])
+    check('stitch writes the outputs the next checks try to replace', code == 0)
+    for name in ('book_pages.txt', 'parts/all.txt', 'parts/old.txt'):
+        (tmp / 'run' / name).write_text('an earlier run ' * 20)
+    check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', set(), 50)
+    check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', {'book_pages.txt'}, 50, 'part')
+    code, _ = run(stitch.main, args + ['--part', 'ALL:1-2'])
+    parts = tmp / 'run' / 'parts'
+    names = [p.name for p in parts.iterdir()]
+    check('a rerun leaves one part where an earlier name differs only in case, and it holds the new text', code == 0
+          and [n.lower() for n in names] == ['all.txt'] and 'page 2' in (parts / names[0]).read_text())
+    # Where the disk respects case, ALL.txt and all.txt are two files, so a stand-in for same_file calls them one.
+    (parts / names[0]).rename(parts / 'all.txt')
+    same_file, booktext.same_file = booktext.same_file, lambda a, b: a.name.lower() == b.name.lower()
+    code, _ = run(stitch.main, args + ['--part', 'ALL:1-2'])
+    booktext.same_file = same_file
+    check('a rerun keeps an earlier part that same_file says it has just written',
+          code == 0 and (parts / 'all.txt').exists())
+
+    (tmp / 'run' / 'book.txt').write_text('the whole text')
+    (parts / 'notes.md').write_text('typed by hand')
+    (parts / 'deeper').mkdir()
+    (parts / 'deeper' / 'old.txt').write_text('typed by hand')
+    code, _ = run(stitch.main, args + ['--part', 'a:1-1'])
+    check('a rerun removes only the .txt files directly in parts',
+          code == 0 and (tmp / 'run' / 'book.txt').exists() and (tmp / 'run' / 'book_pages.txt').exists()
+          and sorted(p.name for p in parts.iterdir()) == ['a.txt', 'deeper', 'notes.md']
+          and (parts / 'deeper' / 'old.txt').exists())
+
+    (tmp / 'mine.txt').write_text('typed by hand')
+    (parts / 'a.txt').unlink()
+    (parts / 'a.txt').symlink_to(tmp / 'mine.txt')
+    (parts / 'b.txt').symlink_to('a.txt')
+    (parts / 'stale.txt').symlink_to('b.txt')
+    (parts / 'loop.txt').symlink_to('loop.txt')
+    (parts / 'c.txt').symlink_to(tmp / 'missing.txt')
+    code, _ = run(stitch.main, args + ['--part', 'a:1-1', '--part', 'b:2-2', '--part', 'c:1-2'])
+    check('a rerun writes nothing through a part that is a symlink', code == 0
+          and (tmp / 'mine.txt').read_text() == 'typed by hand' and not (tmp / 'missing.txt').exists())
+    check('a part that was a symlink to another part holds its own pages',
+          'page 1' in (parts / 'a.txt').read_text() and 'page 2' in (parts / 'b.txt').read_text()
+          and 'page 2' not in (parts / 'a.txt').read_text())
+    check('a rerun removes a symlink it did not write, even one to a part it wrote or to itself',
+          sorted(p.name for p in parts.glob('*.txt')) == ['a.txt', 'b.txt', 'c.txt'])
+    if shutil.which('pdftotext'):
+        write_pdf(tmp / 'book.pdf', [['1', 'Invented text. ' * 5]])
+        (tmp / 'run' / 'book.txt').write_text('an earlier run ' * 20)
+        check_failed_write('text_layer.py', [tmp / 'book.pdf', tmp / 'run'], tmp / 'run', set(), 50)
+        (tmp / 'junk.pdf').write_text('not a PDF')
+        r = subprocess.run([sys.executable, str(SCRIPTS / 'text_layer.py'), str(tmp / 'junk.pdf'), str(tmp / 'run')],
+                           capture_output=True, text=True)
+        check('text_layer exits non-zero when pdftotext fails, and keeps the earlier book.txt', r.returncode != 0
+              and (tmp / 'run' / 'book.txt').read_text() == 'an earlier run ' * 20)
+    else:
+        skip('a failed write of book.txt', 'pdftotext is not installed')
 
 
 # --- the citation checker ------------------------------------------------------------------------------------------

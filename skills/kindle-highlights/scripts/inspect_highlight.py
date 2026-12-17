@@ -24,7 +24,7 @@ def main(locs):
             print('NOTEBOOK PREFIX TAIL:', '…' + h['text'][-260:])
         parts = agg.get(tok, [])
         for p in parts:
-            meta = json.load(open(os.path.join(PAGES, p['cap'] + '.json')))
+            meta = json.load(open(os.path.join(PAGES, p['cap'] + '.json'), encoding='utf-8'))
             rects = [r for r in meta['rects'] if r['tok'] == tok]
             small = [r for r in rects if r['hcss'] <= 45]
             big = [r for r in rects if r['hcss'] > 45]

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py and the skill's JavaScript.
+"""Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
+align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails.
 
 The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
 
@@ -17,6 +18,7 @@ import json
 import os
 import pathlib
 import re
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -51,25 +53,59 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 
 # Runs a script with a limit in bytes on every file it writes, so a longer write fails part way. Python ignores the
-# signal the limit sends, so the write raises OSError instead.
-SMALL_FILES = """import resource, runpy, sys
+# signal the limit sends, so the write raises OSError instead. The script's folder goes on the path, as it does when
+# Python runs a script itself.
+SMALL_FILES = """import os, resource, runpy, sys
 resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
 sys.argv = sys.argv[2:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+# Runs a script with ASCII as the encoding of what it prints, and of every open() and every program's output that is read
+# as text and names none. It stands in for every locale that is not UTF-8, because ASCII stops on any character such a
+# locale would garble. The defaults are changed here, because a locale of that kind need not be installed.
+ASCII_LOCALE = """import builtins, os, runpy, subprocess, sys
+real = open
+def ascii_open(file, mode='r', buffering=-1, encoding=None, *args, **kwargs):
+    return real(file, mode, buffering, encoding or (None if 'b' in mode else 'ascii'), *args, **kwargs)
+builtins.open = ascii_open
+class Popen(subprocess.Popen):
+    def __init__(self, *args, text=None, encoding=None, **kwargs):
+        super().__init__(*args, encoding=encoding or ('ascii' if text else None), **kwargs)
+subprocess.Popen = Popen
+sys.stdout.reconfigure(encoding='ascii', errors='strict')
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
 def check_failed_write(script, d, args, out, limit=300):
     """Run script over an earlier output with a write that fails part way, and check that the earlier output stays."""
-    earlier, names = '# Earlier — Kindle Highlights\n' * 40, set(os.listdir(d))
+    folder = (d / out).parent
+    earlier, names = '# Earlier — Kindle Highlights\n' * 40, set(os.listdir(folder))
     (d / out).write_text(earlier)
     r = run('-c', SMALL_FILES, limit, SCRIPTS / script, *args, cwd=d)
     check(f'{script} exits non-zero on a write to {out} that failed part way', r.returncode != 0 and 'File too large' in
           r.stdout + r.stderr, f'exit {r.returncode}: {r.stderr or r.stdout}')
     check(f'{script} keeps the earlier {out} when a write fails', (d / out).read_text() == earlier,
           f'{(d / out).stat().st_size} bytes left')
-    check(f'{script} leaves no temporary file when a write to {out} fails', set(os.listdir(d)) <= names | {out},
-          set(os.listdir(d)) - names)
+    check(f'{script} leaves no temporary file when a write to {out} fails',
+          set(os.listdir(folder)) <= names | {(d / out).name}, set(os.listdir(folder)) - names)
+
+
+def check_cut_short(script, d, args, out):
+    """Run script once to learn the size of its output, then check a write that stops 10 bytes short of it.
+
+    Only the last bytes of such a write fail, and they leave Python's buffer when the file closes. So a script that
+    never closes the file reports the error too late to change its exit code.
+    """
+    r = run('-c', SMALL_FILES, 1 << 30, SCRIPTS / script, *args, cwd=d)
+    size = (d / out).stat().st_size if (d / out).exists() else 0
+    check(f'{script} writes {out}', r.returncode == 0 and size > 10, r.stderr or r.stdout)
+    check_failed_write(script, d, args, out, limit=max(size - 10, 0))
 
 
 def check_inputs_kept(script, d, inputs):
@@ -393,6 +429,163 @@ def test_write_text(d):
     check('write_text writes straight to a pipe', r.stdout == 'to the pipe', r.stderr)
 
 
+def test_align_extents(d):
+    highlights = [{'loc': n, 'text': f'{n} ' + 'invented words ' * 40, 'truncated': False, 'hidden': False}
+                  for n in range(100, 140)]
+    (d / 'hl.json').write_text(json.dumps({'book': {'title': 'A title'}, 'highlights': highlights}))
+    db = sqlite3.connect(d / 'app.db')
+    db.execute('create table server_view (annotation_id, serialized_payload, dataset_id)')
+    for h in highlights:
+        start = h['loc'] * 1000
+        db.execute('insert into server_view values (?, ?, ?)', (str(h['loc']), json.dumps(
+            {'type': 'HIGHLIGHT', 'start_position': {'shortPosition': start},
+             'end_position': {'shortPosition': start + len(h['text']) - 1}}), 'B000TEST03'))
+    db.commit()
+    db.close()
+    # The script copies the database before it writes, so the output must be the larger file for the limit to reach it.
+    check_cut_short('align_extents.py', d, ['B000TEST03', '--highlights', 'hl.json', '--db', 'app.db'], 'aligned.json')
+
+
+WORDS = 'invent\u00e9\u2019s word'  # what the stand-in OCR program reads, with two characters outside ASCII
+
+
+def fake_vision(d):
+    """Put stand-ins for the two compiled Swift programs in the run directory, so no check needs swiftc or Vision.
+
+    Each prints one made-up line, and exits 0 even when that write fails, as Swift's print does.
+    """
+    (d / 'bin').mkdir()
+    (d / 'pages').mkdir()
+    ocr = {'text': WORDS, 'x0': 0.1, 'x1': 0.4, 'y0': 0.1, 'y1': 0.12, 'words': [
+        {'t': t, 'x0': x, 'x1': x + 0.1, 'y0': 0.1, 'y1': 0.12} for t, x in zip(WORDS.split(), (0.1, 0.25))]}
+    crop = {'x0': 0, 'y0': 0, 'w': 100, 'h': 100, 'W': 100, 'H': 100}
+    for name, out in (('ocr_words', ocr), ('crop', crop)):
+        (d / 'bin' / name).write_text(f"#!/bin/sh\ntrap '' XFSZ\necho '{json.dumps(out, ensure_ascii=False)}'\nexit 0\n",
+                                      encoding='utf-8')
+        (d / 'bin' / name).chmod(0o755)
+    (d / 'pages' / 's000.png').write_bytes(b'')
+    (d / 'pages' / 's000.json').write_text(json.dumps({'label': 'Page 1', 'rects': [
+        {'tok': '10/23', 'x': 0.08, 'y': 0.09, 'w': 0.34, 'h': 0.04, 'hcss': 20}]}))
+
+
+def test_cutter(d):
+    fake_vision(d)
+    check_cut_short('cutter.py', d, ['s000'], 'pages/s000.cut.json')
+    one = f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport cutter\n'
+    for call, out in (("cutter.recut('s000', '10/23')", 'recut_s000_10-23.json'),
+                      ("cutter.ocr('s000')", 's000.ocr.jsonl')):
+        # A later run reads both files instead of repeating the OCR, so a failed write must leave none behind.
+        (d / 'pages' / out).unlink(missing_ok=True)
+        (d / 'one.py').write_text(one + call)
+        names = set(os.listdir(d / 'pages'))
+        r = run('-c', SMALL_FILES, 20, d / 'one.py', cwd=d)
+        check(f'cutter exits non-zero on a write to {out} that failed part way', r.returncode != 0
+              and 'File too large' in r.stderr, f'exit {r.returncode}: {r.stderr}')
+        check(f'cutter leaves no part of {out} when a write fails', set(os.listdir(d / 'pages')) == names,
+              set(os.listdir(d / 'pages')) - names)
+        r = run(d / 'one.py', cwd=d)
+        check(f'cutter writes {out} on the next run', r.returncode == 0 and WORDS in
+              (d / 'pages' / out).read_text(encoding='utf-8'), r.stderr)
+    (d / 'pages' / 's000.ocr.jsonl').unlink()
+    (d / 'bin' / 'ocr_words').write_text('#!/bin/sh\necho "{}"\nexit 3\n')
+    r = run(d / 'one.py', cwd=d)
+    check('cutter exits non-zero when the OCR program fails, and leaves none of its rows', r.returncode != 0
+          and 'CalledProcessError' in r.stderr and not (d / 'pages' / 's000.ocr.jsonl').exists(), r.stderr)
+
+
+def test_assemble(d):
+    fake_vision(d)
+    (d / 'aligned.json').write_text(json.dumps({'highlights': [
+        {'loc': 5, 'start': 10, 'end': 23, 'extent': 14, 'text': '', 'truncated': False, 'hidden': True},
+        {'loc': 6, 'start': 30, 'end': 43, 'extent': 14, 'text': '', 'truncated': False, 'hidden': True}]}))
+    # A long override makes completions.json larger than the capture files the script writes before it.
+    (d / 'overrides.json').write_text(json.dumps({'6': 'typed by hand ' * 100}))
+    check_cut_short('assemble.py', d, ['--write'], 'completions.json')
+
+
+def test_stitch(d):
+    fake_vision(d)
+    check_cut_short('stitch.py', d, [], 'text/s000.txt')
+    check_cut_short('stitch.py', d, [], 'book.txt')
+
+
+def test_ascii_locale(d):
+    """Every output is UTF-8, so a script that took what it reads in the locale's encoding would garble it or stop."""
+    fake_vision(d)
+    utf8 = lambda name, value: (d / name).write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+    in_ascii = lambda script, *args: run('-c', ASCII_LOCALE, d / script if script == 'one.py' else SCRIPTS / script,
+                                         *args, cwd=d)
+    printed = ascii(WORDS)[1:-1]  # how a script prints the words where the terminal holds only ASCII
+    book = {'title': f'A title of {WORDS}', 'asin': 'B000TEST04'}
+    row = {'color': 'yellow', 'note': None, 'truncated': False}
+    highlights = [dict(row, loc=5, text='', hidden=True), dict(row, loc=6, text=WORDS, hidden=False),
+                  dict(row, loc=7, text='', hidden=True)]
+    utf8('pages/B000TEST04_highlights.json', {'book': book, 'highlights': highlights})
+    utf8('overrides.json', {'7': f'typed {WORDS}'})
+    utf8('fixes.json', [['no such text', WORDS]])
+    utf8('loc_fixes.json', {'7': [['typed', f'fixed {WORDS}'], [f'no such {WORDS}', 'x']]})
+    utf8('pages/s000.json', dict(json.loads((d / 'pages' / 's000.json').read_text()), label=f'Page {WORDS}'))
+    db = sqlite3.connect(d / 'app.db')
+    db.execute('create table server_view (annotation_id, serialized_payload, dataset_id)')
+    for n, (start, end) in enumerate(((10, 23), (30, 43), (50, 63))):
+        db.execute('insert into server_view values (?, ?, ?)', (str(n), json.dumps({
+            'type': 'HIGHLIGHT', 'start_position': {'shortPosition': start}, 'end_position': {'shortPosition': end}}),
+            'B000TEST04'))
+    db.commit()
+    db.close()
+
+    def holds_words(name, r, *outs):
+        for out in outs:
+            text = (d / out).read_text(encoding='utf-8') if (d / out).exists() else ''
+            check(f'{name} writes the same {out} under an ASCII locale', r.returncode == 0 and WORDS in text,
+                  r.stderr or text)
+
+    def one(code):
+        (d / 'one.py').write_text(f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n{code}')
+        return in_ascii('one.py')
+
+    (d / 'words').write_text('word\n')
+    os.environ['KINDLE_DICT'] = str(d / 'words')  # the word list assemble and qa_words read
+    holds_words('align_extents.py', in_ascii('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
+    again = one("import cutter\nfor _ in range(2):\n    print(ascii(cutter.recut('s000', '10/23')['lines']))\n")
+    holds_words('cutter.recut', again, 'pages/recut_s000_10-23.json')
+    check('cutter.recut reads its saved rows as UTF-8', again.stdout == f'{ascii([WORDS])}\n' * 2, again.stdout)
+    holds_words('cutter.py', in_ascii('cutter.py', 's000'), 'pages/s000.cut.json')
+    holds_words('stitch.py', in_ascii('stitch.py'), 'text/s000.txt', 'book.txt')
+    check('stitch.py writes the page label as UTF-8', f'Page {WORDS}' in (d / 'book.txt').read_text(encoding='utf-8'))
+    holds_words('assemble.py', in_ascii('assemble.py', '--write'), 'completions.json')
+    r = in_ascii('finalize.py', 'notes.md')
+    holds_words('finalize.py', r, 'completions_final.json')
+    check('finalize prints the text of a fix that matched nothing', f'no such {printed}' in r.stdout, r.stdout)
+    r = in_ascii('inspect_highlight.py', '-v', '5')
+    check('inspect_highlight prints the page label and the OCR lines', r.returncode == 0
+          and f'label=Page {printed}' in r.stdout and f'| {printed}' in r.stdout, r.stderr or r.stdout)
+    # finalize runs build_notes as a process of its own, which takes no changed default from here.
+    r = in_ascii('build_notes.py', 'pages/B000TEST04_highlights.json', f'{WORDS}.md', 'completions_final.json')
+    holds_words('build_notes.py', r, f'{WORDS}.md')
+    for script, *args in (['cutter.py', 's000'], ['qa_words.py'],
+                          ['build_notes.py', 'pages/B000TEST04_highlights.json', 'notes3.md']):
+        r = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, '-I', str(SCRIPTS / script), *args],
+                           cwd=d, capture_output=True, text=True)
+        check(f'{script} runs with its standard output closed', r.returncode == 0, r.stderr)
+    r = in_ascii('qa_words.py')
+    check('qa_words reads the recovered text as UTF-8', r.returncode == 0 and printed in r.stdout,
+          r.stderr or r.stdout)
+    for name, args, values in (('assemble', [], ('A', 'OVERRIDES', 'FIXES')), ('qa_words', [], ('A',)),
+                               ('finalize', ['notes.md', '--force'], ('A', 'LOCFIX'))):
+        each = ', '.join(f'{name}.{v}' for v in values)
+        r = one(f'sys.argv = {["x", *args]!r}\nimport {name}\nprint("read:", ascii([{each}]))\n')
+        read = r.stdout.partition('read:')[2]
+        check(f'{name} reads {", ".join(values)} as UTF-8', r.returncode == 0
+              and read.count(printed) >= len(values), r.stderr or r.stdout)
+    aligned = json.loads((d / 'aligned.json').read_text(encoding='utf-8'))
+    aligned['highlights'][0].update(text=WORDS, hidden=False)  # validate compares the cut with the exported text
+    utf8('aligned.json', aligned)
+    r = in_ascii('validate.py', 's000')
+    check('validate reads the exported text as UTF-8', r.returncode == 0 and '1/1' in r.stdout, r.stderr or r.stdout)
+    del os.environ['KINDLE_DICT']
+
+
 MOCK = r"""
 var SCRIPT = arguments[0], SCEN = arguments[1], EXTRACT = arguments[2];
 var window = globalThis;
@@ -669,7 +862,9 @@ def test_cjs_guard(d):
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
-                     ('finalize', test_finalize), ('write_text', test_write_text)):
+                     ('finalize', test_finalize), ('write_text', test_write_text),
+                     ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
+                     ('stitch', test_stitch), ('ascii_locale', test_ascii_locale)):
         (t / name).mkdir()
         fn(t / name)
     if os.path.exists(JSC):

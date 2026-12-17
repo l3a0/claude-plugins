@@ -18,13 +18,16 @@ non-dictionary words. For a TRUNCATED highlight the notebook prefix is aligned (
 garbled drop-cap opener costs nothing) and only the completion after it is emitted.
 """
 import glob, itertools, json, os, re, sys, difflib
-from cutter import cut, recut, PAGES
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cutter import cut, recut, PAGES  # noqa: E402
+from safe_output import write_text  # noqa: E402
 
 RUN_DIR = os.getcwd()
-A = json.load(open(os.path.join(RUN_DIR, 'aligned.json')))
+A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))
 H = A['highlights']
 BY_TOK = {f"{h['start']}/{h['end']}": h for h in H}
-OVERRIDES = json.load(open(os.path.join(RUN_DIR, 'overrides.json'))) if os.path.exists(os.path.join(RUN_DIR, 'overrides.json')) else {}
+OVERRIDES = json.load(open(os.path.join(RUN_DIR, 'overrides.json'), encoding='utf-8')) if os.path.exists(os.path.join(RUN_DIR, 'overrides.json')) else {}
 DICT = os.environ.get('KINDLE_DICT', '/usr/share/dict/words')
 
 def norm(s):
@@ -230,7 +233,7 @@ def assemble_one(h, parts):
     text = apply_fixes(typography(text))
     return text, resid, st
 
-FIXES = [(re.compile(p), r) for p, r in json.load(open(os.path.join(RUN_DIR, 'fixes.json')))] if os.path.exists(os.path.join(RUN_DIR, 'fixes.json')) else []
+FIXES = [(re.compile(p), r) for p, r in json.load(open(os.path.join(RUN_DIR, 'fixes.json'), encoding='utf-8'))] if os.path.exists(os.path.join(RUN_DIR, 'fixes.json')) else []
 
 def apply_fixes(text):
     """Systematic OCR slips verified against the page images (fixes.json: [regex, replacement])."""
@@ -261,7 +264,7 @@ def main(write=False):
         completions[str(h['loc'])] = text
         report.append((h['loc'], tok, 'hidden' if h['hidden'] else 'trunc', resid, len(parts), text[:60]))
     if write:
-        json.dump(completions, open(os.path.join(RUN_DIR, 'completions.json'), 'w'), indent=1, ensure_ascii=False)
+        write_text(os.path.join(RUN_DIR, 'completions.json'), json.dumps(completions, indent=1, ensure_ascii=False))
     n_ok = sum(1 for r in report if r[3] is not None and abs(r[3]) <= 2)
     n_bad = [r for r in report if r[3] is None or abs(r[3]) > 2]
     print(f"captures={len(names)} blocked={len(report)} within±2={n_ok} needs-attention={len(n_bad)}")

@@ -50,10 +50,10 @@ python3 $SKILL/text_layer.py BOOK.pdf $RUN --part 1-intro:1-50 --part 2-design:5
 
 The script works in four steps.
 
-1. It runs `pdftotext -enc UTF-8` into `$RUN/book.txt`. pdftotext writes a form feed after every page, so splitting at form feeds gives one piece of text per PDF page.
+1. It runs `pdftotext -enc UTF-8` and writes the text to `$RUN/book.txt`. pdftotext writes a form feed after every page, so splitting at form feeds gives one piece of text per PDF page.
 2. It finds the offset by counting the page numbers printed in headers and footers. A line among the first or last three lines of a page that holds only a number votes for PDF page minus that number. The most common vote wins, and the script prints how many pages agree. `--offset N` overrides the vote.
 3. It removes every line matching a `--drop` regular expression. A download site's watermark is the usual target, so the script prints every line on two or more pages that carries a web address. Rerun with `--drop` naming it. The script prints each distinct line it dropped and the PDF pages it came from, so a pattern that also catches the book's own lines shows at once.
-4. It writes `book_pages.txt` and one part per `--part NAME:FIRST-LAST`, where FIRST and LAST are printed pages. Part files from an earlier run are removed first, and a part whose range runs past the book says how many pages it fell short.
+4. It writes `book_pages.txt` and one part per `--part NAME:FIRST-LAST`, where FIRST and LAST are printed pages. Part files from an earlier run that this one does not write are removed once every part is written, and a part whose range runs past the book says how many pages it fell short. If the script exits non-zero, rerun it before reading any part, because `parts/` can then hold text from two runs.
 
 ### Measured on *Code Complete*
 
@@ -126,7 +126,7 @@ python3 $SKILL/ocr_pages.py $RUN/clean $RUN/text2 --glob '*.png' --jobs 8
 python3 $SKILL/stitch.py $RUN/pages $RUN/text2 $RUN --first-pass $RUN/text --pages 672 --part 1-intro:1-50
 ```
 
-Each page block holds the body lines in reading order, then one `[margin]` line carrying the margin column. A hyphen at a line end joins to the next line when that line starts in lowercase, which mends a word split across lines. The offset comes from the first pass's header and footer numbers, the same vote route A takes, or from `--offset N`, which wins when both are given. The script stops when a page has no body `.tsv`, since that means its OCR failed. It lists the pages with no text, and separately the pages with margin text but an empty body.
+Each page block holds the body lines in reading order, then one `[margin]` line carrying the margin column. A hyphen at a line end joins to the next line when that line starts in lowercase, which mends a word split across lines. The offset comes from the first pass's header and footer numbers, the same vote route A takes, or from `--offset N`, which wins when both are given. The script stops when a page has no body `.tsv`, since that means its OCR failed. It lists the pages with no text, and separately the pages with margin text but an empty body. If it exits non-zero, rerun it before reading any part, as in route A.
 
 ### Measured on *Rapid Development*
 

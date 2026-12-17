@@ -17,6 +17,9 @@ writes aligned.json, and prints the checks that make the rest of the pipeline tr
 """
 import argparse, collections, glob, json, os, shutil, sqlite3, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
 RUN_DIR = os.getcwd()
 
 
@@ -55,7 +58,7 @@ def main():
     hl_path = o.highlights or os.path.join(RUN_DIR, 'pages', f'{o.asin}_highlights.json')
     if not os.path.exists(hl_path):
         sys.exit(f'no scrape at {hl_path}: run extract_highlights.js first, then copy the download here or pass --highlights <path>')
-    payload = json.load(open(hl_path))
+    payload = json.load(open(hl_path, encoding='utf-8'))
     H = sorted(payload['highlights'], key=lambda h: h['loc'])
     D = load_db_rows(o.db or find_db(), o.asin)
     print(f'notebook rows {len(H)}   app-db highlights {len(D)}')
@@ -88,7 +91,7 @@ def main():
     print(f"{len(clusters)} blocked clusters, span sum {span} positions of {D[-1]['end'] - D[0]['start']} (~{span // 5500 + len(clusters)} two-column screens at font index 4)")
     for c in clusters:
         print(f"  cluster start {c[0]['start']} (loc {c[0]['loc']}) .. end {c[-1]['end']} (loc {c[-1]['loc']}): {len(c)} highlights, {sum(1 for h in c if h['hidden'])} hidden")
-    json.dump({'book': payload.get('book', {}), 'highlights': H}, open(os.path.join(RUN_DIR, 'aligned.json'), 'w'), indent=0, ensure_ascii=False)
+    write_text(os.path.join(RUN_DIR, 'aligned.json'), json.dumps({'book': payload.get('book', {}), 'highlights': H}, indent=0, ensure_ascii=False))
     print('wrote aligned.json')
     print('note: db/ now holds a copy of the account annotation database, which covers every book. Delete it when the run is done.')
 

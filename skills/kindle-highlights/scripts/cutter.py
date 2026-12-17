@@ -15,6 +15,11 @@ recovers both. Both binaries are compiled on first use from the .swift sources n
 """
 import json, os, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 RUN_DIR = os.getcwd()
 PAGES = os.path.join(RUN_DIR, 'pages')
@@ -45,11 +50,10 @@ CROP = ensure_bin('crop')
 def ocr(name):
     out = os.path.join(PAGES, name + '.ocr.jsonl')
     if not os.path.exists(out):
-        tmp = out + '.tmp'
-        with open(tmp, 'w') as f:
-            subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=f, check=True)
-        os.replace(tmp, out)
-    return [json.loads(l) for l in open(out) if l.strip()]
+        # The OCR program exits 0 even when its own write fails, so its rows come through a pipe and Python writes them.
+        write_text(out, subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=subprocess.PIPE,
+                                       encoding='utf-8', check=True).stdout)
+    return [json.loads(l) for l in open(out, encoding='utf-8') if l.strip()]
 
 def assign(lines, rects):
     """Assign OCR words (page-normalized boxes) to overlay rects by center containment; return {tok: {lines, nwords, line_idx, nrects}}."""
@@ -120,11 +124,11 @@ def assign(lines, rects):
     return out
 
 def cut(name, verbose=False):
-    meta = json.load(open(os.path.join(PAGES, name + '.json')))
+    meta = json.load(open(os.path.join(PAGES, name + '.json'), encoding='utf-8'))
     lines = ocr(name)
     rects = [r for r in meta['rects'] if r['hcss'] <= MAX_RECT_H_CSS]
     out = assign(lines, rects)
-    json.dump(out, open(os.path.join(PAGES, name + '.cut.json'), 'w'), indent=1, ensure_ascii=False)
+    write_text(os.path.join(PAGES, name + '.cut.json'), json.dumps(out, indent=1, ensure_ascii=False))
     if verbose:
         for tok, v in sorted(out.items(), key=lambda kv: int(kv[0].split('/')[0])):
             print(tok, 'rects', v['nrects'], 'words', v['nwords'], 'lines', len(v['lines']))
@@ -137,13 +141,13 @@ def recut(name, tok, scale=2.0):
     Returns the same shape as cut()[tok]. Cached in pages/recut_<name>_<tok>.json."""
     cache = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}.json')
     if os.path.exists(cache):
-        return json.load(open(cache))
+        return json.load(open(cache, encoding='utf-8'))
     r = _recut(name, tok, scale)
-    json.dump(r, open(cache, 'w'), ensure_ascii=False)
+    write_text(cache, json.dumps(r, ensure_ascii=False))
     return r
 
 def _recut(name, tok, scale=2.0):
-    meta = json.load(open(os.path.join(PAGES, name + '.json')))
+    meta = json.load(open(os.path.join(PAGES, name + '.json'), encoding='utf-8'))
     rects = [r for r in meta['rects'] if r['tok'] == tok and r['hcss'] <= MAX_RECT_H_CSS]
     if not rects:
         return None
@@ -155,7 +159,7 @@ def _recut(name, tok, scale=2.0):
         bx = (min(r['x'] for r in rs), min(r['y'] for r in rs), max(r['x'] + r['w'] for r in rs), max(r['y'] + r['h'] for r in rs))
         out_png = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}_c{col}.png')
         g = json.loads(subprocess.run([CROP, os.path.join(PAGES, name + '.png'), *[str(v) for v in bx], out_png, str(scale), '40'], capture_output=True, text=True, check=True).stdout)  # 40 px pad: less clips the first glyph of each line
-        res = subprocess.run([OCR, out_png], capture_output=True, text=True, check=True).stdout
+        res = subprocess.run([OCR, out_png], capture_output=True, encoding='utf-8', check=True).stdout
         W, Hh = g['W'], g['H']
         for l in res.splitlines():
             if not l.strip():

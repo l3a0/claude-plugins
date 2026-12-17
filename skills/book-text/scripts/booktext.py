@@ -10,6 +10,9 @@ Every script in this folder writes or reads that one format.
 """
 import collections, pathlib, re, subprocess, sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from safe_output import same_file, write_text  # noqa: E402
+
 HEADER = re.compile(r'^===== pdf (\d+) \| (p\. (\d+)|front \d+) =====$', re.M)
 PAGE_NUMBER = re.compile(r'\d{1,4}')
 
@@ -108,19 +111,27 @@ def image_pages(stems):
 def write_book(out_dir, blocks, parts):
     """Write book_pages.txt and one parts/NAME.txt per part, and print each part's size.
 
-    Part files from an earlier run are removed first, so none is left holding old labels or text.
+    Part files from an earlier run that this one does not write are removed last, so none is left holding old labels
+    or text, and a write that fails removes none but a symlink it was replacing. The parts it had not reached then still hold the earlier run's text.
+    A part file that is a symlink is replaced by a new file, so what it points to is never written.
     """
     out_dir = run_dir(out_dir)
-    (out_dir / 'book_pages.txt').write_text('\n'.join(blocks), encoding='utf-8')
-    for old in (out_dir / 'parts').glob('*.txt'):
-        old.unlink()
+    write_text(out_dir / 'book_pages.txt', '\n'.join(blocks))
+    written = []
     if parts:
         (out_dir / 'parts').mkdir(exist_ok=True)
     for name, first, last in parts:
         seg = [b for b in blocks if (p := printed_page(b)) is not None and first <= p <= last]
-        (out_dir / 'parts' / f'{name}.txt').write_text('\n'.join(seg), encoding='utf-8')
+        written.append(out_dir / 'parts' / f'{name}.txt')
+        if written[-1].is_symlink():
+            written[-1].unlink()  # write_text would replace the file it points to, such as a note or another part
+        write_text(written[-1], '\n'.join(seg))
         short = f', short of the {last - first + 1} in its range' if len(seg) != last - first + 1 else ''
         print(f'{name}: {len(seg)} pages{short}, {sum(map(len, seg))} chars')
+    for old in list((out_dir / 'parts').glob('*.txt')):
+        # Every part just written is a regular file. For the rest the disk decides, because macOS ignores case in a name.
+        if old.is_symlink() or not any(same_file(old, new) for new in written):
+            old.unlink()
 
 
 def read_book(path):

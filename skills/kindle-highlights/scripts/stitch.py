@@ -21,6 +21,9 @@ starts lowercase. The price is that a real compound hyphen that falls at a line 
 """
 import glob, hashlib, json, os, re, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
 RUN_DIR = os.getcwd()
 PAGES = os.path.join(RUN_DIR, 'pages')
 TEXT = os.path.join(RUN_DIR, 'text')
@@ -98,11 +101,10 @@ def main():
         meta_path = os.path.join(PAGES, n + '.json')
         label = ''
         if os.path.exists(meta_path):
-            with open(meta_path) as f:
+            with open(meta_path, encoding='utf-8') as f:
                 label = json.load(f).get('label', '')
         t = screen_text(ocr(n))
-        with open(os.path.join(TEXT, n + '.txt'), 'w') as f:
-            f.write(t + '\n')
+        write_text(os.path.join(TEXT, n + '.txt'), t + '\n')
         if md5 in first_of:
             repeats.append((n, first_of[md5]))
             continue
@@ -117,8 +119,7 @@ def main():
         print(f'repeat {n} = {twin}: a late flip, so check for a skipped screen after {twin}')
     if tail:
         print(f'dropped {tail} repeats of {repeats[-1][1]} at the end (flips past the last screen)')
-    with open(os.path.join(RUN_DIR, 'book.txt'), 'w') as f:
-        f.write('\n'.join(parts))
+    write_text(os.path.join(RUN_DIR, 'book.txt'), '\n'.join(parts))
     print(f'{len(names)} captures, {len(parts)} distinct screens, {sum(len(p) for p in parts):,} chars -> book.txt')
 
 

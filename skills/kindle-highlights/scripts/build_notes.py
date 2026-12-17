@@ -24,6 +24,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 
+if sys.stdout:  # it is None where a caller closed it. finalize.py imports this file, so it prints this way too.
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
+
 EDITION = ""    # e.g. "2nd ed."
 PUBLISHER = ""  # e.g. "McGraw-Hill"
 YEAR = ""       # e.g. "2007"
@@ -65,12 +68,12 @@ def main():
 
     check_output(out, force='--force' in sys.argv[1:])
 
-    payload = json.load(open(src))
+    payload = json.load(open(src, encoding='utf-8'))
     book = payload.get("book", {})
     data = list(payload["highlights"])
     completions = {}
     if comp_path:
-        completions = {int(k): v for k, v in json.load(open(comp_path)).items()}
+        completions = {int(k): v for k, v in json.load(open(comp_path, encoding='utf-8')).items()}
 
     data.sort(key=lambda x: (x["loc"] is None, x["loc"]))
     n = len(data)
