@@ -7,7 +7,9 @@
 #                                      only when the line clears it
 #     worktrees.sh <scratch> --safe <commit>
 #                                      safe=[...] for that commit's full hash,
-#                                      and exit 0 only when it is not empty
+#                                      and exit 0 only when it is not empty.
+#                                      Exit 1 means nothing on GitHub holds it,
+#                                      and 2 that the script could not check it
 #
 # <scratch> holds merged-commits.txt and merged-prs.txt, which the skill's two
 # fetch blocks write. `live=[...]` holds the signs that a session is using the

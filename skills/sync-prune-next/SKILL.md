@@ -186,10 +186,10 @@ Any error line from the loop means some check could not run. A corrupt index, fo
 
 A branch checked out in no worktree is removable when check 3 holds for its head. Git refuses to delete a branch that a worktree has checked out, which protects every branch in use. The loop also lists, by full name, each ref under `refs/remotes/` outside `origin/`, such as `refs/remotes/pr/492`, since nothing on GitHub backs it. Matching on the branch name instead, with `gh pr list --head <branch>`, finds a pull request only when the local branch name equals the one it was pushed under.
 
-The loop calls the script with `--safe` for each commit, so one copy of the tests judges worktrees and branches alike. A line that ends without `safe=[...]` means the script could not run or could not read the commit, so keep that branch. The loop takes each hash from git's listing, because `git rev-parse` reads a branch named with 40 hex characters as the commit those characters spell.
+The loop calls the script with `--safe` for each commit, so one copy of the tests judges worktrees and branches alike. A line that ends without `safe=[...]` means the script could not run or could not read the commit, so keep that branch. The loop takes each hash from git's listing, because `git rev-parse` reads a branch named with 40 hex characters as the commit those characters spell. `--no-column` keeps each branch on a line of its own, where git's `column.ui` setting can put several on one.
 
 ```bash
-{ git branch --format='%(objectname) %(refname:short)' | grep -v -e ' main$' -e ' (HEAD' -e ' (no branch'
+{ git branch --no-column --format='%(objectname) %(refname:short)' | grep -v -e ' main$' -e ' (HEAD' -e ' (no branch'
   git for-each-ref --format='%(objectname) %(refname)' refs/remotes/ | grep -v -e ' refs/remotes/origin/'
 } | while read -r h b; do
   echo "$b ${h:0:7} ahead=$(git rev-list --count refs/remotes/origin/main.."$h") $(bash "<this skill>/scripts/worktrees.sh" "<scratch>" --safe "$h")"

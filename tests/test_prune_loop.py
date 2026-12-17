@@ -55,7 +55,7 @@ def block(first_line):
 
 
 CALLER = block("cd <checkout>\n")
-BRANCHES = block("{ git branch --format=").replace("<this skill>", str(SCRIPT.parent.parent))
+BRANCHES = block("{ git branch --no-column --format=").replace("<this skill>", str(SCRIPT.parent.parent))
 
 
 class Repo:
@@ -714,6 +714,30 @@ def hash_name(shell):
               done.stdout == f"{name} {own[:7]} ahead=1 safe=[]\n", done.stdout + done.stderr)
 
 
+def columns(shell):
+    """git can put several branches on one line, and the loop reads one branch from each line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        main = repo.git(repo.repo, "rev-parse", "main")
+        own = repo.git(repo.repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "own")
+        for name, at in (("done", main), ("unpushed", own)):
+            repo.git(repo.repo, "update-ref", f"refs/heads/{name}", at)
+        repo.git(repo.repo, "config", "column.ui", "always")
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)), COLUMNS="200")
+        check(f"{shell}: the branch loop prints one line for each branch when git is set to print columns",
+              done.stdout == f"done {main[:7]} ahead=0 safe=[main]\nunpushed {own[:7]} ahead=1 safe=[]\n", done.stdout + done.stderr)
+
+
+def unjudged(shell):
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        repo.git(repo.repo, "branch", "side")
+        head = repo.git(repo.repo, "rev-parse", "side")
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)), HOURS="x")
+        check(f"{shell}: the branch loop prints no safe= for a commit the script could not judge",
+              done.stdout == f"side {head[:7]} ahead=0 \n", done.stdout + done.stderr)
+
+
 def one_commit():
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)
@@ -729,7 +753,7 @@ def one_commit():
         prints("a commit on origin/main exits 0", 0, "safe=[main]\n", main)
         prints("a commit nothing on GitHub holds exits 1", 1, "safe=[]\n", head)
         tree_hash = repo.git(tree, "rev-parse", "HEAD^{tree}")
-        for name, *args in (("no commit", ), ("an empty one", ""), ("a branch's name", "main"), ("a short hash", main[:7]),
+        for name, *args in (("a missing commit", ), ("an empty one", ""), ("a branch's name", "main"), ("a short hash", main[:7]),
                             ("a hash no commit here has", "1" * 40), ("a hash that is no commit's", tree_hash)):
             prints(f"{name} is refused", 2, "", *args)
         check("with --safe, neither gh nor lsof runs", not (repo.root / "called").exists())
@@ -765,6 +789,8 @@ for name in ("bash", "zsh"):
         branches(name)
         branch_list(name)
         hash_name(name)
+        columns(name)
+        unjudged(name)
         caller(name)
     else:
         print(f"skip {name}: not installed")
