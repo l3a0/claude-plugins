@@ -16,7 +16,7 @@ correct pins after it.
 
 Writes book_loc.txt: book.txt with each header extended to "===== b123 | Page P of 1054 | Location N =====" for
 a pinned screen and "Location ~N" for an interpolated one. It refuses to write over an input, and over an
-existing output unless --force is given. Prints how many screens were pinned, every pin it dropped and every
+existing output unless --force is given. A write that fails leaves the earlier output as it was. Prints how many screens were pinned, every pin it dropped and every
 highlight it did not find.
 """
 import bisect
@@ -26,19 +26,12 @@ import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import same_file, write_text  # noqa: E402
+
 
 def norm(s):
     return re.sub(r'[^a-z0-9]', '', s.lower())
-
-
-def same_file(a, b):
-    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
-    the disk stops the script, because it does not show that the file is absent."""
-    try:
-        return os.path.samefile(a, b)
-    except FileNotFoundError:
-        return os.path.realpath(a) == os.path.realpath(b)
 
 
 def rising(pins):
@@ -120,7 +113,7 @@ def main(book='book.txt', highlights=None, out='book_loc.txt', force=False):
     for i, (h, body) in enumerate(zip(heads, bodies)):
         loc, exact = loc_of(i)
         lines.append(h[:-6] + f' | Location {"" if exact else "~"}{loc} =====\n' + body)
-    open(out, 'w', encoding='utf-8').write(''.join(lines))
+    write_text(out, ''.join(lines))
     print(f'{len(heads)} screens, {len(pins)} pinned by a highlight, {len(dropped)} pins dropped for breaking '
           f'location order, {len(missed)} highlights not found, {short} too short to look for -> {out}')
     for i, loc in dropped.items():

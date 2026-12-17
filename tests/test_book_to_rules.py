@@ -183,6 +183,55 @@ with tempfile.TemporaryDirectory() as d:
     check('split refuses a repeated start', code != 0 and 'book order' in err)
     code, out, _ = run('pg.py', os.path.join(parts, '1-ch1.txt'), '3:margin quote the owner')
     check('a part file is itself checkable', code == 0)
+    # The book's text can be the output of any part. A hard link shows on Linux what a change of case shows on macOS.
+    home = os.path.join(d, 'same_folder')
+    os.mkdir(home)
+    book, other = os.path.join(home, 'book_pages.txt'), os.path.join(home, 'second_name.txt')
+    shutil.copy(pages, book)
+    os.link(book, other)
+    code, out, err = run('split_parts.py', book, os.path.join(home, 'new', '..'), 'book_pages=4', '--force')
+    check('split refuses the book text through a folder that does not exist yet', code != 0 and 'refusing to write' in err
+          and open(book, encoding='utf-8').read() == PAGES)
+    shutil.copy(pages, book)
+    for names in (('ch', 'ch'), ('ch', 'CH'), ('./ch', 'ch'), ('caf\u00e9', 'cafe\u0301'),
+                  ('stra\u00dfe', 'STRASSE'), ('ch', os.path.join(os.path.realpath(home), 'twice', 'ch'))):
+        code, out, err = run('split_parts.py', book, os.path.join(home, 'twice'), names[0] + '=1', names[1] + '=4')
+        check(f'split refuses two parts named {" and ".join(names)}', code != 0 and 'share a file' in err
+              and not os.path.exists(os.path.join(home, 'twice')))
+    linked = os.path.join(d, 'linked_parts')
+    os.mkdir(linked)
+    with open(os.path.join(linked, 'b.txt'), 'w') as f:
+        f.write('an earlier part')
+    os.symlink('b.txt', os.path.join(linked, 'a.txt'))
+    code, out, err = run('split_parts.py', book, linked, 'a=1', 'b=4', '--force')
+    check('split refuses two parts where one is a link to the other', code != 0 and 'share a file' in err
+          and open(os.path.join(linked, 'b.txt')).read() == 'an earlier part')
+    stitched = os.path.join(home, 'book.txt')
+    with open(stitched, 'w') as f:
+        f.write('another capture')
+    os.unlink(other)
+    shutil.copy(pages, other)
+    for folder in (home, os.path.join(home, 'new', '..')):
+        code, out, err = run('split_parts.py', book, folder, '1-first=1', 'second_name=3', 'book=4')
+        check('split names every existing part file without --force, before it writes any part', code != 0
+              and 'Pass --force' in err and 'second_name.txt' in err and 'book.txt' in err
+              and open(stitched).read() == 'another capture' and not os.path.exists(os.path.join(home, '1-first.txt')))
+        shutil.rmtree(os.path.join(home, 'new'), ignore_errors=True)
+    os.unlink(other)
+    os.link(book, other)
+    code, out, err = run('split_parts.py', book, home, 'book=4', '--force')
+    check('split replaces an existing part file with --force', code == 0 and open(stitched).read() != 'another capture')
+    for part, kind in (('book_pages', 'its own name'), ('second_name', 'a hard link'), ('BOOK_PAGES', 'a change of case')):
+        if not os.path.exists(os.path.join(home, part + '.txt')):
+            print(f'skip split on {kind}: this filesystem respects case')
+            continue
+        code, out, err = run('split_parts.py', book, home, '1-first=1', part + '=4', '--force')
+        check(f'split refuses a part that would replace the book text under {kind}, before it writes any part',
+              code != 0 and 'refusing to write' in err and open(book, encoding='utf-8').read() == PAGES
+              and not os.path.exists(os.path.join(home, '1-first.txt')))
+        shutil.copy(pages, book)
+        if os.path.exists(os.path.join(home, '1-first.txt')):
+            os.unlink(os.path.join(home, '1-first.txt'))
 
     hl = write('hl.json', json.dumps({'highlights': [
         {'loc': '10', 'text': 'Chapter one opens with a claim about one writer per fact', 'note': 'keep'},
@@ -204,6 +253,38 @@ with tempfile.TemporaryDirectory() as d:
     check('hlmap flags a match that breaks location order, and not two highlights at one location on two pages',
           rows[7].get('check') == 'out of location order' and '1 out of location order' in out
           and not any(h.get('check') for h in rows[:7]))
+    with open(out_json, 'rb') as f:
+        earlier = f.read()
+    with open(out_json, 'ab') as f:
+        f.write(b' ')
+    code, out, err = run('hlmap.py', pages, hl, out_json)
+    with open(out_json, 'rb') as f:
+        check('hlmap refuses to replace an existing output without --force', code != 0 and 'pass --force' in err
+              and f.read() == earlier + b' ')
+    code, out, err = run('hlmap.py', pages, hl, out_json, '--force')
+    with open(out_json, 'rb') as f:
+        check('hlmap replaces an existing output with --force', code == 0 and f.read() == earlier)
+    code, out, _ = run('hlmap.py', pages, hl, os.path.join(d, 'nope', '..', 'hl_pages.json'))
+    with open(out_json, 'rb') as f:
+        check('hlmap writes nothing through a folder that does not exist', code != 0 and f.read() == earlier)
+    code, out, err = run('hlmap.py', pages, hl, hl, '--force')
+    check('hlmap refuses to write over its input even with --force', code != 0 and 'overwrite' in err)
+    # A 300-byte limit on every file makes the write fail part way, as a full disk would.
+    small = ("import resource, runpy, sys\nresource.setrlimit(resource.RLIMIT_FSIZE, (300, 300))\n"
+             "sys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+    for script, args, kept_path in (('hlmap.py', [pages, hl, out_json, '--force'], out_json),
+                                    ('split_parts.py', [pages, parts, '1-ch1=1', '2-ch2=4', '--force'],
+                                     os.path.join(parts, '1-ch1.txt'))):
+        with open(kept_path, 'rb') as f:
+            before = f.read()
+        names = os.listdir(os.path.dirname(kept_path))
+        r = subprocess.run([sys.executable, '-I', '-c', small, os.path.join(SCRIPTS, script), *args],
+                           capture_output=True, text=True)
+        with open(kept_path, 'rb') as f:
+            check(f'{script} exits non-zero on a failed write and keeps the earlier output', r.returncode != 0
+                  and 'File too large' in r.stderr and f.read() == before)
+        check(f'{script} leaves no temporary file after a failed write',
+              sorted(os.listdir(os.path.dirname(kept_path))) == sorted(names))
     code, out, err = run('hlmap.py', pages, hl, hl)
     check('hlmap refuses to write over its input', code != 0 and 'overwrite' in err)
     # A hard link and a symlink are second names for one file on every filesystem, so they show on Linux what a change
@@ -227,7 +308,8 @@ with tempfile.TemporaryDirectory() as d:
                 ('stops on a disk error while comparing the output with', os.link, ['-c', disk_error, link],
                  'injected disk error')):
             make(path, link)
-            r = subprocess.run([sys.executable, '-I', *wrap, script, pages, hl, link], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, '-I', *wrap, script, pages, hl, link, '--force'], capture_output=True,
+                               text=True)
             with open(path, 'rb') as f:
                 kept = f.read() == before
             check(f'hlmap {kind} its {name}', r.returncode != 0 and want in r.stderr and kept)
@@ -236,9 +318,15 @@ with tempfile.TemporaryDirectory() as d:
                 f.write(before)
     code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, os.path.join(d, '.', 'missing.txt'))
     check('hlmap refuses an output named as an input that does not exist yet', code != 0 and 'overwrite' in err)
-    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json)
+    code, out, err = run('hlmap.py', os.path.join(d, 'missing.txt'), hl, out_json, '--force')
     check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
           and 'missing.txt' in err)
+
+    # safe_output.py ships in two skills, and nothing else keeps the copies level.
+    skills = os.path.join(HERE, '..', 'skills')
+    with open(os.path.join(SCRIPTS, 'safe_output.py'), encoding='utf-8') as f, \
+            open(os.path.join(skills, 'kindle-highlights', 'scripts', 'safe_output.py'), encoding='utf-8') as g:
+        check("the two skills' copies of safe_output.py are the same", f.read() == g.read())
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')

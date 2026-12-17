@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Check hlmap.py, locmap.py, notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
+"""Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py and the skill's JavaScript.
+
+The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
 
 Every input is made up here, so no book text enters the repository. The JavaScript checks run the scripts
 against a small DOM mock under JavaScriptCore's shell, `jsc`. They use macOS's built-in `jsc` unless the `JSC`
@@ -15,6 +17,7 @@ import json
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,6 +48,28 @@ os.stat = stat
 sys.argv = sys.argv[2:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
+
+
+# Runs a script with a limit in bytes on every file it writes, so a longer write fails part way. Python ignores the
+# signal the limit sends, so the write raises OSError instead.
+SMALL_FILES = """import resource, runpy, sys
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+def check_failed_write(script, d, args, out, limit=300):
+    """Run script over an earlier output with a write that fails part way, and check that the earlier output stays."""
+    earlier, names = '# Earlier — Kindle Highlights\n' * 40, set(os.listdir(d))
+    (d / out).write_text(earlier)
+    r = run('-c', SMALL_FILES, limit, SCRIPTS / script, *args, cwd=d)
+    check(f'{script} exits non-zero on a write to {out} that failed part way', r.returncode != 0 and 'File too large' in
+          r.stdout + r.stderr, f'exit {r.returncode}: {r.stderr or r.stdout}')
+    check(f'{script} keeps the earlier {out} when a write fails', (d / out).read_text() == earlier,
+          f'{(d / out).stat().st_size} bytes left')
+    check(f'{script} leaves no temporary file when a write to {out} fails', set(os.listdir(d)) <= names | {out},
+          set(os.listdir(d)) - names)
 
 
 def check_inputs_kept(script, d, inputs):
@@ -133,6 +158,7 @@ def test_hlmap(d):
     r = run(SCRIPTS / 'hlmap.py', 'book_pages.txt', 'hl.json', '--force', cwd=d)
     check('hlmap replaces an existing output with --force', r.returncode == 0, r.stderr)
     check_inputs_kept('hlmap.py', d, ['book_pages.txt', 'hl.json'])
+    check_failed_write('hlmap.py', d, ['book_pages.txt', 'hl.json', '--force'], 'highlights_pages.json')
 
 
 BOOK = """front matter before the first screen
@@ -175,9 +201,196 @@ def test_locmap(d):
     r = run(SCRIPTS / 'locmap.py', 'book.txt', 'pages/B000TEST01_highlights.json', 'book.txt', '--force', cwd=d)
     check('locmap refuses to write over an input', r.returncode != 0 and (d / 'book.txt').read_text() == BOOK, r.stderr)
     check_inputs_kept('locmap.py', d, ['book.txt', 'pages/B000TEST01_highlights.json'])
+    check_failed_write('locmap.py', d, ['--force'], 'book_loc.txt')
     (d / 'odd.txt').write_text(BOOK.replace('===== b3 | Page 4', '===== b3 extra | Page 4'))
     r = run(SCRIPTS / 'locmap.py', 'odd.txt', 'pages/B000TEST01_highlights.json', 'odd_loc.txt', cwd=d)
     check('locmap stops on a header it cannot parse', r.returncode != 0 and 'header-like' in r.stderr, r.stderr)
+
+
+# Ten characters of the second highlight were cut, and the third is hidden. Their full texts are invented too.
+SCRAPE = {'book': {'title': 'A Made-up Book', 'author': 'Nobody', 'asin': 'B000TEST02'}, 'highlights': [
+    {'loc': 10, 'color': 'yellow', 'text': 'A whole highlight.', 'note': '', 'truncated': False, 'hidden': False},
+    {'loc': 20, 'color': 'yellow', 'text': 'The opening of one…', 'note': '', 'truncated': True, 'hidden': False},
+    {'loc': 30, 'color': 'blue', 'text': None, 'note': '', 'truncated': True, 'hidden': True},
+]}
+RECOVERED = {'20': 'that was cut.', '30': 'A hidden highlight — recovered.'}
+
+
+def refused(d, script, out, name, *args):
+    """Run script with out as its output, and check that it refuses, with and without --force, and that the file called
+    name keeps its bytes."""
+    before = (d / name).read_bytes()
+    for force in ([], ['--force']):
+        r = run(SCRIPTS / script, *args, *force, cwd=d)
+        check(f'{script} refuses {out} as its output{" even with --force" * len(force)}, which would replace {name}',
+              r.returncode != 0 and 'refusing to write' in r.stderr and (d / name).read_bytes() == before,
+              r.stderr or r.stdout)
+        (d / name).write_bytes(before)
+
+
+def test_build_notes(d):
+    (d / 'hl.json').write_text(json.dumps(SCRAPE))
+    (d / 'completions.json').write_text(json.dumps(RECOVERED))
+    for force in ([], ['--force']):
+        r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'completions.json', *force, cwd=d)
+        check('build_notes writes the notes, and again over its own output with --force', r.returncode == 0
+              and 'recovered=2 pending=0' in r.stdout, r.stderr)
+    notes = (d / 'out' / 'notes.md').read_text(encoding='utf-8')
+    check('build_notes joins a recovered ending and fills a hidden highlight',
+          '> The opening of one that was cut.\n' in notes and '> A hidden highlight — recovered.\n' in notes, notes)
+    for typed in (notes, notes + 'typed by hand\n'):
+        (d / 'out' / 'notes.md').write_text(typed, encoding='utf-8')
+        r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'completions.json', cwd=d)
+        check('build_notes keeps earlier notes without --force', r.returncode != 0 and 'pass --force' in r.stderr
+              and (d / 'out' / 'notes.md').read_text(encoding='utf-8') == typed, r.stderr or r.stdout)
+    (d / 'out' / 'notes.md').write_text(notes, encoding='utf-8')
+    os.link(d / 'hl.json', d / 'second_name')
+    for out, name in (('hl.json', 'hl.json'), ('second_name', 'hl.json'), ('completions.json', 'completions.json')):
+        refused(d, 'build_notes.py', out, name, 'hl.json', out, 'completions.json')
+    # With <out.md> left out, the completions file sits in its place and is no longer named as an input.
+    refused(d, 'build_notes.py', 'completions.json with no <out.md>', 'completions.json', 'hl.json', 'completions.json')
+    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'missing.json', '--force', cwd=d)
+    check('build_notes stops on a completions file that is missing, and keeps the earlier notes', r.returncode != 0
+          and 'missing.json' in r.stderr and (d / 'out' / 'notes.md').read_text(encoding='utf-8') == notes, r.stdout)
+    (d / 'empty.md').touch()
+    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'empty.md', cwd=d)
+    check('build_notes writes over an empty file', r.returncode == 0, r.stderr)
+    (d / 'odd.json').write_text(json.dumps(dict(SCRAPE, book={'title': 'A title\nover two lines'})))
+    for _ in range(2):
+        r = run(SCRIPTS / 'build_notes.py', 'odd.json', 'odd.md', '--force', cwd=d)
+    check('build_notes knows its own notes under a title with a line break', r.returncode == 0, r.stderr)
+    (d / 'vault.md').write_text('# My vault\n\ntyped by hand\n\n# A title — Kindle Highlights\n', encoding='utf-8')
+    refused(d, 'build_notes.py', 'a file that holds the heading further down', 'vault.md', 'hl.json', 'vault.md')
+    (d / 'vault.md').write_text('# A title — Kindle Highlights, my own thoughts\n', encoding='utf-8')
+    refused(d, 'build_notes.py', 'a file with more words in the heading', 'vault.md', 'hl.json', 'vault.md')
+    if (d / 'HL.JSON').exists():
+        refused(d, 'build_notes.py', 'HL.JSON', 'hl.json', 'hl.json', 'HL.JSON')
+    else:
+        print('skip build_notes.py on a change of case: this filesystem respects case')
+    check_failed_write('build_notes.py', d, ['hl.json', 'notes.md', 'completions.json', '--force'], 'notes.md')
+
+
+def test_finalize(d):
+    (d / 'pages').mkdir()
+    scrape = d / 'pages' / 'B000TEST02_highlights.json'
+    scrape.write_text(json.dumps(SCRAPE))
+    (d / 'completions.json').write_text(json.dumps(RECOVERED))
+    (d / 'loc_fixes.json').write_text(json.dumps({'20': [['was cut', 'was cut off']]}))
+    (d / 'approx.json').write_text('[30]')
+    (d / 'aligned.json').write_text(json.dumps({'book': SCRAPE['book'], 'highlights': [
+        dict(h, start=0, end=len(full) - 1) for h, full in zip(SCRAPE['highlights'][1:], (
+            'The opening of one that was cut off.', RECOVERED['30']))]}))
+    for out, force in (('new/notes.md', []), ('notes.md', []), ('notes.md', ['--force'])):
+        r = run(SCRIPTS / 'finalize.py', out, '--strict', *force, cwd=d)
+        check(f'finalize writes {" ".join([out, *force])}', r.returncode == 0
+              and 'sections 3 unique 3' in r.stdout and '  QA ' not in r.stdout, r.stderr or r.stdout)
+    notes = (d / 'notes.md').read_text(encoding='utf-8')
+    check('finalize applies a location fix and tags an approximate span', 'that was cut off.' in notes
+          and '### Location 30 · blue · ↻ recovered · ≈ approximate' in notes, notes)
+    (d / 'notes.md').write_text(notes + 'typed by hand\n', encoding='utf-8')
+    (d / 'completions_final.json').write_text('{}')
+    r = run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
+    check('finalize keeps earlier notes without --force, and writes nothing', r.returncode != 0
+          and 'pass --force' in r.stderr and (d / 'completions_final.json').read_text() == '{}'
+          and (d / 'notes.md').read_text(encoding='utf-8') == notes + 'typed by hand\n', r.stderr or r.stdout)
+    (d / 'overrides.json').write_text('{"20": "typed by hand"}')
+    for name in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json', 'completions_final.json',
+                 'pages/B000TEST02_highlights.json', 'overrides.json'):
+        refused(d, 'finalize.py', name, name, name)
+    if (d / 'COMPLETIONS.json').exists():
+        refused(d, 'finalize.py', 'COMPLETIONS.json', 'completions.json', 'COMPLETIONS.json')
+    else:
+        print('skip finalize.py on a change of case: this filesystem respects case')
+    (d / 'hl2.json').write_bytes(scrape.read_bytes())
+    refused(d, 'finalize.py', 'the file --highlights names', 'hl2.json', 'hl2.json', '--highlights', 'hl2.json')
+    (d / 'completions_final.json').unlink()
+    (d / 'completions_final.json').symlink_to('overrides.json')
+    refused(d, 'finalize.py', 'a completions_final.json that links to overrides.json', 'overrides.json', 'fresh.md')
+    (d / 'completions_final.json').unlink()
+    os.link(d / 'completions.json', d / 'completions_final.json')
+    refused(d, 'finalize.py', 'a completions_final.json linked to completions.json', 'completions.json', 'fresh.md')
+    (d / 'completions_final.json').unlink()
+    (d / 'completions_final.json').write_bytes(scrape.read_bytes())
+    refused(d, 'finalize.py', 'a completions_final.json that --highlights names', 'completions_final.json', 'fresh.md',
+            '--highlights', 'completions_final.json')
+    (d / 'completions_final.json').unlink()
+    for out in ('completions_final.json', 'COMPLETIONS_FINAL.json'):
+        r = run(SCRIPTS / 'finalize.py', out, cwd=d)
+        check(f'finalize refuses {out} as its output when no run has written it yet', r.returncode != 0
+              and 'refusing to write' in r.stderr and not (d / out).exists(), r.stderr or r.stdout)
+    run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    check_failed_write('finalize.py', d, ['notes.md', '--force'], 'notes.md')
+    check_failed_write('finalize.py', d, ['notes.md', '--force'], 'completions_final.json', limit=50)
+    (d / 'notes.md').write_text(notes, encoding='utf-8')
+    kept = lambda: (d / 'notes.md').read_text(encoding='utf-8') == notes
+    for name, text, args in (('approx.json', '[30, 10]', []), ('loc_fixes.json', '{"20": [["no such", "x"]]}', ['--strict'])):
+        good, final = (d / name).read_text(), (d / 'completions_final.json').read_bytes()
+        (d / name).write_text(text)
+        r = run(SCRIPTS / 'finalize.py', 'notes.md', '--force', *args, cwd=d)
+        check(f'finalize keeps the earlier notes when it stops on {name}', r.returncode != 0 and kept()
+              and name in r.stderr, r.stderr or r.stdout)
+        check('finalize writes nothing when --strict stops it', not args or (d / 'completions_final.json').read_bytes() == final)
+        (d / name).write_text(good)
+    # The approximate tags make finalize's own write longer than build_notes' write, so this limit fails only the second.
+    run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    run(SCRIPTS / 'build_notes.py', scrape, 'untagged.md', 'completions_final.json', cwd=d)
+    size = (d / 'untagged.md').stat().st_size
+    r = run('-c', SMALL_FILES, size, SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    check('finalize exits non-zero when only its own write fails, and keeps the earlier notes',
+          r.returncode != 0 and 'File too large' in r.stderr and 'build_notes.py failed' not in r.stderr
+          and kept(), r.stderr or r.stdout)
+    scrape.unlink()
+    r = run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    check('finalize stops when build_notes fails rather than check the earlier notes', r.returncode != 0
+          and 'build_notes.py failed' in r.stderr and '--- QA' not in r.stdout
+          and (d / 'notes.md').read_text(encoding='utf-8') == notes, r.stdout)
+
+
+def test_write_text(d):
+    sys.path.insert(0, str(SCRIPTS))
+    from safe_output import write_text
+    out, link = d / 'out.txt', d / 'link.txt'
+    write_text(out, 'new —')
+    plain = d / 'plain.txt'
+    plain.write_text('x')
+    check('write_text gives a new file the mode open() gives', out.stat().st_mode == plain.stat().st_mode)
+    out.chmod(0o640)
+    link.symlink_to(out)
+    write_text(link, 'through the link')
+    check('write_text writes through a symlink and keeps the mode', link.is_symlink()
+          and out.read_text() == 'through the link' and stat.S_IMODE(out.stat().st_mode) == 0o640)
+    out.chmod(0o440)
+    if os.access(out, os.W_OK):
+        print('skip write_text on a read-only output: this user may write to any file')
+    else:
+        try:
+            write_text(out, 'replaced')
+            kept = False
+        except PermissionError:
+            kept = out.read_text() == 'through the link'
+        check('write_text refuses an output the user made read-only', kept)
+    os.symlink('nope/../n.md', d / 'lost.md')
+    for script, args, name in (('build_notes.py', ['h.json', 'nope/../n.md'], 'n.md'),
+                               ('hlmap.py', ['b.txt', 'h.json', 'nope/../n.json'], 'n.json'),
+                               ('locmap.py', ['l.txt', 'l.json', 'nope/../n.txt'], 'n.txt'),
+                               ('build_notes.py', ['h.json', 'lost.md'], 'n.md')):
+        for path, text in (('h.json', json.dumps(SCRAPE)), ('b.txt', PAGES), ('l.txt', BOOK), ('l.json', json.dumps(LOC_HL)),
+                           (name, 'earlier')):
+            (d / path).write_text(text)
+        r = run(SCRIPTS / script, *args, cwd=d)
+        check(f'{script} writes nothing through a folder that does not exist, to {args[-1]}', r.returncode != 0
+              and (d / name).read_text() == 'earlier', r.stderr or r.stdout)
+    taken = d / f'fresh.txt.{os.getpid()}.tmp'
+    taken.write_text('someone else')
+    try:
+        write_text(d / 'fresh.txt', 'text')
+        kept = False
+    except FileExistsError:
+        kept = taken.read_text() == 'someone else'
+    check('write_text never replaces or deletes a file that holds its temporary name', kept)
+    r = run('-c', f'import sys; sys.path.insert(0, {str(SCRIPTS)!r})\n'
+            "from safe_output import write_text; write_text('/dev/stdout', 'to the pipe')", cwd=d)
+    check('write_text writes straight to a pipe', r.stdout == 'to the pipe', r.stderr)
 
 
 MOCK = r"""
@@ -455,7 +668,8 @@ def test_cjs_guard(d):
 
 with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
-    for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap)):
+    for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
+                     ('finalize', test_finalize), ('write_text', test_write_text)):
         (t / name).mkdir()
         fn(t / name)
     if os.path.exists(JSC):

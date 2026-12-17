@@ -26,8 +26,9 @@ The fifth run turned the recovery into scripts. The path in one line: `align_ext
 (Step 6). Every script runs from a **run directory**: a working folder that holds `pages/` (the captures) and
 `aligned.json`. The scripts themselves stay in the skill's `scripts/` folder. So `scripts/…` in every command
 below means that folder, given as an absolute path from the run directory. Set `SKILL` to the skill's directory
-once and the commands read as written. `tests/test_scripts.py` checks `hlmap.py`, `locmap.py`,
-`notebook_pages.js`, `extract_highlights.js` and `cjs.sh`'s in-page guard on made-up inputs, with no book text:
+once and the commands read as written. `tests/test_scripts.py` checks `hlmap.py`, `locmap.py`, `build_notes.py`,
+`finalize.py`, `notebook_pages.js`, `extract_highlights.js` and `cjs.sh`'s in-page guard on made-up inputs, with no
+book text:
 `python3 "$SKILL/tests/test_scripts.py"`.
 
 A sixth run, *The Art of Scalability* (382 highlights, 24 truncated, 0 hidden), recovered none of its
@@ -192,7 +193,7 @@ Gotchas:
 ## Step 3 — build the combined Markdown
 
 ```
-python3 "$SKILL/scripts/build_notes.py" ~/Downloads/<asin>_highlights.json <out>.md [completions.json] [--edition "2nd ed." --publisher Wiley --year 2013]
+python3 "$SKILL/scripts/build_notes.py" ~/Downloads/<asin>_highlights.json <out>.md [completions.json] [--edition "2nd ed." --publisher Wiley --year 2013] [--force]
 ```
 When the receiver saved the scrape instead of a download, the input is `pages/<asin>_highlights.json`.
 Emits: a citation header. Title, author and ASIN come from the scrape. Edition, publisher and year come
@@ -201,7 +202,10 @@ then `### Location N · color` sections with verbatim `> ` blockquotes. Truncate
 recovered completion get a `⚠ truncated` flag; hidden ones get `⚠ hidden` placeholders. In
 `completions.json`, a truncated loc's value is the **completion** (text after the `…`) and a hidden
 loc's value is the **full text**. Recovered entries get a `↻ recovered` tag. Re-run any time — it's
-deterministic.
+deterministic. A rerun needs `--force` to replace the earlier notes, because anything typed into
+them is lost. Before adding it, make sure nothing typed into the file needs keeping, and ask the person
+when that is unclear. The script never replaces a file that does not open with the heading of a notes
+file, such as one of its inputs.
 
 ## Step 4 — get exact extents from the Mac Kindle app (do this before any recovery)
 
@@ -416,11 +420,14 @@ file, without the captures.
    Tag spans that cross a table, a figure or a display equation in `approx.json`.
    A `WARN` line from `finalize.py` means one of those patterns no longer matches. Treat it as a stop, not
    as noise: on the fifth run 16 stale patterns scrolled past and the garbled text they targeted shipped.
-   `--strict` turns those warnings into a non-zero exit.
+   `--strict` turns those warnings into a non-zero exit, before the earlier notes are replaced. `finalize.py`
+   needs `--force` to replace earlier notes, such as the ones Step 3 built, under Step 3's rule on typed text.
+   It refuses to replace any other file, such as `overrides.json`, even with `--force`. Every run
+   rebuilds `completions_final.json`, so a correction goes in `loc_fixes.json`, never there.
 4. **Finalize and QA.**
 
    ```
-   python3 "$SKILL/scripts/finalize.py" <out>.md --publisher Wiley --year 2013 --strict
+   python3 "$SKILL/scripts/finalize.py" <out>.md --publisher Wiley --year 2013 --strict [--force]
    python3 "$SKILL/scripts/qa_words.py"
    ```
 

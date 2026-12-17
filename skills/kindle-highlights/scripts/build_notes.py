@@ -2,7 +2,7 @@
 """Build one combined, location-cited Markdown file from a Kindle notebook scrape.
 
 Usage:
-    python3 build_notes.py <highlights.json> <out.md> [completions.json] [--edition "2nd ed."] [--publisher Wiley] [--year 2013]
+    python3 build_notes.py <highlights.json> <out.md> [completions.json] [--edition "2nd ed."] [--publisher Wiley] [--year 2013] [--force]
 
 - <highlights.json> is produced by extract_highlights.js (has .book and .highlights).
 - <completions.json> (optional) maps "<loc>" -> recovered text. For a TRUNCATED
@@ -12,11 +12,17 @@ Usage:
   row has text=null, hidden=true) the value is the FULL text.
 
 Fill EDITION / PUBLISHER / YEAR below, or pass the flags, for a complete citation (not on the notebook page).
-Re-run any time; it's deterministic.
+Re-run any time; it's deterministic. A rerun needs --force to replace the earlier notes, because anything typed into them
+is lost. Even with --force it refuses to write over a file that does not open with the heading it writes, such as
+<completions.json> when <out.md> is left out. A write that fails leaves the earlier notes as they were.
 """
 import json
 import os
+import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
 
 EDITION = ""    # e.g. "2nd ed."
 PUBLISHER = ""  # e.g. "McGraw-Hill"
@@ -30,9 +36,21 @@ def reconstruct(text, completion):
     return base + joiner + completion
 
 
+def check_output(out, force):
+    """Stop unless out is new or empty, or is a notes file and force is set. The heading marks a notes file, and no input
+    has it, because each is JSON."""
+    if os.path.isfile(out) and os.path.getsize(out):
+        with open(out, encoding='utf-8', errors='replace') as f:
+            if not re.fullmatch(r'# .* — Kindle Highlights\n?', f.readline()):
+                sys.exit(f'refusing to write {out}: its first line is not the heading this script writes, so it may not be '
+                         'notes from an earlier run. Move it, or name another output.')
+        if not force:
+            sys.exit(f'{out} holds earlier notes: pass --force to replace them. Anything typed into them is lost.')
+
+
 def main():
     global EDITION, PUBLISHER, YEAR
-    argv = list(sys.argv[1:])
+    argv = [a for a in sys.argv[1:] if a != '--force']
     for flag, name in (('--edition', 'EDITION'), ('--publisher', 'PUBLISHER'), ('--year', 'YEAR')):
         if flag in argv:  # optional citation fields, so finalize.py can pass them through without editing this file
             i = argv.index(flag)
@@ -45,11 +63,13 @@ def main():
     src, out = argv[0], argv[1]
     comp_path = argv[2] if len(argv) > 2 else None
 
+    check_output(out, force='--force' in sys.argv[1:])
+
     payload = json.load(open(src))
     book = payload.get("book", {})
     data = list(payload["highlights"])
     completions = {}
-    if comp_path and os.path.exists(comp_path):
+    if comp_path:
         completions = {int(k): v for k, v in json.load(open(comp_path)).items()}
 
     data.sort(key=lambda x: (x["loc"] is None, x["loc"]))
@@ -78,7 +98,8 @@ def main():
         + f"{pend_note}."
     ) if n_trunc else ""
 
-    L = [f"# {title} — Kindle Highlights", ""]
+    heading = " ".join(title.split())  # on one line, so that check_output knows the notes on a rerun
+    L = [f"# {heading} — Kindle Highlights", ""]
     L.append(f"**{author}**" + (f" · {cite_bits}" if cite_bits else "") + (f" · Kindle (ASIN {asin})" if asin else " · Kindle"))
     L.append("")
     L.append(f"{n} highlights · {n_notes} notes · {color_note}. Quoted verbatim and located by Kindle location number.{trunc_note}")
@@ -127,7 +148,7 @@ def main():
 
     content = "\n".join(L).rstrip() + "\n"
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    open(out, "w").write(content)
+    write_text(out, content)
     print(f"wrote {out}")
     print(f"total={n} truncated={n_trunc} hidden={n_hidden} recovered={n_rec} pending={n_pending}")
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find the printed page or screen of each of the owner's Kindle highlights in the book's text.
 
-    python3 -I hlmap.py book_pages.txt <ASIN>_highlights.json highlights_pages.json
+    python3 -I hlmap.py book_pages.txt <ASIN>_highlights.json highlights_pages.json [--force]
 
 The highlights file is the kindle-highlights skill's JSON, whose `highlights` list carries `loc`, `text` and `note`.
 The output lists each highlight with `page`, the citation key of the block it was found on, or `?` when no probe
@@ -15,7 +15,8 @@ match that also keep that order serve as anchors, and a repeated match takes the
 around its location put it. Such a highlight lists its other pages under `also`. A highlight whose page still
 breaks location order is marked `"check": "out of location order"`, since its only match may be the wrong copy.
 
-It refuses to write over an input.
+It refuses to write over an input, and over an existing output unless --force is given, since a run's notes may cite
+the pages an earlier output gave. A write that fails leaves the earlier output as it was.
 """
 import bisect
 import json
@@ -24,18 +25,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from booktext import load, squash  # noqa: E402
+from safe_output import same_file, write_text  # noqa: E402
 
 MAX_COPIES = 50
-
-
-def same_file(a, b):
-    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
-    the disk stops the script, because it does not show that the file is absent."""
-    try:
-        return os.path.samefile(a, b)
-    except FileNotFoundError:
-        return os.path.realpath(a) == os.path.realpath(b)
 
 
 def matches(cat, n):
@@ -76,11 +68,13 @@ def location(h):
         return None
 
 
-def main(argv):
+def main(argv, force=False):
     if len(argv) != 3:
         sys.exit(__doc__)
     if any(same_file(argv[2], p) for p in argv[:2]):
         sys.exit('the output path is one of the inputs, so it would overwrite them')
+    if os.path.exists(argv[2]) and not force:
+        sys.exit(f'{argv[2]} exists: pass --force to replace it, or name another output')
     blocks = load(argv[0])
     cat, starts = '', []
     for b in blocks:
@@ -127,11 +121,10 @@ def main(argv):
                 row['check'] = 'out of location order'
                 unordered += 1
         out.append(row)
-    with open(argv[2], 'w', encoding='utf-8') as f:
-        json.dump(out, f, indent=1, ensure_ascii=False)
+    write_text(argv[2], json.dumps(out, indent=1, ensure_ascii=False))
     print(f'mapped {len(out) - missed} of {len(out)}, {resolved} repeats placed by location order, '
           f'{unordered} out of location order; notes {sum(bool(h["note"]) for h in out)}')
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    main([a for a in sys.argv[1:] if a != '--force'], force='--force' in sys.argv[1:])
