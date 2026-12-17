@@ -935,7 +935,7 @@ run.then(function (r) {
 CAPTURE_MOCK = r"""
 // Runs reader_capture.js's own capture() on a mocked page, against a receiver whose answers STATUS gives in order.
 // A status of 0 is a post that never gets an answer. PRINT the capture's result, or the sweep's log and end.
-var STATUS = arguments[1].split(',').map(Number), HOW = arguments[2], posted = [], now = 0;
+var STATUS = arguments[1].split(',').map(Number), HOW = arguments[2], posted = [], during = [], now = 0;
 Date.now = function () { return now; };
 var window = this, devicePixelRatio = 1, innerWidth = 800, innerHeight = 600;
 var box = { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 };
@@ -944,7 +944,7 @@ var word = { classList: ['10/23'], getBoundingClientRect: function () { return {
 var document = {
   visibilityState: 'visible',
   querySelector: function (s) { return s === '.footer-label.position' ? { innerText: 'Location 7' } : null; },
-  querySelectorAll: function (s) { return s === 'img' ? [img] : s === '.kg-client-highlight' ? [word] : []; },
+  querySelectorAll: function (s) { return s === 'img' ? (HOW === 'nopage' ? [] : [img]) : s === '.kg-client-highlight' ? [word] : []; },
   createElement: function () {
     return { getContext: function () { return { fillRect: function () {}, drawImage: function () {} }; },
              toBlob: function (done) { if (HOW === 'throws') throw new Error('canvas failed'); done('png bytes'); } };
@@ -953,7 +953,7 @@ var document = {
 var localStorage = { getItem: function () { return '{}'; }, setItem: function () {} };
 function fetch(url) {
   var status = STATUS[posted.length];
-  posted.push(url.split('8931')[1]);
+  posted.push(url.split('8931')[1]); during.push(window.__kh.last);
   if (!status) return Promise.reject(new TypeError('Failed to fetch'));
   return Promise.resolve({ ok: status === 200, status: status, text: function () {
     return Promise.resolve(status === 200 ? 'saved it' : 'b100.png already exists'); } });
@@ -963,7 +963,8 @@ var K = window.__kh;
 K.sleep = function (ms) { now += ms; return Promise.resolve(); };
 K.next = function () {};
 K.last = { r1: 'an earlier reply' };
-var run = HOW === 'sweep' ? K.sweep(26, 1, 's') : K.capture('b100'), during = K.last;
+var run = HOW === 'sweep' ? K.sweep(26, 1, 's') : K.capture('b100');
+during.push(K.last);
 run.then(
   function (r) { print(JSON.stringify({ result: r, posted: posted, log: K.sweepLog, during: during, last: K.last })); },
   function (e) { print(JSON.stringify({ threw: String(e), posted: posted })); });
@@ -990,10 +991,16 @@ def test_capture(d):
     c = r.get('result') or {}
     check('capture returns a 409 as err with the label, and posts no JSON for a PNG that was refused', r.get('posted') == [png]
           and c.get('err') == 'Error: 409 b100.png already exists' and c.get('label') == 'Location 7' and 'r1' not in c, r)
-    check('__kh.last drops the earlier reply while a capture runs, then holds its result', 'during' in r and r['during'] is None
-          and r.get('last') == c and c, r)
+    r = run('200,200')
+    # Read as the capture starts and at each of its two posts.
+    check('__kh.last is null while a capture runs, then holds its result', r.get('during') == [None] * 3
+          and r.get('last') == r.get('result') and r['last'].get('r2') == 'saved it', r)
     r = run('200,200', 'throws')
-    check('a capture that throws leaves its error in __kh.last', 'canvas failed' in (r.get('last') or {}).get('err', ''), r)
+    check('a capture that throws returns its error and leaves it in __kh.last', 'canvas failed' in (r.get('last') or {}).get('err', '')
+          and r.get('result') == r['last'], r)
+    r = run('200,200', 'nopage')
+    check('a capture with no page on screen returns an err and posts nothing', (r.get('result') or {}).get('err') == 'no page img'
+          and r.get('posted') == [], r)
     r = run('200,500')
     check('capture returns a failed JSON post as err', (r.get('result') or {}).get('err', '').startswith('Error: 500'), r)
     r = run('0')

@@ -191,7 +191,7 @@ Gotchas:
   replaces a file. It answers 409 to a name already in `pages/` and keeps the old file, so a reused name cannot lose a
   capture. An empty or cut-short body gets 400 and a failed write gets 500, and neither leaves a file, so the same file
   can be posted again. `__kh.capture` posts two files, so a capture may be half saved. Step 4 of the full-book path says
-  what to do about one a sweep took. Take one made by hand again under the next free number, or as step 6 says. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
+  what to do about one a sweep took, and step 6 about one taken by hand. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
   only when the file was written. Regional Kindle sites such
   as `read.amazon.co.uk` are refused too, because no run has used one. Add the site's origin to `ALLOWED_ORIGINS` in
   `receiver.py` to run there.
@@ -551,7 +551,7 @@ Scalability* this way.
    unchanged, so the loop stops after `__kh.END_AFTER` flips in a row that change nothing, three by default. It
    also stops when the tab goes hidden, after `__kh.stopSweep()`, or after `n` screens. Whichever it is, it posts
    `__kh.sweepLog` to the receiver before it returns, as `pages/<first capture>-sweeplog.json`, such as `b003-sweeplog.json` for `__kh.sweep(3, 700, 'b')`, and only once that post has settled sets
-   `__kh.sweepEnd` to `{why, last, label, failed}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.last = null; __kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last`. So poll
+   `__kh.sweepEnd` to `{why, last, label, failed}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.last = null; __kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last` until it is not null. Only a reply that starts with `saved` means the log is on disk. So poll
    `JSON.stringify(__kh.sweepEnd)` until it is not null, and read `why`. Anything but `end` on a full-book sweep
    means the book is not finished: `hidden` asks for the tab to be made visible and the sweep resumed under a
    new prefix, and `count` asks for another sweep, with `from` one past the last capture. Check `end` too, by comparing `__kh.sweepEnd.label` with the
@@ -568,8 +568,8 @@ Scalability* this way.
    2. Go in the reader to the screen that the highest-numbered PNG left in the series shows, and compare the two.
       The sweep flips before it captures, so it starts on the screen after that one. When no PNG is left, go to
       the screen before the series' first one.
-   3. Sweep again, with `from` set to the first failed number, and keep on past the last screen that the failed sweep
-      reached or a moved file shows.
+   3. Sweep again, with `from` set to the first failed number, and keep on until the last screen that the failed sweep
+      reached or a moved file shows is captured again.
 
    The price is capturing the good screens after that one again.
 
@@ -596,10 +596,11 @@ Scalability* this way.
    largest 36, but 80 steps were under 20, so one skipped screen between two short ones would still sum to a
    normal step. Capture a skipped screen under a new series letter (`c000`),
    since the receiver refuses a name already in `pages/`. `stitch.py` places the new series
-   after the first, so move its text into place by its footer label. To retake a bad or half-saved capture under
-   its own name instead, first move everything under that name out of `pages/` into a new folder: `<name>.png`,
+   after the first, so move its text into place by its footer label. To retake a bad capture, or a half-saved one
+   taken by hand, under its own name instead, first move everything under that name out of `pages/` into a new folder: `<name>.png`,
    `<name>.json`, `<name>.ocr.jsonl`, `<name>.cut.json` and each `recut_<name>_*`. Then go to that screen in the reader, run
-   `__kh.capture('<name>')`, read `__kh.last` until it is not null, and check that the new PNG shows the screen. Moving only the PNG would pair the new
+   `__kh.capture('<name>')`, read `__kh.last` until it is not null, and check that it holds no `err` and that the new PNG shows the screen. After an
+   `err`, move the retake's files out into another new folder and retake it again. Moving only the PNG would pair the new
    screen with the old screen's highlight positions. To put the old capture back, move the retake's files out the same
    way first, because `cutter.py` reads a screen again only when its PNG is newer than its cached OCR.
 7. **Keep the text private.** `book.txt` is the whole book's copyrighted text, so it stays in the run
