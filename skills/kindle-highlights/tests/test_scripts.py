@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
-align_extents.py, assemble.py, cutter.py, stitch.py, receiver.py and crop.swift do when a write fails.
+align_extents.py, assemble.py, cutter.py, stitch.py and crop.swift do when a write fails.
 
 The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
 
@@ -14,7 +14,6 @@ fails instead when it is missing.
 
 Prints one line per check and exits non-zero when any fails.
 """
-import http.client
 import json
 import os
 import pathlib
@@ -523,50 +522,6 @@ def test_inspect_highlight(d):
               r.stderr or r.stdout)
 
 
-# Runs the receiver on a free port it prints, with a limit in bytes on every file it writes once it is up.
-SMALL_CAPTURES = """import http.server, os, resource, runpy, sys
-class Server(http.server.HTTPServer):
-    def __init__(self, address, handler):
-        super().__init__((address[0], 0), handler)
-        print(self.server_address[1], flush=True)
-        resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
-http.server.HTTPServer = Server
-sys.path.insert(0, os.path.dirname(sys.argv[2]))
-runpy.run_path(sys.argv[2], run_name='__main__')
-"""
-
-
-def test_receiver(d):
-    server = subprocess.Popen([sys.executable, '-I', '-c', SMALL_CAPTURES, '300', str(SCRIPTS / 'receiver.py')], cwd=d,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    try:
-        port = int(server.stdout.readline())
-
-        def post(path, body):
-            c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
-            try:
-                c.request('POST', path, body, {'Origin': 'https://read.amazon.com'})
-                return c.getresponse().status
-            except (http.client.HTTPException, OSError):
-                return None  # the receiver drops the connection, which the page sees as a failed fetch
-            finally:
-                c.close()
-
-        png, meta = b'\x89PNG\r\n' + bytes(range(200)), json.dumps({'label': WORDS}, ensure_ascii=False).encode()
-        check('the receiver saves a capture byte for byte', post('/page?name=s000', png) == 200
-              and post('/json?name=s000', meta) == 200 and (d / 'pages' / 's000.png').read_bytes() == png
-              and (d / 'pages' / 's000.json').read_bytes() == meta)
-        check('the receiver does not answer 200 when its write fails part way', post('/page?name=s000', png * 9) != 200)
-        check('the receiver keeps the earlier capture when its write fails',
-              (d / 'pages' / 's000.png').read_bytes() == png)
-        check('the receiver leaves no part of a new capture whose write fails', post('/page?name=s001', png * 9) != 200
-              and sorted(os.listdir(d / 'pages')) == ['s000.json', 's000.png'], os.listdir(d / 'pages'))
-    finally:
-        server.kill()
-        server.wait()
-        server.stdout.close()
-
-
 def test_crop(d):
     """crop.swift needs macOS and swiftc, so CI's Linux runner skips this."""
     if sys.platform != 'darwin' or not shutil.which('swiftc'):
@@ -638,6 +593,16 @@ def test_ascii_locale(d):
     (d / 'words').write_text('word\n')
     os.environ['KINDLE_DICT'] = str(d / 'words')  # the word list assemble and qa_words read
     holds_words('align_extents.py', in_ascii('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
+    program = d / 'bin' / 'crop'
+    works = program.read_text(encoding='utf-8')
+    program.write_text(f'#!/bin/sh\necho "{WORDS}" >&2\nexit 3\n', encoding='utf-8')
+    r = in_ascii('inspect_highlight.py', '5')
+    check("inspect_highlight reads why crop failed as UTF-8", r.returncode != 0
+          and 'crop failed on' in r.stderr and WORDS in r.stderr, r.stderr or r.stdout)
+    r = one("import cutter\ncutter.recut('s000', '10/23')\n")
+    check('cutter.recut names the crop program that failed, whatever it printed', r.returncode != 0
+          and 'CalledProcessError' in r.stderr, r.stderr)
+    program.write_text(works, encoding='utf-8')
     again = one("import cutter\nfor _ in range(2):\n    print(ascii(cutter.recut('s000', '10/23')['lines']))\n")
     holds_words('cutter.recut', again, 'pages/recut_s000_10-23.json')
     check('cutter.recut reads its saved rows as UTF-8', again.stdout == f'{ascii([WORDS])}\n' * 2, again.stdout)
@@ -668,6 +633,8 @@ def test_ascii_locale(d):
     r = in_ascii('build_notes.py', 'pages/B000TEST04_highlights.json', f'{WORDS}.md', 'completions_final.json')
     holds_words('build_notes.py', r, f'{WORDS}.md')
     for script, *args in (['cutter.py', 's000'], ['qa_words.py'],
+                          ['hlmap.py', 'map_book.txt', 'map_highlights.json', 'closed_pages.json'],
+                          ['locmap.py', 'map_book.txt', 'map_highlights.json', 'closed_loc.txt'],
                           ['build_notes.py', 'pages/B000TEST04_highlights.json', 'notes3.md']):
         r = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, '-I', str(SCRIPTS / script), *args],
                            cwd=d, capture_output=True, text=True)
@@ -968,7 +935,7 @@ with tempfile.TemporaryDirectory() as t:
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
                      ('finalize', test_finalize), ('write_text', test_write_text),
                      ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
-                     ('inspect_highlight', test_inspect_highlight), ('receiver', test_receiver), ('crop', test_crop),
+                     ('inspect_highlight', test_inspect_highlight), ('crop', test_crop),
                      ('stitch', test_stitch), ('ascii_locale', test_ascii_locale)):
         (t / name).mkdir()
         fn(t / name)

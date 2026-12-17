@@ -28,7 +28,8 @@ change and compares its `ast` dump with the original's, which fails when the
 joined text of any string differs, when a split would turn one statement into
 two, or when the file stops parsing. A run that fails the check is left as it
 was and reported. So a run inside a docstring is never touched. Each file is replaced
-in one step, so a write that fails leaves that file as it was.
+in one step, so a write that fails leaves that file as it was. A file that changed
+after the script read it stops the run before that file is written.
 
 The line length comes from --line-length, or else from ruff's own choice of
 config: the nearest folder holding `.ruff.toml`, `ruff.toml`, or a
@@ -194,6 +195,20 @@ def run_end(lines, i):
             return j
 
 
+def read(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def report(line):
+    """Print a line at once, so a run that is killed has named each file it wrote. A reader that stopped reading, such
+    as `head`, does not stop the run part way through the files."""
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def changed_lines(path, ref):
     """Return the 1-based numbers of the lines in the file on disk that differ from REF."""
     folder, name = os.path.split(os.path.abspath(path))
@@ -270,14 +285,17 @@ def main(argv=None):
     if args.changed_since and args.changed_since.startswith("-"):
         parser.error("--changed-since takes a commit, not an option")
 
-    results = []
+    results, seen = [], set()
     for path in args.files:
+        if os.path.realpath(path) in seen:
+            print(f"{path}: skipped, because an earlier argument names the same file", file=sys.stderr)
+            continue
+        seen.add(os.path.realpath(path))
         if args.line_length:
             length, origin = args.line_length, "--line-length"
         else:
             length, origin = line_length_for(path)
-        with open(path, encoding="utf-8", newline="") as f:
-            text = f.read()
+        text = read(path)
         try:
             changed = changed_lines(path, args.changed_since) if args.changed_since else None
             new, skipped = reflow(text, length, args.ragged, changed)
@@ -301,8 +319,12 @@ def main(argv=None):
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
+            if read(path) != text:
+                print(f"{path}: changed after the script read it, so it and the files after it were left as they were",
+                      file=sys.stderr)
+                return 2
             write_text(path, new)
-            print(f"{path}: reflowed at {length} columns, from {origin}")
+            report(f"{path}: reflowed at {length} columns, from {origin}")
     return 1 if args.check and any_change else 0
 
 

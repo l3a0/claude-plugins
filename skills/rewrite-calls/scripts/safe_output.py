@@ -32,9 +32,10 @@ def write_bytes(path, data):
     output the user may not write to is refused, as open() refuses it, and a pipe is written directly, because it
     cannot be replaced.
 
-    The output becomes a new file, which has four prices. Its folder must allow new files. A hard link to the earlier
-    output keeps the earlier text. Finder tags and other extended attributes are lost. On macOS, /dev/stdout redirected
-    to a file fails, so name the file instead.
+    The output becomes a new file that keeps the earlier one's mode, which has five prices. Its folder must allow new
+    files. A hard link to the earlier output keeps the earlier text. Finder tags, other extended attributes and an
+    access control list are lost, and the owner and group become a new file's. A script killed part way can leave
+    <output>.<process id>.tmp behind. On macOS, /dev/stdout redirected to a file fails, so name the file instead.
     """
     if os.path.exists(path) and not os.path.isfile(path):
         with open(path, 'wb') as f:
@@ -49,7 +50,9 @@ def write_bytes(path, data):
     if exists and not os.access(target, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
     tmp = f'{target}.{os.getpid()}.tmp'
-    f = open(tmp, 'xb')  # 'x' stops on a file that is already there rather than replace it
+    # 'x' stops on a file that is already there rather than replace it. A copy of an earlier output starts out private,
+    # because that output may be.
+    f = open(tmp, 'xb', opener=lambda name, flags: os.open(name, flags, 0o600 if exists else 0o666))
     try:
         with f:
             f.write(data)

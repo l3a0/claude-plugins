@@ -39,7 +39,9 @@ calls it rewrote in each file.
 
 The script works out every file's new text before it writes any file, and a
 refusal in one file writes none. Each file is replaced in one step, so a write that
-fails leaves that file as it was. It refuses these cases and names the call:
+fails leaves that file as it was. A file that changed after the script read it stops
+the run before that file is written, and the files already printed stay rewritten.
+The script refuses these cases and names the call:
 
 1. A field the call lacks, such as `{severity}` for a call with no `severity=`.
 2. A spec whose count differs from the file's matching calls.
@@ -216,6 +218,15 @@ def read(path):
         return f.read()
 
 
+def report(line):
+    """Print a line at once, so a run that is killed has named each file it wrote. A reader that stopped reading, such
+    as `head`, does not stop the run part way through the files."""
+    try:
+        print(line, flush=True)
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 def parse_failure(err):
     return (f"does not parse under Python {sys.version_info.major}.{sys.version_info.minor}: "
             f"{err.msg} on line {err.lineno}")
@@ -262,8 +273,12 @@ def main(argv=None):
             parser.error("the spec must be a JSON list whose entries are strings or null")
         template = spec
 
-    results = []
+    results, seen = [], set()
     for path in paths:
+        if os.path.realpath(path) in seen:
+            print(f"{path}: skipped, because an earlier argument names the same file", file=sys.stderr)
+            continue
+        seen.add(os.path.realpath(path))
         text = read(path)
         try:
             new, changed = rewrite(text, args.target, template)
@@ -286,8 +301,12 @@ def main(argv=None):
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
+            if read(path) != text:
+                print(f"{path}: changed after the script read it, so it and the files after it were left as they were",
+                      file=sys.stderr)
+                return 2
             write_text(path, new)
-            print(f"{path}: {changed} calls rewritten")
+            report(f"{path}: {changed} calls rewritten")
     return 1 if args.check and any_change else 0
 
 

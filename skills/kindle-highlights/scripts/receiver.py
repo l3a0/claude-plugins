@@ -10,9 +10,6 @@ import re
 import sys
 from urllib.parse import urlparse, parse_qs
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from safe_output import write_bytes  # noqa: E402
-
 SCRATCH = os.getcwd()  # captures land in ./pages under the launch directory
 PAGES = os.path.join(SCRATCH, "pages")
 os.makedirs(PAGES, exist_ok=True)
@@ -71,7 +68,8 @@ class H(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"bad name")
             return
-        write_bytes(out, body)  # a write that fails drops the connection, and an earlier capture stays whole
+        with open(out, "wb") as f:
+            f.write(body)
         self.send_response(200)
         self._cors()
         self.send_header("Content-Type", "text/plain")

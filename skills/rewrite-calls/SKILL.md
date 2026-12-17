@@ -29,7 +29,7 @@ Run the steps in this order, from the root of the repository being changed. `<th
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm --list src/app/*.py
    ```
 
-2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing, then run again without it. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was. If a write itself fails, such as on a full disk, the script exits non-zero, that file and the ones after it stay as they were, and the files it had already printed stay rewritten. Free some space, then run the same command on the files it did not print.
+2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing, then run again without it. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was. If a write itself fails, such as on a full disk or a read-only file, or a file changed after the script read it, the script exits non-zero. That file and the ones after it stay as they were, and the files it had already printed stay rewritten. Fix the cause, then run the same command on the files it did not print. After a run that stopped without saying why, such as one a timeout killed, run `--check` on those files first. One of them may have been rewritten just before its line was printed, and its diff then shows the change applied a second time, so leave that file out.
 
    ```bash
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm '{func}(Alarm({args}))' src/app/*.py --check
@@ -98,13 +98,14 @@ The line length comes from `--line-length`, or else from the config file ruff it
 
 ## How a source file is written
 
-`rewrite_calls.py` and `reflow_strings.py` write the new text to a temporary file beside the source file, which then replaces it in one step. So a write that fails part way leaves the source file whole, with any edits not yet committed. The file keeps its permissions and its line endings, and a symlink still points to the same file. A read-only file is refused.
+`rewrite_calls.py` and `reflow_strings.py` write the new text to a temporary file beside the source file, which then replaces it in one step. So a write that fails part way leaves the source file whole, with any edits not yet committed. The file keeps its mode and its line endings, and a symlink still points to the same file. A read-only file stops the run when its turn comes. Just before each write the script reads the file again, and stops if it changed since the first read, so an edit saved meanwhile is not lost. An edit saved in the instant between that read and the swap still is.
 
-Replacing a file has three prices.
+Replacing a file has four prices.
 
 1. The folder must allow new files.
 2. Another hard link to the file keeps the old text.
-3. Finder tags and other extended attributes on the file are lost.
+3. Finder tags, other extended attributes and an access control list on the file are lost, and its owner and group become those of a new file.
+4. A run killed part way can leave a file named `<file>.<process id>.tmp` beside the source. It is safe to delete.
 
 ## What the scripts do not handle
 

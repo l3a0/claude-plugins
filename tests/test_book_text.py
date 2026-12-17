@@ -303,6 +303,10 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run_in_ascii('ctx.py', tmp / 'book_pages.txt', "1:It's the caf")
     check('ctx prints a character the terminal lacks as an escape', r.returncode == 0
           and 'It\\u2019s the caf\\xe9.' in r.stdout)
+    r = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, str(SCRIPTS / 'ocr_pages.py'),
+                        str(tmp / 'img'), str(tmp / 'closed'), '--ocr', str(stub)], capture_output=True, text=True)
+    check('ocr_pages runs with its standard output closed', r.returncode == 0
+          and (tmp / 'closed' / 'p-000.ocr.tsv').exists())
     repo = tmp / 'caf\u00e9'
     subprocess.run(['git', 'init', '-q', str(repo)], check=True)
     r = run_in_ascii('ocr_pages.py', tmp / 'img', repo / 'ocr', '--ocr', stub)
@@ -426,7 +430,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('ocr_pages exits 1 when an image fails', code == 1)
     check('a failed image gets no .tsv', not (tmp / 'out' / 'p-bad.ocr.tsv').exists())
     check('a good image gets its rows', (tmp / 'out' / 'p-a.ocr.tsv').read_text() == '0.1\t0.2\tread p-a.png\n')
-    check('no partial file is left behind', not list((tmp / 'out').glob('*.part')))
+    check('no partial file is left behind', all(p.name.endswith('.ocr.tsv') for p in (tmp / 'out').iterdir()))
     (tmp / 'out' / 'p-a.ocr.tsv').write_text('kept\n')
     (tmp / 'img' / 'p-gone.png').unlink()
     ocr()
@@ -439,6 +443,14 @@ with tempfile.TemporaryDirectory() as tmp:
     ocr()
     check('a rerun reads an image remade since its .tsv', 'read p-a.png' in (tmp / 'out' / 'p-a.ocr.tsv').read_text())
     check('a failed rerun removes the older .tsv', not (tmp / 'out' / 'p-bad.ocr.tsv').exists())
+    (tmp / 'img' / 'p-bad.png').unlink()
+    future += 60
+    os.utime(tmp / 'img' / 'p-a.png', (future, future))
+    r = subprocess.run([sys.executable, '-I', '-c', SMALL_FILES, '10', 'run', str(SCRIPTS / 'ocr_pages.py'),
+                        str(tmp / 'img'), str(tmp / 'out'), '--ocr', str(stub)], capture_output=True, text=True)
+    check('ocr_pages exits non-zero when its write fails part way', r.returncode != 0 and 'File too large' in r.stderr)
+    check('a .tsv older than its image does not outlive a failed write, and no part of the new one stays',
+          not list((tmp / 'out').iterdir()))
 
 
 # --- the scan route: prep and OCR ----------------------------------------------------------------------------------

@@ -39,6 +39,29 @@ sys.path.insert(0, os.path.dirname(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
+# Runs a script over two files. An edit is saved to the second file right after the first one's swap, and a kill comes
+# right before the second one's swap.
+# It also stops when another user could have read a temporary file that already holds its text.
+SECOND_SWAP = """import os, runpy, shutil, sys
+when, files, swap, swaps, copymode = sys.argv[1], sys.argv[2:4], os.replace, [], shutil.copymode
+def private(a, b):
+    if os.stat(b).st_mode & 0o077:
+        sys.exit('another user could read the text')
+    copymode(a, b)
+shutil.copymode = private
+def replace(a, b):
+    swaps.append(b)
+    if when == 'kill' and len(swaps) == 2:
+        DOES
+    swap(a, b)
+    if when == 'edit' and len(swaps) == 1:
+        DOES
+os.replace = replace
+sys.argv = sys.argv[4:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
 # Makes ASCII the encoding Python prints in and reads other programs' output in. It stands in for every locale that is
 # not UTF-8, such as Latin-1, because the C locale is on every machine and stops on any character Latin-1 would garble.
 ASCII_LOCALE = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
@@ -464,6 +487,54 @@ with tempfile.TemporaryDirectory() as root:
         check(f"{script} keeps the source file's line endings", new.count(b'\r\n') == new.count(b'\n') >= 40)
         os.remove(file)
         write(file, source)
+        done = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, os.path.join(SCRIPTS, script),
+                               *before, file, *after], capture_output=True, text=True)
+        check(f'{script} rewrites a file with its standard output closed', done.returncode == 0
+              and changed in read(file).encode())
+
+        # The run stops at the second swap, once by an edit saved after the script read the file and once by a kill.
+        write(link := os.path.join(folder, 'n.py'), source)
+        for name, does in (('edit', "open(files[1], 'a').write('saved = 1\\n')"), ('kill', 'os.kill(os.getpid(), 9)')):
+            write(file, source)
+            write(link, source)
+            os.chmod(link, 0o600)
+            done = subprocess.run([sys.executable, '-c', SECOND_SWAP.replace('DOES', does), name, file, link,
+                                   os.path.join(SCRIPTS, script), *before, file, link, *after],
+                                  capture_output=True, text=True)
+            check(f'{script} has printed each file it wrote before the {name}', changed in read(file).encode()
+                  and done.stdout.startswith(f'{file}: ') and link not in done.stdout)
+            if name == 'edit':
+                check(f'{script} stops on a file that changed after it was read, and keeps the change',
+                      done.returncode == 2 and read(link) == source + 'saved = 1\n' and f'{link}: changed' in done.stderr)
+            else:
+                left = [n for n in os.listdir(folder) if n.endswith('.tmp')]
+                check(f'{script} killed before a swap leaves the source whole, and a copy no other user can read',
+                      done.returncode == -9 and read(link) == source and len(left) == 1
+                      and stat.S_IMODE(os.stat(os.path.join(folder, left[0])).st_mode) == 0o600)
+                for n in left:
+                    os.remove(os.path.join(folder, n))
+        os.remove(link)
+
+        # A reader that stops reading, and one file named twice.
+        many = [os.path.join(folder, f'm{n}.py') for n in range(12)]
+        for name in many:
+            write(name, source)
+        reader, writer = os.pipe()
+        os.close(reader)
+        done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many, *after], stdout=writer,
+                              stderr=subprocess.PIPE, text=True)
+        os.close(writer)
+        check(f'{script} rewrites every file when nothing reads what it prints', done.returncode == 0
+              and not done.stderr and all(changed in read(name).encode() for name in many))
+        once = read(many[0])
+        for name in many[:2]:
+            write(name, source)
+        os.symlink('m0.py', link)
+        done = run(script, *before, many[0], link, many[0], many[1], *after)
+        check(f'{script} rewrites a file named twice once, and the files after it', done.returncode == 0
+              and read(many[0]) == read(many[1]) == once and done.stderr.count('skipped') == 2)
+        os.remove(file)
+        write(file, source)
         os.chmod(file, 0o440)
         if os.access(file, os.W_OK):
             print(f'skip {script} on a read-only file: this user may write to any file')
@@ -501,6 +572,13 @@ with tempfile.TemporaryDirectory() as root:
     write(file, 'f(\n    "caf\u00e9 one two three four five six seven"\n)\n')
     done = run_in_ascii('reflow_strings.py', file, '--line-length', '40', '--changed-since', 'HEAD')
     check('--changed-since reads a diff that holds a character outside ASCII', done.returncode == 0
+          and 'reflowed' in done.stdout)
+    with open(file, 'wb') as f:
+        f.write('f("caf\u00e9")\n'.encode('latin-1'))
+    git('commit', '-qam', 'y')
+    write(file, 'f(\n    "caf\u00e9 one two three four five six seven"\n)\n')
+    done = run('reflow_strings.py', file, '--line-length', '40', '--changed-since', 'HEAD')
+    check('--changed-since reads a diff whose older lines are not UTF-8', done.returncode == 0
           and 'reflowed' in done.stdout)
 
     write(path, 'f(\n')
