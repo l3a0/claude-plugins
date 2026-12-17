@@ -55,7 +55,7 @@ def block(first_line):
 
 
 CALLER = block("cd <checkout>\n")
-BRANCHES = block('MERGED="<scratch>/merged-commits.txt"\nMERGEDPRS=')
+BRANCHES = block("{ git branch --no-column --format=").replace("<this skill>", str(SCRIPT.parent.parent))
 
 
 class Repo:
@@ -523,6 +523,8 @@ def whole():
     clears("a commit only a local branch named origin/main holds exits non-zero", False, "safe=[]", namesake)
     clears("a commit only a remote other than origin holds exits non-zero", False, "safe=[]", held("refs/remotes/pr/7"))
     clears("a commit only an unmerged pull request holds exits non-zero", False, "safe=[]", held("refs/pr-heads/18"))
+    clears("a commit only another remote's origin/ branch holds exits non-zero", False, "safe=[]", held("refs/remotes/fork/origin/x"))
+    clears("a commit only a local branch named like a merged pull request's number holds exits non-zero", False, "safe=[]", held("refs/heads/8"))
     clears("a commit a merged pull request holds exits 0", True, "safe=[merged-pr/8]", held("refs/pr-heads/8"))
     clears("a commit listed as merged exits 0", True, "safe=[merged-pr]", held(None, "other", "own"))
     clears("another commit listed as merged exits non-zero", False, "safe=[]", held(None, "other"))
@@ -700,6 +702,70 @@ def branch_list(shell):
         names("a HEAD during a bisect", "* (no branch, bisect started on ")
 
 
+def hash_name(shell):
+    """git reads a name of 40 hex characters as the commit it spells, not as the branch."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        name = repo.git(repo.repo, "rev-parse", "main")
+        own = repo.git(repo.repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "own")
+        repo.git(repo.repo, "update-ref", f"refs/heads/{name}", own)
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)))
+        check(f"{shell}: the branch loop judges a branch named like a commit on main by its own commit",
+              done.stdout == f"{name} {own[:7]} ahead=1 safe=[]\n", done.stdout + done.stderr)
+
+
+def columns(shell):
+    """git can put several branches on one line, and the loop reads one branch from each line."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        main = repo.git(repo.repo, "rev-parse", "main")
+        own = repo.git(repo.repo, "commit-tree", "main^{tree}", "-p", "main", "-m", "own")
+        for name, at in (("done", main), ("unpushed", own)):
+            repo.git(repo.repo, "update-ref", f"refs/heads/{name}", at)
+        repo.git(repo.repo, "config", "column.ui", "always")
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)), COLUMNS="200")
+        check(f"{shell}: the branch loop prints one line for each branch when git is set to print columns",
+              done.stdout == f"done {main[:7]} ahead=0 safe=[main]\nunpushed {own[:7]} ahead=1 safe=[]\n", done.stdout + done.stderr)
+
+
+def unjudged(shell):
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        repo.git(repo.repo, "branch", "side")
+        head = repo.git(repo.repo, "rev-parse", "side")
+        done = repo.run(shell, "-c", BRANCHES.replace("<scratch>", str(repo.scratch)), HOURS="x")
+        check(f"{shell}: the branch loop prints no safe= for a commit the script could not judge",
+              done.stdout == f"side {head[:7]} ahead=0 \n", done.stdout + done.stderr)
+
+
+def one_commit():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Repo(tmp)
+        tree = repo.worktree("feat", commit=True)
+        head, main = repo.git(tree, "rev-parse", "HEAD"), repo.git(tree, "rev-parse", "main")
+        for name in ("gh", "lsof"):
+            repo.stub(name, 'touch "$STUB/called"')
+
+        def prints(name, code, out, *args):
+            done = repo.run("bash", str(SCRIPT), str(repo.scratch), "--safe", *args)
+            check(f"with --safe, {name}", (done.returncode, done.stdout) == (code, out) and bool(done.stderr) == (code == 2),
+                  f"exit {done.returncode}\n{done.stdout}{done.stderr}")
+        prints("a commit on origin/main exits 0", 0, "safe=[main]\n", main)
+        prints("a commit nothing on GitHub holds exits 1", 1, "safe=[]\n", head)
+        for ref in ("aaa/f", "origin/f", "zzz/f"):
+            repo.git(repo.repo, "update-ref", f"refs/remotes/{ref}", "feat")
+        for setting in ("column.ui", "color.ui"):
+            repo.git(repo.repo, "config", setting, "always")
+            done = repo.run("bash", str(SCRIPT), str(repo.scratch), "--safe", head, COLUMNS="200")
+            check(f"with --safe, {setting}=always hides no branch on origin", done.stdout == "safe=[origin/f]\n", done.stdout + done.stderr)
+            repo.git(repo.repo, "config", "--unset", setting)
+        tree_hash = repo.git(tree, "rev-parse", "HEAD^{tree}")
+        for name, *args in (("a missing commit", ), ("an empty one", ""), ("a branch's name", "main"), ("a short hash", main[:7]),
+                            ("a hash no commit here has", "1" * 40), ("a hash that is no commit's", tree_hash)):
+            prints(f"{name} is refused", 2, "", *args)
+        check("with --safe, neither gh nor lsof runs", not (repo.root / "called").exists())
+
+
 def caller(shell):
     with tempfile.TemporaryDirectory() as tmp:
         repo = Repo(tmp)
@@ -720,6 +786,7 @@ def caller(shell):
 
 
 whole()
+one_commit()
 pull_requests()
 moves()
 transcripts()
@@ -728,6 +795,9 @@ for name in ("bash", "zsh"):
     if shutil.which(name):
         branches(name)
         branch_list(name)
+        hash_name(name)
+        columns(name)
+        unjudged(name)
         caller(name)
     else:
         print(f"skip {name}: not installed")
