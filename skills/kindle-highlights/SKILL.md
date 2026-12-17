@@ -27,8 +27,8 @@ The fifth run turned the recovery into scripts. The path in one line: `align_ext
 `aligned.json`. The scripts themselves stay in the skill's `scripts/` folder. So `scripts/…` in every command
 below means that folder, given as an absolute path from the run directory. Set `SKILL` to the skill's directory
 once and the commands read as written. `tests/test_scripts.py` checks `receiver.py`, `hlmap.py`, `locmap.py`, `build_notes.py`,
-`finalize.py`, `notebook_pages.js`, `extract_highlights.js` and `cjs.sh`'s in-page guard on made-up inputs, with no
-book text:
+`finalize.py`, `cutter.py`'s reuse of cached OCR, `reader_capture.js`, `notebook_pages.js`, `extract_highlights.js`
+and `cjs.sh`'s in-page guard on made-up inputs, with no book text:
 `python3 "$SKILL/tests/test_scripts.py"`.
 
 A sixth run, *The Art of Scalability* (382 highlights, 24 truncated, 0 hidden), recovered none of its
@@ -167,11 +167,11 @@ Gotchas:
   "$SKILL/scripts/cjs.sh" W T -e 'window.__khNoDownload = true'
   "$SKILL/scripts/cjs.sh" W T "$SKILL/scripts/extract_highlights.js"
   "$SKILL/scripts/cjs.sh" W T -e "window.__khSaved = null; fetch('http://127.0.0.1:8931/json?name=<ASIN>_highlights', {method: 'POST', body: window.__khl}).then(r => r.text()).then(t => window.__khSaved = t, e => window.__khSaved = String(e)); 'posted'"
-  "$SKILL/scripts/cjs.sh" W T -e 'window.__khSaved'                 # repeat while it is empty, then check it starts with "saved"
+  "$SKILL/scripts/cjs.sh" W T -e 'window.__khSaved'                 # repeat until it prints a reply, then check it starts with "saved"
   ```
 
   The receiver saves `pages/<ASIN>_highlights.json`, where Step 4 looks for it. It keeps a file that is already
-  there, so before posting a second scrape of the same book, move the first one out of `pages/`. A reply that says
+  there, so before posting a second scrape of the same book, move the first one out of `pages/` into a new folder. A reply that says
   the file `already exists` means the new scrape was not saved.
 - The export limit doesn't just truncate: past its budget it **hides highlights entirely** —
   the row has a location but NO text (only the banner). The scraper keeps these
@@ -189,8 +189,9 @@ Gotchas:
   `curl` against it needs `-H "Origin: https://read.amazon.com"`. A refused `fetch` shows in the page only as
   `TypeError: Failed to fetch`, and the receiver prints the refused origin to its stderr. The receiver also never
   replaces a file. It answers 409 to a name already in `pages/` and keeps the old file, so a reused name cannot lose a
-  capture. An empty or cut-short body gets 400 and a failed write gets 500, and neither leaves a file, so the same name
-  can be posted again. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
+  capture. An empty or cut-short body gets 400 and a failed write gets 500, and neither leaves a file, so the same file
+  can be posted again. `__kh.capture` posts two files, so when only one was saved, retake the screen as step 6 of the
+  full-book path says. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
   only when the file was written. Regional Kindle sites such
   as `read.amazon.co.uk` are refused too, because no run has used one. Add the site's origin to `ALLOWED_ORIGINS` in
   `receiver.py` to run there.
@@ -383,9 +384,10 @@ file, without the captures.
 1. **Sweep once, continuously.** Jump to the first blocked highlight (`__kh.jump(startPos)`),
    then sweep in batches that each start one past the last, `__kh.sweep(1, 25)`, `__kh.sweep(26, 25)` and so on.
    Poll `__kh.sweepLog` for progress and `__kh.sweepEnd` for each batch's end, as the full-book path's step 4 says,
-   until the last blocked token has appeared and then left the screen. A batch that repeats a `from` saves nothing,
-   because the receiver keeps the first captures, and each of its log entries carries an `err` that starts with
-   `Error: 409`. Budget ~5,500 characters per two-column screen at
+   until the last blocked token has appeared and then left the screen. Read `__kh.sweepEnd.failed` after each
+   batch too, because a batch that reuses a number saves nothing under it and the reader still moves on. Handle each
+   name in it as that step says rather than under a new letter, because `assemble.py` joins a highlight's screens
+   in name order. Budget ~5,500 characters per two-column screen at
    font index 4 (`align_extents.py` prints the estimate). One continuous sweep of ~100 screens
    beats per-cluster jumps once the blocked span covers most of the book. If the sweep has to
    resume in a new window (see the full-screen gotcha), give the new series a new prefix
@@ -465,7 +467,7 @@ When nothing is fully hidden, skip both the full sweep and geometry x-cuts:
    ~44 captures total instead of ~300.
 2. **Per cluster:** open the annotations panel → jump to the cluster's first highlight
    (`#notebook-grouped-item-<startPos>`) → **close the panel** (see the key-swallowing gotcha)
-   → capture → flip → capture … until the cluster's LAST token (`<start>/<end>` of its last
+   → capture → flip → capture …, numbering the captures on from cluster to cluster, until the cluster's LAST token (`<start>/<end>` of its last
    truncated highlight) has appeared and then left the screen. ~3 screens per cluster.
 3. **Cut by prefix anchor, not geometry.** Proportional-x boundary cuts assume monospace and
    overshoot by 3–4 words in the book's proportional font. Instead: take the OCR lines inside
@@ -547,16 +549,25 @@ Scalability* this way.
    unchanged, so the loop stops after `__kh.END_AFTER` flips in a row that change nothing, three by default. It
    also stops when the tab goes hidden, after `__kh.stopSweep()`, or after `n` screens. Whichever it is, it posts
    `__kh.sweepLog` to the receiver before it returns, as `pages/<first capture>-sweeplog.json`, such as `b003-sweeplog.json` for `__kh.sweep(3, 700, 'b')`, and only once that post has settled sets
-   `__kh.sweepEnd` to `{why, last, label}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last`. So poll
+   `__kh.sweepEnd` to `{why, last, label, failed}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last`. So poll
    `JSON.stringify(__kh.sweepEnd)` until it is not null, and read `why`. Anything but `end` on a full-book sweep
    means the book is not finished: `hidden` asks for the tab to be made visible and the sweep resumed under a
-   new prefix, and `count` asks for a larger `n`. Check `end` too, by comparing `__kh.sweepEnd.label` with the
+   new prefix, and `count` asks for another sweep, with `from` one past the last capture. Check `end` too, by comparing `__kh.sweepEnd.label` with the
    book's last location or page, because three flips swallowed by an open panel or a stuck reader look the same
    as the end. A reader slower than the six-second wait for each render can do the same, and raising
    `__kh.END_AFTER` before the sweep gives it more flips. The log is cumulative within a page load, so a
    later batch's file repeats the earlier entries, and a new page load starts a new log. A log entry with an `err`, or with `changed: false` before the
-   last three, marks a capture to check. An `err` means at least one of the screen's two files was not saved, so
-   capture that screen again as step 6 says. Until this check existed the loop never noticed the end, and only a
+   last three, marks a capture to check. `__kh.sweepEnd.failed` names the captures of that sweep
+   with an `err`, which means at least one of the screen's two files was not saved. There are two cases.
+
+   - **The `err` starts with `Error: 409` and the name already held another screen.** Leave that file alone. Move
+     every capture file this sweep saved after the first refused name out of `pages/` into a new folder, go back in
+     the reader to the screen before the first refused one, and sweep again from one more than the highest number
+     left in `pages/`. The sweep flips before it captures, so it starts at the refused screen.
+   - **Any other `err`.** Go back to that screen and retake it under its own name, as step 6 says. Then return
+     the reader to the last screen captured before sweeping on, because a sweep starts from the screen it shows.
+
+   Until the sweep checked for its own end, the loop never noticed it, and only a
    reload stopped it. The 2026-11-08 run of *The Evaluation and Optimization of Trading Strategies* reached its
    186th and last screen and kept flipping, with nothing to tell the session it had finished.
 5. **Stitch.** From the run directory, with `swiftc` installed as for Step 5's other paths:
@@ -578,10 +589,13 @@ Scalability* this way.
    skips one. The location steps are a weaker check. On the sixth run the median step was 31 locations and the
    largest 36, but 80 steps were under 20, so one skipped screen between two short ones would still sum to a
    normal step. Capture a skipped screen under a new series letter (`c000`),
-   since the receiver refuses a name already in `pages/`. To retake a bad capture under its own name instead, first
-   move both `<name>.png` and `<name>.json` out of `pages/`. `cutter.py` reads the screen again when the PNG is newer
-   than its cached OCR. `stitch.py` places the new series
-   after the first, so move its text into place by its footer label.
+   since the receiver refuses a name already in `pages/`. `stitch.py` places the new series
+   after the first, so move its text into place by its footer label. To retake a bad or half-saved capture under
+   its own name instead, first move everything under that name out of `pages/` into a new folder: `<name>.png`,
+   `<name>.json`, `<name>.ocr.jsonl`, `<name>.cut.json` and each `recut_<name>_*`. Then run
+   `__kh.capture('<name>').then(r => __kh.last = r)` and read `__kh.last`. Moving only the PNG would pair the new
+   screen with the old screen's highlight positions. To put the old capture back, move the retake's files out the same
+   way first, because `cutter.py` reads a screen again only when its PNG is newer than its cached OCR.
 7. **Keep the text private.** `book.txt` is the whole book's copyrighted text, so it stays in the run
    directory with the captures, like extracted highlights. Keep the run directory outside any git repository,
    where one `git add -A` would stage it. Step 6's cleanup applies: restore the display settings, stop the

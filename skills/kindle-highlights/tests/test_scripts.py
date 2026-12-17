@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check receiver.py, hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
-align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails.
+align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails, and that cutter.py reads a newer capture.
 
 The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard, and the reader's capture and sweep.
 
@@ -18,6 +18,7 @@ import json
 import os
 import pathlib
 import re
+import select
 import socket
 import sqlite3
 import stat
@@ -515,8 +516,9 @@ def test_cutter_recapture(d):
 
     first = read('invent', 1000, 1000)
     check('cutter reads a new capture', first.count('invent') == 2, first)
-    out = read('second', 1000, 1000)
-    check('cutter reuses the cached OCR of a capture that has not changed', out.count('invent') == 2, out)
+    for when in (1000, 2000):  # the cache is dated 2000, so a capture as old as its cache is not newer
+        out = read('second', when, when)
+        check(f'cutter reuses the cached OCR of a capture dated {when}', out.count('invent') == 2, out)
     out = read('second', 3000, 1000)
     check('cutter.ocr and recut read a recaptured screen again', out.count('second') == 2 and 'invent' not in out, out)
     out = read('third', 1000, 3000)
@@ -526,15 +528,19 @@ def test_cutter_recapture(d):
     check('cutter still reads the cache when the capture is gone', out.count('second') == 1 and out.count('third') == 1, out)
 
 
-# Runs receiver.py on a free port, so the test never meets a real receiver on 8931. It prints the host the script asked
-# for and the port it got. A second argument limits every file it writes to that many bytes, so a longer write fails.
-RECEIVER = """import http.server, resource, runpy, sys
-real = http.server.HTTPServer
-def serve(address, handler):
-    server = real((address[0], 0), handler)
-    print(address[0], server.server_address[1], flush=True)
-    return server
-http.server.HTTPServer = serve
+# Runs receiver.py on a free port, whichever server class it uses, so the test never meets a real receiver on 8931. It
+# prints the host the script asked for and the port it got, once the server listens. A second argument limits every file
+# it writes to that many bytes, so a longer write fails.
+RECEIVER = """import resource, runpy, socketserver, sys
+server = socketserver.TCPServer
+real_bind, real_activate = server.server_bind, server.server_activate
+def bind(self):
+    self.server_address = (self.server_address[0], 0)
+    real_bind(self)
+def activate(self):
+    real_activate(self)
+    print(*self.server_address, flush=True)
+server.server_bind, server.server_activate = bind, activate
 if len(sys.argv) > 2:
     resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[2]),) * 2)
 runpy.run_path(sys.argv[1], run_name='__main__')
@@ -548,34 +554,47 @@ def test_receiver(d):
     def start(*limit):
         p = subprocess.Popen([sys.executable, '-I', '-c', RECEIVER, str(SCRIPTS / 'receiver.py'), *map(str, limit)],
                              cwd=d, stdout=subprocess.PIPE, stderr=open(d / 'stderr', 'w'), text=True)
+        if not select.select([p.stdout], [], [], 20)[0]:
+            p.kill()
+            sys.exit('receiver.py did not start within 20 seconds')
         host, port = p.stdout.readline().split()
         return p, host, int(port)
 
     def post(path, body, origin=READER, length=None, method='POST'):
-        """Send one request, saying the body is length bytes long, and return the status and the reply's text."""
+        """Send one request, saying the body is length bytes long. Return the status, the reply's text and its headers.
+
+        A status of 0 is a connection dropped with no answer.
+        """
         head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n' + (f'Origin: {origin}\r\n' if origin else '')
-        with socket.create_connection(('127.0.0.1', port), timeout=20) as s:
-            s.sendall(f'{head}Content-Length: {len(body) if length is None else length}\r\n\r\n'.encode() + body)
-            s.shutdown(socket.SHUT_WR)
-            reply = b''.join(iter(lambda: s.recv(65536), b'')).decode()
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=20) as s:
+                s.sendall(f'{head}Content-Length: {len(body) if length is None else length}\r\n\r\n'.encode() + body)
+                s.shutdown(socket.SHUT_WR)
+                reply = b''.join(iter(lambda: s.recv(65536), b'')).decode()
+        except OSError as e:
+            return 0, str(e), ''
         headers, _, text = reply.partition('\r\n\r\n')
-        return int(headers.split()[1]) if headers else 0, text, headers  # 0 is a connection dropped with no answer
+        return int(headers.split()[1]) if headers else 0, text, headers
 
     def held():
         return {f.name: f.read_bytes() for f in pages.iterdir()}
+
+    def readable(r, name):
+        """Whether the page may read the answer r, and the receiver printed it."""
+        return f'Access-Control-Allow-Origin: {READER}' in r[2] and f'answered {r[0]}: {name} ' in (d / 'stderr').read_text()
 
     p, host, port = start()
     try:
         check('receiver binds 127.0.0.1', host == '127.0.0.1', host)
         r = post('/page?name=b100.png', b'first')
         check('receiver saves a capture', r[:2] == (200, 'saved b100.png 5') and held() == {'b100.png': b'first'}, (r, held()))
-        for name in ('b100.png', 'b100'):
-            r = post('/page?name=' + name, b'second, longer')
-            check(f'receiver answers 409 to a second POST to {name} and keeps the first capture',
+        # A real capture is far larger than one read from the socket, and an answer sent before the whole body is read
+        # reaches the page as a dropped connection.
+        for name, body in (('b100.png', b'second, longer'), ('b100', b'x' * 5_000_000)):
+            r = post('/page?name=' + name, body)
+            check(f'receiver answers 409 to a second POST of {len(body)} bytes to {name} and keeps the first capture',
                   r[0] == 409 and 'b100.png already exists' in r[1] and held() == {'b100.png': b'first'}, (r, held()))
-            check(f'the page can read the 409 to {name}', f'Access-Control-Allow-Origin: {READER}' in r[2], r[2])
-        check('receiver prints the refused name', 'b100.png already exists' in (d / 'stderr').read_text(),
-              (d / 'stderr').read_text())
+            check(f'the page can read the 409 to {name}, and the receiver prints it', readable(r, 'b100.png'), r)
         r = post('/json?name=b100', b'{}')
         check('receiver saves the JSON beside a PNG of the same name', r[0] == 200 and held().get('b100.json') == b'{}', r)
         r = post('/json?name=b100', b'{"a": 1}')
@@ -583,13 +602,14 @@ def test_receiver(d):
         before = held()
         for what, body, length in (('a cut-short', b'part', 100), ('an empty', b'', 0)):
             r = post('/page?name=b101', body, length=length)
-            check(f'receiver answers 400 to {what} body and saves nothing', r[0] == 400 and held() == before, (r, held()))
+            check(f'receiver answers 400 to {what} body and saves nothing', r[0] == 400 and held() == before
+                  and readable(r, 'b101.png'), (r, held()))
         (pages / 'b101.png.part').write_bytes(b'left by a receiver killed part way')
         r = post('/page?name=b101', b'whole')
         check('the same name can be posted again after a capture that failed',
               r[0] == 200 and held() == {**before, 'b101.png': b'whole'}, (r, held()))
         before = held()
-        for origin in ('https://evil.example', None):
+        for origin in ('https://evil.example', READER + '.evil.example', None):
             r = post('/page?name=b102', b'x', origin=origin)
             check(f'receiver refuses Origin {origin}', r[0] == 403 and held() == before, r)
         check('receiver answers the preflight from the reader', post('/page', b'', method='OPTIONS')[0] == 204)
@@ -600,15 +620,29 @@ def test_receiver(d):
         r = post('/page?name=b104', b'x')
         check('receiver refuses a name that links outside pages/', r[0] == 400 and not (d / 'outside.png').exists(), r)
         (pages / 'b104.png').unlink()
+        (d / 'outside.png').write_bytes(b'not a capture')
+        (pages / 'b104.png.part').symlink_to(d / 'outside.png')
+        r = post('/page?name=b104', b'x')
+        check('receiver writes through no link left under the .part name', r[0] == 200 and not (pages / 'b104.png').is_symlink()
+              and (d / 'outside.png').read_bytes() == b'not a capture' and held()['b104.png'] == b'x', r)
+        (pages / 'b105.png.part').mkdir()
+        r = post('/page?name=b105', b'x')
+        check('receiver answers 500 when it cannot clear the .part name', r[0] == 500 and readable(r, 'b105.png'), r)
+        (pages / 'b105.png.part').rmdir()
+        for _ in range(2):
+            r = post('/page?name=%1b[31m%0d%07', b'x')
+        printed = r[1] + (d / 'stderr').read_text()
+        check('a name with control characters reaches neither the reply nor the terminal as sent', r[0] == 409
+              and not re.search(r'[\x00-\x09\x0b-\x1f]', printed), repr(printed))
     finally:
         p.kill()
         p.wait()
     before = held()
-    p, host, port = start(50)
+    p, host, port = start(1000)
     try:
-        r = post('/page?name=b105', b'x' * 100)
+        r = post('/page?name=b105', b'x' * 2000)
         check('receiver answers 500 to a write that fails and leaves no file', r[0] == 500 and 'b105.png not saved' in r[1]
-              and held() == before, (r, sorted(held())))
+              and held() == before and readable(r, 'b105.png'), (r, sorted(held())))
         r = post('/page?name=b105', b'x' * 10)
         check('the same name can be posted again after a write that failed', r[0] == 200 and held()['b105.png'] == b'x' * 10, r)
     finally:
@@ -958,6 +992,9 @@ def test_capture(d):
     log = (r.get('log') or [{}])[0]
     check('a refused name shows in sweepLog with its err and label', log.get('name') == 's026' and log.get('label') == 'Location 7'
           and log.get('err') == 'Error: 409 b100.png already exists', r)
+    check('sweepEnd names the captures that were not saved', (r.get('result') or {}).get('failed') == ['s026'], r)
+    check('sweepEnd names no capture when every one was saved',
+          (run('200,200,200', 'sweep').get('result') or {}).get('failed') == [], r)
     check('a batch posts its log under its first capture\'s name', r.get('posted') == [
         '/page?name=s026.png', '/json?name=s026-sweeplog.json'], r)
 

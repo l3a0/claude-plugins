@@ -88,12 +88,16 @@ class H(http.server.BaseHTTPRequestHandler):
         # rename below. A receiver killed part way leaves only the .part file, which no name can reach and a retry replaces.
         part = out + ".part"
         try:
-            with open(part, "wb") as f:
+            if os.path.lexists(part):
+                os.unlink(part)
+            with open(part, "xb") as f:  # "x" never follows a link, which could lead out of PAGES
                 f.write(body)
             os.replace(part, out)
         except OSError as e:
-            if os.path.exists(part):
+            try:
                 os.unlink(part)
+            except OSError:
+                pass
             return self._answer(500, "%s not saved: %s" % (saved, e.strerror))
         self._answer(200, "saved %s %d" % (saved, len(body)))
 

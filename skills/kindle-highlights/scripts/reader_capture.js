@@ -14,7 +14,7 @@
  *   __kh.sweep(1, 25, 's')                      // 25 × (next page → wait for the new render → capture 's001'..'s025')
  *                                               // The next batch is __kh.sweep(26, 25, 's'): a name is never reused
  *   JSON.stringify(__kh.sweepLog.slice(-5))     // poll progress: [i, changed, label, tokens] per screen
- *   JSON.stringify(__kh.sweepEnd)               // null while sweeping; then {why: 'end'|'hidden'|'stopped'|'count', ...}
+ *   JSON.stringify(__kh.sweepEnd)               // null while sweeping; then {why: 'end'|'hidden'|'stopped'|'count', failed: [], ...}
  *   __kh.stopSweep()                            // ask a running sweep to stop after the screen it is on
  *
  * Each capture POSTs two files to the localhost receiver (scripts/receiver.py), which keeps an existing file and answers
@@ -129,6 +129,7 @@
   K.sweep = async (from, n, prefix) => {
     K.sweeping = true; K.stopRequested = false; K.sweepEnd = null; K.sweepLog = K.sweepLog || [];
     let still = 0, why = 'count';
+    const failed = [];
     for (let i = from; i < from + n; i++) {
       if (K.stopRequested) { why = 'stopped'; break; }
       const before = K.imgSrc(), lb = K.label();
@@ -138,6 +139,7 @@
       await K.sleep(1300);
       const name = K.capName(prefix, i);
       let r; try { r = await K.capture(name); } catch (e) { r = { err: String(e) }; }
+      if (r.err) failed.push(name);
       const changed = K.imgSrc() !== before;
       K.sweepLog.push({ i, name, changed, waited: Date.now() - t0, fromLabel: lb, label: r.label, toks: r.toks, nRects: r.nRects, err: r.err, vis: document.visibilityState });
       if (document.visibilityState !== 'visible') { why = 'hidden'; break; }
@@ -147,7 +149,7 @@
     // Build the result first and publish it only once the log's post has settled, so a session that acts on a
     // non-null sweepEnd, such as by reloading, cannot lose the log.
     const last = K.sweepLog[K.sweepLog.length - 1];
-    const end = { why, last: last ? last.name : null, label: last ? last.label : null };
+    const end = { why, last: last ? last.name : null, label: last ? last.label : null, failed };
     try {
       end.saved = await K.post('/json', K.capName(prefix, from) + '-sweeplog.json', JSON.stringify(K.sweepLog));
     } catch (e) { end.saveErr = String(e); }
