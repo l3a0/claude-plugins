@@ -63,6 +63,23 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
+# Runs a script as a Latin-1 locale would, with latin-1 as the encoding of every open() and every program's output that
+# is read as text and names none. A locale of that kind need not be installed, so the defaults are changed here instead.
+LATIN1 = """import builtins, os, runpy, subprocess, sys
+real = open
+def latin1(file, mode='r', buffering=-1, encoding=None, *args, **kwargs):
+    return real(file, mode, buffering, encoding or (None if 'b' in mode else 'latin-1'), *args, **kwargs)
+builtins.open = latin1
+class Popen(subprocess.Popen):
+    def __init__(self, *args, text=None, encoding=None, **kwargs):
+        super().__init__(*args, encoding=encoding or ('latin-1' if text else None), **kwargs)
+subprocess.Popen = Popen
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
 def check_failed_write(script, d, args, out, limit=300):
     """Run script over an earlier output with a write that fails part way, and check that the earlier output stays."""
     folder = (d / out).parent
@@ -427,6 +444,9 @@ def test_align_extents(d):
     check_cut_short('align_extents.py', d, ['B000TEST03', '--highlights', 'hl.json', '--db', 'app.db'], 'aligned.json')
 
 
+WORDS = 'invent\u00e9d words'  # what the stand-in OCR program reads, with a letter outside ASCII
+
+
 def fake_vision(d):
     """Put stand-ins for the two compiled Swift programs in the run directory, so no check needs swiftc or Vision.
 
@@ -434,11 +454,12 @@ def fake_vision(d):
     """
     (d / 'bin').mkdir()
     (d / 'pages').mkdir()
-    ocr = {'text': 'invented words', 'x0': 0.1, 'x1': 0.4, 'y0': 0.1, 'y1': 0.12, 'words': [
-        {'t': t, 'x0': x, 'x1': x + 0.1, 'y0': 0.1, 'y1': 0.12} for t, x in (('invented', 0.1), ('words', 0.25))]}
+    ocr = {'text': WORDS, 'x0': 0.1, 'x1': 0.4, 'y0': 0.1, 'y1': 0.12, 'words': [
+        {'t': t, 'x0': x, 'x1': x + 0.1, 'y0': 0.1, 'y1': 0.12} for t, x in zip(WORDS.split(), (0.1, 0.25))]}
     crop = {'x0': 0, 'y0': 0, 'w': 100, 'h': 100, 'W': 100, 'H': 100}
     for name, out in (('ocr_words', ocr), ('crop', crop)):
-        (d / 'bin' / name).write_text(f"#!/bin/sh\ntrap '' XFSZ\necho '{json.dumps(out)}'\nexit 0\n")
+        (d / 'bin' / name).write_text(f"#!/bin/sh\ntrap '' XFSZ\necho '{json.dumps(out, ensure_ascii=False)}'\nexit 0\n",
+                                      encoding='utf-8')
         (d / 'bin' / name).chmod(0o755)
     (d / 'pages' / 's000.png').write_bytes(b'')
     (d / 'pages' / 's000.json').write_text(json.dumps({'label': 'Page 1', 'rects': [
@@ -461,8 +482,13 @@ def test_cutter(d):
         check(f'cutter leaves no part of {out} when a write fails', set(os.listdir(d / 'pages')) == names,
               set(os.listdir(d / 'pages')) - names)
         r = run(d / 'one.py', cwd=d)
-        check(f'cutter writes {out} on the next run', r.returncode == 0 and 'invented' in
-              (d / 'pages' / out).read_text(), r.stderr)
+        check(f'cutter writes {out} on the next run', r.returncode == 0 and WORDS in
+              (d / 'pages' / out).read_text(encoding='utf-8'), r.stderr)
+    (d / 'pages' / 's000.ocr.jsonl').unlink()
+    (d / 'bin' / 'ocr_words').write_text('#!/bin/sh\necho "{}"\nexit 3\n')
+    r = run(d / 'one.py', cwd=d)
+    check('cutter exits non-zero when the OCR program fails, and leaves none of its rows', r.returncode != 0
+          and 'CalledProcessError' in r.stderr and not (d / 'pages' / 's000.ocr.jsonl').exists(), r.stderr)
 
 
 def test_assemble(d):
@@ -479,6 +505,68 @@ def test_stitch(d):
     fake_vision(d)
     check_cut_short('stitch.py', d, [], 'text/s000.txt')
     check_cut_short('stitch.py', d, [], 'book.txt')
+
+
+def test_latin1_locale(d):
+    """Every output is UTF-8, so a script that took what it reads in the locale's encoding would garble it."""
+    fake_vision(d)
+    utf8 = lambda name, value: (d / name).write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+    latin = lambda script, *args: run('-c', LATIN1, d / script if script == 'one.py' else SCRIPTS / script, *args, cwd=d)
+    book = {'title': f'A title of {WORDS}', 'asin': 'B000TEST04'}
+    row = {'color': 'yellow', 'note': None, 'truncated': False}
+    highlights = [dict(row, loc=5, text='', hidden=True), dict(row, loc=6, text=WORDS, hidden=False),
+                  dict(row, loc=7, text='', hidden=True)]
+    utf8('pages/B000TEST04_highlights.json', {'book': book, 'highlights': highlights})
+    utf8('overrides.json', {'7': f'typed {WORDS}'})
+    utf8('fixes.json', [['no such text', WORDS]])
+    utf8('loc_fixes.json', {'7': [['typed', f'fixed {WORDS}']]})
+    utf8('pages/s000.json', dict(json.loads((d / 'pages' / 's000.json').read_text()), label=f'Page {WORDS}'))
+    db = sqlite3.connect(d / 'app.db')
+    db.execute('create table server_view (annotation_id, serialized_payload, dataset_id)')
+    for n, (start, end) in enumerate(((10, 23), (30, 43), (50, 63))):
+        db.execute('insert into server_view values (?, ?, ?)', (str(n), json.dumps({
+            'type': 'HIGHLIGHT', 'start_position': {'shortPosition': start}, 'end_position': {'shortPosition': end}}),
+            'B000TEST04'))
+    db.commit()
+    db.close()
+
+    def holds_words(name, r, *outs):
+        for out in outs:
+            text = (d / out).read_text(encoding='utf-8') if (d / out).exists() else ''
+            check(f'{name} writes the same {out} under a Latin-1 locale', r.returncode == 0 and WORDS in text
+                  and '\u00c3' not in text, r.stderr or text)
+
+    def one(code):
+        (d / 'one.py').write_text(f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n{code}')
+        return latin('one.py')
+
+    holds_words('align_extents.py', latin('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
+    again = one("import cutter\nfor _ in range(2):\n    print(ascii(cutter.recut('s000', '10/23')['lines']))\n")
+    holds_words('cutter.recut', again, 'pages/recut_s000_10-23.json')
+    check('cutter.recut reads its saved rows as UTF-8', again.stdout == f'{ascii([WORDS])}\n' * 2, again.stdout)
+    holds_words('cutter.py', latin('cutter.py', 's000'), 'pages/s000.cut.json')
+    holds_words('stitch.py', latin('stitch.py'), 'text/s000.txt', 'book.txt')
+    check('stitch.py writes the page label as UTF-8', f'Page {WORDS}' in (d / 'book.txt').read_text(encoding='utf-8'))
+    holds_words('assemble.py', latin('assemble.py', '--write'), 'completions.json')
+    holds_words('finalize.py', latin('finalize.py', 'notes.md'), 'completions_final.json')
+    # finalize runs build_notes as a process of its own, which takes no changed default from here.
+    r = latin('build_notes.py', 'pages/B000TEST04_highlights.json', 'notes2.md', 'completions_final.json')
+    holds_words('build_notes.py', r, 'notes2.md')
+    r = latin('qa_words.py')
+    check('qa_words reads the recovered text as UTF-8', r.returncode == 0 and WORDS in r.stdout
+          and '\u00c3' not in r.stdout, r.stderr or r.stdout)
+    for name, args, values in (('assemble', [], ('A', 'OVERRIDES', 'FIXES')), ('qa_words', [], ('A',)),
+                               ('finalize', ['notes.md', '--force'], ('A', 'LOCFIX'))):
+        each = ', '.join(f'{name}.{v}' for v in values)
+        r = one(f'sys.argv = {["x", *args]!r}\nimport {name}\nprint("read:", ascii([{each}]))\n')
+        read = r.stdout.partition('read:')[2]
+        check(f'{name} reads {", ".join(values)} as UTF-8', r.returncode == 0 and 'xc3' not in read
+              and read.count(ascii(WORDS)[1:-1]) >= len(values), r.stderr or r.stdout)
+    aligned = json.loads((d / 'aligned.json').read_text(encoding='utf-8'))
+    aligned['highlights'][0].update(text=WORDS, hidden=False)  # validate compares the cut with the exported text
+    utf8('aligned.json', aligned)
+    r = latin('validate.py', 's000')
+    check('validate reads the exported text as UTF-8', r.returncode == 0 and '1/1' in r.stdout, r.stderr or r.stdout)
 
 
 MOCK = r"""
@@ -759,7 +847,7 @@ with tempfile.TemporaryDirectory() as t:
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
                      ('finalize', test_finalize), ('write_text', test_write_text),
                      ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
-                     ('stitch', test_stitch)):
+                     ('stitch', test_stitch), ('latin1_locale', test_latin1_locale)):
         (t / name).mkdir()
         fn(t / name)
     if os.path.exists(JSC):

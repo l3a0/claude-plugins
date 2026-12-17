@@ -24,10 +24,10 @@ from cutter import cut, recut, PAGES  # noqa: E402
 from safe_output import write_text  # noqa: E402
 
 RUN_DIR = os.getcwd()
-A = json.load(open(os.path.join(RUN_DIR, 'aligned.json')))
+A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))
 H = A['highlights']
 BY_TOK = {f"{h['start']}/{h['end']}": h for h in H}
-OVERRIDES = json.load(open(os.path.join(RUN_DIR, 'overrides.json'))) if os.path.exists(os.path.join(RUN_DIR, 'overrides.json')) else {}
+OVERRIDES = json.load(open(os.path.join(RUN_DIR, 'overrides.json'), encoding='utf-8')) if os.path.exists(os.path.join(RUN_DIR, 'overrides.json')) else {}
 DICT = os.environ.get('KINDLE_DICT', '/usr/share/dict/words')
 
 def norm(s):
@@ -233,7 +233,7 @@ def assemble_one(h, parts):
     text = apply_fixes(typography(text))
     return text, resid, st
 
-FIXES = [(re.compile(p), r) for p, r in json.load(open(os.path.join(RUN_DIR, 'fixes.json')))] if os.path.exists(os.path.join(RUN_DIR, 'fixes.json')) else []
+FIXES = [(re.compile(p), r) for p, r in json.load(open(os.path.join(RUN_DIR, 'fixes.json'), encoding='utf-8'))] if os.path.exists(os.path.join(RUN_DIR, 'fixes.json')) else []
 
 def apply_fixes(text):
     """Systematic OCR slips verified against the page images (fixes.json: [regex, replacement])."""

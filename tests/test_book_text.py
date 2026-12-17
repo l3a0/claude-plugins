@@ -100,7 +100,8 @@ check('split_pages drops only the empty piece after the final form feed',
 
 def write_pdf(path, pages):
     """Write a PDF with one Helvetica text line per entry in each page's list, top to bottom."""
-    objs = [None, '<< /Type /Catalog /Pages 2 0 R >>', None, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    objs = [None, '<< /Type /Catalog /Pages 2 0 R >>', None, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica '
+            '/Encoding /WinAnsiEncoding >>']
     kids = []
     for lines in pages:
         esc = [ln.replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)') for ln in lines]
@@ -129,7 +130,7 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         book = [['A Made-Up Book'], ['Contents']]
         for printed in range(1, 6):
-            book.append([str(printed), f'Chapter text on printed page {printed}.', 'A plain closing line.'])
+            book.append([str(printed), f'Chapter text on printed page {printed}, invent\u00e9.', 'A plain closing line.'])
         book[3].append(MARK)
         book[5].append(MARK)
         book[4] += ['see www.once.org', 'and www.twice.org', 'again www.twice.org']  # on one page each
@@ -152,7 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
         check('the watermark is gone', MARK not in text)
         got = booktext.read_book(tmp / 'run' / 'book_pages.txt')
         check('read_book keys pages by printed number', sorted(got) == [1, 2, 3, 4, 5])
-        check('read_book keeps the page text', 'printed page 4.' in got[4] and 'printed page 5' not in got[4])
+        check('read_book keeps the page text', 'printed page 4, invent\u00e9.' in got[4] and 'printed page 5' not in got[4])
         first = (tmp / 'run' / 'parts' / 'first.txt').read_text(encoding='utf-8')
         check('a part holds exactly its printed range', first.count('=====\n') == 2 and '| p. 3 ' not in first)
         code, out = run(text_layer.main, [str(tmp / 'book.pdf'), str(tmp / 'run2'), '--offset', '1'])
@@ -225,13 +226,50 @@ with tempfile.TemporaryDirectory() as tmp:
     check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', set(), 50)
     check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', {'book_pages.txt'}, 50, 'part')
     code, _ = run(stitch.main, args + ['--part', 'ALL:1-2'])
-    names = [p.name for p in (tmp / 'run' / 'parts').iterdir()]
-    check('a rerun keeps a part whose name changed only in case, and removes the rest', code == 0
-          and [n.lower() for n in names] == ['all.txt'] and 'page 2' in (tmp / 'run' / 'parts' / names[0]).read_text())
+    parts = tmp / 'run' / 'parts'
+    names = [p.name for p in parts.iterdir()]
+    check('a rerun leaves one part where an earlier name differs only in case, and it holds the new text', code == 0
+          and [n.lower() for n in names] == ['all.txt'] and 'page 2' in (parts / names[0]).read_text())
+    # Where the disk respects case, ALL.txt and all.txt are two files, so a stand-in for same_file calls them one.
+    (parts / names[0]).rename(parts / 'all.txt')
+    same_file, booktext.same_file = booktext.same_file, lambda a, b: a.name.lower() == b.name.lower()
+    run(stitch.main, args + ['--part', 'ALL:1-2'])
+    booktext.same_file = same_file
+    check('a rerun keeps an earlier part that same_file says it has just written', (parts / 'all.txt').exists())
+
+    (tmp / 'run' / 'book.txt').write_text('the whole text')
+    (parts / 'notes.md').write_text('typed by hand')
+    (parts / 'deeper').mkdir()
+    (parts / 'deeper' / 'old.txt').write_text('typed by hand')
+    code, _ = run(stitch.main, args + ['--part', 'a:1-1'])
+    check('a rerun removes only the .txt files directly in parts',
+          code == 0 and (tmp / 'run' / 'book.txt').exists() and (tmp / 'run' / 'book_pages.txt').exists()
+          and sorted(p.name for p in parts.iterdir()) == ['a.txt', 'deeper', 'notes.md']
+          and (parts / 'deeper' / 'old.txt').exists())
+
+    (tmp / 'mine.txt').write_text('typed by hand')
+    (parts / 'a.txt').unlink()
+    (parts / 'a.txt').symlink_to(tmp / 'mine.txt')
+    (parts / 'b.txt').symlink_to('a.txt')
+    (parts / 'stale.txt').symlink_to('b.txt')
+    (parts / 'loop.txt').symlink_to('loop.txt')
+    code, _ = run(stitch.main, args + ['--part', 'a:1-1', '--part', 'b:2-2'])
+    check('a rerun writes nothing through a part that is a symlink', code == 0
+          and (tmp / 'mine.txt').read_text() == 'typed by hand')
+    check('a part that was a symlink to another part holds its own pages',
+          'page 1' in (parts / 'a.txt').read_text() and 'page 2' in (parts / 'b.txt').read_text()
+          and 'page 2' not in (parts / 'a.txt').read_text())
+    check('a rerun removes a symlink it did not write, even one to a part it wrote or to itself',
+          sorted(p.name for p in parts.glob('*.txt')) == ['a.txt', 'b.txt'])
     if shutil.which('pdftotext'):
         write_pdf(tmp / 'book.pdf', [['1', 'Invented text. ' * 5]])
         (tmp / 'run' / 'book.txt').write_text('an earlier run ' * 20)
         check_failed_write('text_layer.py', [tmp / 'book.pdf', tmp / 'run'], tmp / 'run', set(), 50)
+        (tmp / 'junk.pdf').write_text('not a PDF')
+        r = subprocess.run([sys.executable, str(SCRIPTS / 'text_layer.py'), str(tmp / 'junk.pdf'), str(tmp / 'run')],
+                           capture_output=True, text=True)
+        check('text_layer exits non-zero when pdftotext fails, and keeps the earlier book.txt', r.returncode != 0
+              and (tmp / 'run' / 'book.txt').read_text() == 'an earlier run ' * 20)
     else:
         skip('a failed write of book.txt', 'pdftotext is not installed')
 

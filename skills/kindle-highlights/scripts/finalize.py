@@ -30,10 +30,10 @@ ap.add_argument('--edition', default=''); ap.add_argument('--publisher', default
 ap.add_argument('--strict', action='store_true', help='exit non-zero when a loc_fixes.json pattern matched nothing')
 ap.add_argument('--force', action='store_true', help='replace earlier notes, and lose anything typed into them')
 opts = ap.parse_args()
-C = json.load(open(os.path.join(RUN_DIR, 'completions.json')))
-LOCFIX = json.load(open(os.path.join(RUN_DIR, 'loc_fixes.json'))) if os.path.exists(os.path.join(RUN_DIR, 'loc_fixes.json')) else {}
+C = json.load(open(os.path.join(RUN_DIR, 'completions.json'), encoding='utf-8'))
+LOCFIX = json.load(open(os.path.join(RUN_DIR, 'loc_fixes.json'), encoding='utf-8')) if os.path.exists(os.path.join(RUN_DIR, 'loc_fixes.json')) else {}
 APPROX = json.load(open(os.path.join(RUN_DIR, 'approx.json'))) if os.path.exists(os.path.join(RUN_DIR, 'approx.json')) else []
-A = json.load(open(os.path.join(RUN_DIR, 'aligned.json')))
+A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))
 H = {str(h['loc']): h for h in A['highlights']}
 HL_JSON = opts.highlights or os.path.join(RUN_DIR, 'pages', f"{A['book']['asin']}_highlights.json")
 FINAL = os.path.join(RUN_DIR, 'completions_final.json')

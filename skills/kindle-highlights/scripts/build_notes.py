@@ -65,12 +65,12 @@ def main():
 
     check_output(out, force='--force' in sys.argv[1:])
 
-    payload = json.load(open(src))
+    payload = json.load(open(src, encoding='utf-8'))
     book = payload.get("book", {})
     data = list(payload["highlights"])
     completions = {}
     if comp_path:
-        completions = {int(k): v for k, v in json.load(open(comp_path)).items()}
+        completions = {int(k): v for k, v in json.load(open(comp_path, encoding='utf-8')).items()}
 
     data.sort(key=lambda x: (x["loc"] is None, x["loc"]))
     n = len(data)

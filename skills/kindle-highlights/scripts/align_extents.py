@@ -58,7 +58,7 @@ def main():
     hl_path = o.highlights or os.path.join(RUN_DIR, 'pages', f'{o.asin}_highlights.json')
     if not os.path.exists(hl_path):
         sys.exit(f'no scrape at {hl_path}: run extract_highlights.js first, then copy the download here or pass --highlights <path>')
-    payload = json.load(open(hl_path))
+    payload = json.load(open(hl_path, encoding='utf-8'))
     H = sorted(payload['highlights'], key=lambda h: h['loc'])
     D = load_db_rows(o.db or find_db(), o.asin)
     print(f'notebook rows {len(H)}   app-db highlights {len(D)}')

@@ -13,7 +13,7 @@ import difflib, json, os, re, sys
 from cutter import cut
 
 RUN_DIR = os.getcwd()
-A = json.load(open(os.path.join(RUN_DIR, 'aligned.json')))
+A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))
 BY_TOK = {f"{h['start']}/{h['end']}": h for h in A['highlights']}
 
 

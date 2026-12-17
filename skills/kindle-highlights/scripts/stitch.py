@@ -101,7 +101,7 @@ def main():
         meta_path = os.path.join(PAGES, n + '.json')
         label = ''
         if os.path.exists(meta_path):
-            with open(meta_path) as f:
+            with open(meta_path, encoding='utf-8') as f:
                 label = json.load(f).get('label', '')
         t = screen_text(ocr(n))
         write_text(os.path.join(TEXT, n + '.txt'), t + '\n')

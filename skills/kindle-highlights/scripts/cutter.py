@@ -51,7 +51,7 @@ def ocr(name):
         # The OCR program exits 0 even when its own write fails, so its rows come through a pipe and Python writes them.
         write_text(out, subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=subprocess.PIPE,
                                        encoding='utf-8', check=True).stdout)
-    return [json.loads(l) for l in open(out) if l.strip()]
+    return [json.loads(l) for l in open(out, encoding='utf-8') if l.strip()]
 
 def assign(lines, rects):
     """Assign OCR words (page-normalized boxes) to overlay rects by center containment; return {tok: {lines, nwords, line_idx, nrects}}."""
@@ -139,7 +139,7 @@ def recut(name, tok, scale=2.0):
     Returns the same shape as cut()[tok]. Cached in pages/recut_<name>_<tok>.json."""
     cache = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}.json')
     if os.path.exists(cache):
-        return json.load(open(cache))
+        return json.load(open(cache, encoding='utf-8'))
     r = _recut(name, tok, scale)
     write_text(cache, json.dumps(r, ensure_ascii=False))
     return r
@@ -157,7 +157,7 @@ def _recut(name, tok, scale=2.0):
         bx = (min(r['x'] for r in rs), min(r['y'] for r in rs), max(r['x'] + r['w'] for r in rs), max(r['y'] + r['h'] for r in rs))
         out_png = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}_c{col}.png')
         g = json.loads(subprocess.run([CROP, os.path.join(PAGES, name + '.png'), *[str(v) for v in bx], out_png, str(scale), '40'], capture_output=True, text=True, check=True).stdout)  # 40 px pad: less clips the first glyph of each line
-        res = subprocess.run([OCR, out_png], capture_output=True, text=True, check=True).stdout
+        res = subprocess.run([OCR, out_png], capture_output=True, encoding='utf-8', check=True).stdout
         W, Hh = g['W'], g['H']
         for l in res.splitlines():
             if not l.strip():
