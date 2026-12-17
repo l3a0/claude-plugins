@@ -49,7 +49,8 @@ starts with ``python`` or ``pypy``, since another program might act on the quest
 it uses ``PYTHONPYCACHEPREFIX``. Bytecode in a folder the runner does not look in can still fake a
 survivor, such as that of a second interpreter with a prefix of its own, of a relative prefix read from
 a folder other than root, or of root imported through a symlink outside it. So can bytecode a test's
-child process writes while that test runs, when it drops ``PYTHONDONTWRITEBYTECODE``.
+child process writes while that test runs, when it drops ``PYTHONDONTWRITEBYTECODE``. So can bytecode
+that cannot be deleted, when the tests import the mutated file through a link the spec does not name.
 
 Every test run gets root's ``src``, when it exists, and root itself first on ``PYTHONPATH``,
 ahead of any ``PYTHONPATH`` the runner inherited. A checkout's virtualenv often holds an
@@ -160,13 +161,13 @@ def clear_pycache(root: Path) -> list[str]:
             continue
         shutil.rmtree(cache, ignore_errors=True)
     if _prefixed is not None:
-        # A prefix of / makes this folder root itself. So a file goes only when Python can write it
-        # again: it has a bytecode file's name, and root holds its .py file at the matching place.
+        # A prefix of / makes this folder root itself. So a file goes only when its Python version
+        # can write it again: it has a bytecode file's name, and root holds its .py file at the matching place.
         for folder, subs, names in os.walk(_prefixed):
             subs[:] = [d for d in subs if d != ".venv"]
             here = root / os.path.relpath(folder, _prefixed)
             for name in names:
-                if (m := BYTECODE.fullmatch(name)) and (here / f"{m[1]}.py").is_file():
+                if (m := BYTECODE.fullmatch(name)) and os.path.isfile(here / f"{m[1]}.py"):
                     try:
                         os.unlink(os.path.join(folder, name))
                     except OSError:

@@ -116,7 +116,7 @@ bytecode can still fake a survivor. The setting has three prices.
 
 1. An interpreter whose installed packages have no bytecode yet compiles them again on every run.
    Eleven pytest runs took about 4.5 s instead of 2.1 s there, and 1.8 s either way once the packages
-   had bytecode. Running the tests once by hand first writes it.
+   had bytecode. Running the tests once by hand first writes it. A virtualenv under root keeps its bytecode only when its folder is named `.venv`.
 2. A test that starts several Python processes compiles root's own modules in each one, and a run by
    hand does not avoid that. A script that started 30 processes, each importing one 12,000-line
    module, took 2.6 s instead of 0.7 s.
