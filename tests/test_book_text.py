@@ -451,6 +451,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check('ocr_pages exits non-zero when its write fails part way', r.returncode != 0 and 'File too large' in r.stderr)
     check('a .tsv older than its image does not outlive a failed write, and no part of the new one stays',
           not list((tmp / 'out').iterdir()))
+    (tmp / 'out' / 'p-a.ocr.tsv').write_text('old\n')
+    os.utime(tmp / 'out' / 'p-a.ocr.tsv', (1, 1))
+    r = subprocess.run([sys.executable, str(SCRIPTS / 'ocr_pages.py'), str(tmp / 'img'), str(tmp / 'out'), '--ocr',
+                        str(tmp / 'absent')], capture_output=True, text=True)
+    check('a .tsv older than its image does not outlive an OCR program that cannot start', r.returncode != 0
+          and not (tmp / 'out' / 'p-a.ocr.tsv').exists())
 
 
 # --- the scan route: prep and OCR ----------------------------------------------------------------------------------

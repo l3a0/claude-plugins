@@ -43,6 +43,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 # right before the second one's swap.
 # It also stops when another user could have read a temporary file that already holds its text.
 SECOND_SWAP = """import os, runpy, shutil, sys
+os.umask(0o022)  # so a file made without care can be read by other users, whatever this machine's own setting
 when, files, swap, swaps, copymode = sys.argv[1], sys.argv[2:4], os.replace, [], shutil.copymode
 def private(a, b):
     if os.stat(b).st_mode & 0o077:
@@ -501,6 +502,8 @@ with tempfile.TemporaryDirectory() as root:
             done = subprocess.run([sys.executable, '-c', SECOND_SWAP.replace('DOES', does), name, file, link,
                                    os.path.join(SCRIPTS, script), *before, file, link, *after],
                                   capture_output=True, text=True)
+            check(f'{script} lets no other user read the copy it is writing before the {name}',
+                  'another user could read' not in done.stderr)
             check(f'{script} has printed each file it wrote before the {name}', changed in read(file).encode()
                   and done.stdout.startswith(f'{file}: ') and link not in done.stdout)
             if name == 'edit':
@@ -524,15 +527,36 @@ with tempfile.TemporaryDirectory() as root:
         done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many, *after], stdout=writer,
                               stderr=subprocess.PIPE, text=True)
         os.close(writer)
-        check(f'{script} rewrites every file when nothing reads what it prints', done.returncode == 0
-              and not done.stderr and all(changed in read(name).encode() for name in many))
+        check(f'{script} rewrites every file when nothing reads what it prints, and names each on standard error',
+              done.returncode == 0 and all(changed in read(name).encode() for name in many)
+              and [line.split(': ')[0] for line in done.stderr.splitlines()] == many)
         once = read(many[0])
         for name in many[:2]:
             write(name, source)
         os.symlink('m0.py', link)
         done = run(script, *before, many[0], link, many[0], many[1], *after)
         check(f'{script} rewrites a file named twice once, and the files after it', done.returncode == 0
-              and read(many[0]) == read(many[1]) == once and done.stderr.count('skipped') == 2)
+              and read(many[0]) == read(many[1]) == once and done.stdout.count('already holds the new text') == 2)
+        for name in many[:3]:
+            write(name, source)
+        log = os.path.join(folder, 'log')
+        write(log, 'x' * 100_000)
+        with open(log, 'r+') as f:
+            f.seek(0, os.SEEK_END)
+            done = subprocess.run([sys.executable, '-c', SMALL_FILES, '100000', os.path.join(SCRIPTS, script), *before,
+                                   *many[:3], *after], stdout=f, stderr=subprocess.PIPE, text=True)
+        check(f'{script} rewrites every file when its log cannot grow, and names each on standard error',
+              done.returncode == 0 and all(read(name) == once for name in many[:3])
+              and [line.split(': ')[0] for line in done.stderr.splitlines()] == many[:3])
+        for name in many[:3]:
+            write(name, source)
+        reader, writer = os.pipe()
+        os.close(reader)
+        done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many[:3], *after], stdout=writer,
+                              stderr=writer)
+        os.close(writer)
+        check(f'{script} rewrites every file when nothing reads its errors either', done.returncode == 0
+              and all(read(name) == once for name in many[:3]))
         os.remove(file)
         write(file, source)
         os.chmod(file, 0o440)
@@ -541,6 +565,16 @@ with tempfile.TemporaryDirectory() as root:
         else:
             done = run(script, *before, file, *after)
             check(f'{script} refuses a read-only source file', done.returncode != 0 and read(file) == source)
+
+    idle = os.path.join(root, 'idle.py')
+    write(idle, 'x = 1\n')
+    write(path, 'f(1)\n')
+    reader, writer = os.pipe()
+    os.close(reader)
+    done = subprocess.run([sys.executable, os.path.join(SCRIPTS, 'rewrite_calls.py'), 'f', 'g({args})', idle, path],
+                          stdout=writer, stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONUNBUFFERED='1'))
+    os.close(writer)
+    check('a file with no call does not stop a run that nothing reads', done.returncode == 0 and read(path) == 'g(1)\n')
 
     # a machine whose text encoding is not UTF-8
     write(path, 'f("caf\u00e9 \u2019 one two three four five six")\n')
