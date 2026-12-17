@@ -264,7 +264,20 @@ IMAGE = (ROOT / "skills/ask-team/scan-branch-image.md").read_text()
 check("SKILL.md's description and step 4, and review-round.md's step 1, point at scan-branch-image.md", "scan-branch-image.md" in SKILL.split("---")[1] and "`scan-branch-image.md`" in SKILL.split("### 4. Verify")[1].split("### 5. ")[0] and "(scan-branch-image.md)" in ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0])
 fences = [(lang, textwrap.dedent(body)) for lang, body in re.findall(r"^ *```(\w+)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
 workflow, fault = [body for lang, body in fences if lang == "yaml"]
-commands = [re.sub(r" &&$", "", line) for lang, body in fences if lang == "bash" for line in body.splitlines()]
+COMMANDS = [
+    "git diff --no-renames --name-only origin/<pull request branch> HEAD",
+    "grep -A 12 'uses: <the scan action>' .github/workflows/<the scan workflow> .github/workflows/scratch-scan.yml",
+    "git fetch origin",
+    "git worktree add --no-track -b claude/scratch-<issue>-scan <scratch folder> origin/<pull request branch>",
+    "git push origin claude/scratch-<issue>-scan",
+    'gh run list --commit "$(git rev-parse HEAD)" --json databaseId,headSha,name,url',
+    "gh run watch <databaseId> --exit-status",
+    "git fetch origin",
+    "git merge origin/<pull request branch>",
+    "git worktree remove <scratch folder> &&",
+    "git push origin --delete claude/scratch-<issue>-scan &&",
+    "git branch -D claude/scratch-<issue>-scan",
+]
 # The whole template is pinned, so a typed-in pin, threshold, trigger, scope or secret fails here.
 TEMPLATE_WORKFLOW = """\
 name: Scratch scan for <issue>
@@ -292,14 +305,21 @@ jobs:
           image: <copy: the tag the build gives the image>
           <copy: every other input of the scan step, unchanged>
 """
-check("the scratch workflow copies what can drift, runs on its own branch alone, and holds read access and no secret", workflow == TEMPLATE_WORKFLOW)
-check("scan-branch-image.md pushes and deletes the scratch branch alone, and forces nothing", [c for c in commands if c.startswith("git push")] == ["git push origin claude/scratch-<issue>-scan", "git push origin --delete claude/scratch-<issue>-scan"] and "git worktree add --no-track -b claude/scratch-<issue>-scan <scratch folder> origin/<pull request branch>" in commands and not any("--force" in c or " -f" in c for c in commands) and "git worktree remove <scratch folder> &&\ngit push origin --delete" in IMAGE)
-check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "git diff --no-renames --name-only origin/<pull request branch> HEAD" in commands and "Then run every check above again, push," in IMAGE)
+check("the scratch workflow is the pinned template, which copies what can drift, runs on its own branch alone, and holds read access and no secret", workflow == TEMPLATE_WORKFLOW)
+# Every command is pinned in order, so one that names another branch, forces a step or drops a check fails here.
+check("scan-branch-image.md runs its commands in order, pushes and deletes the scratch branch alone, and forces nothing", [line for lang, body in fences if lang == "bash" for line in body.splitlines()] == COMMANDS)
+check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "Then run every check above again, push," in IMAGE)
 for stop in (
     "must say `false`",
     "never push a fork's commits",
     "**The scratch branch starts nothing that publishes, deploys or reads a secret.**",
+    "That covers its creation, each push and its deletion",
+    "on the scratch branch and on the default branch, because GitHub reads some triggers from each",
     "Stop if one would start.",
+    "Read every step of the reusable build that can run on a `push` event",
+    "**The two scan steps match.** Only the `image` line may differ",
+    "Leave out a scan input that reads one, such as a registry password",
+    "First move any fix committed here by mistake to the pull request's branch",
     "Name no secret in either job.",
     "so stop, and neither force the push nor delete the branch",
     "Run check 2 in the scratch worktree once more",
@@ -312,7 +332,7 @@ for stop in (
 ):
     check(f"scan-branch-image.md keeps its stop: {stop}", stop in IMAGE)
 
-check("SKILL.md's step 4 refuses a scratch run that built an older head", "It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
+check("SKILL.md's step 4 refuses a scratch run that built an older head", "--jq '.status, (.files[] | .filename, (.previous_filename // empty))'`. It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
 
 
 def run_fault_step(body):

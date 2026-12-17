@@ -122,7 +122,7 @@ A check that runs a script from the repository needs the build's checkout step b
 
 ## At handover
 
-Run check 2 in the scratch worktree once more, because a commit made there by mistake goes with the branch. Then, in the pull request's checkout, delete the scratch worktree and the scratch branch. If `git worktree remove` refuses, run `git status` in the scratch worktree to see what it would lose, and never pass it `--force`. Leave out the `git push` line where no push from this worktree succeeded, because the branch on GitHub is then missing or another session's.
+Run check 2 in the scratch worktree once more, because a commit made there by mistake goes with the branch. Then, in the pull request's checkout, delete the scratch worktree and the scratch branch. If `git worktree remove` refuses, run `git status` in the scratch worktree to see what it would lose, and never pass it `--force`. Leave out the `git push` line where no push from this worktree succeeded, because the branch on GitHub may then be another session's.
 
 ```bash
 git worktree remove <scratch folder> &&
