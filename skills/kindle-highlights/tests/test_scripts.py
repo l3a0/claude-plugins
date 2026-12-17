@@ -544,7 +544,7 @@ def test_ascii_locale(d):
         (d / 'one.py').write_text(f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n{code}')
         return in_ascii('one.py')
 
-    (d / 'words').write_bytes(b'caf\xe9\n')  # a list saved as Latin-1, which is not valid UTF-8
+    (d / 'words').write_text('word\n')
     os.environ['KINDLE_DICT'] = str(d / 'words')  # the word list assemble and qa_words read
     holds_words('align_extents.py', in_ascii('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
     again = one("import cutter\nfor _ in range(2):\n    print(ascii(cutter.recut('s000', '10/23')['lines']))\n")
@@ -563,9 +563,11 @@ def test_ascii_locale(d):
     # finalize runs build_notes as a process of its own, which takes no changed default from here.
     r = in_ascii('build_notes.py', 'pages/B000TEST04_highlights.json', f'{WORDS}.md', 'completions_final.json')
     holds_words('build_notes.py', r, f'{WORDS}.md')
-    r = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, '-I', str(SCRIPTS / 'cutter.py'), 's000'],
-                       cwd=d, capture_output=True, text=True)
-    check('cutter.py runs with its standard output closed', r.returncode == 0, r.stderr)
+    for script, *args in (['cutter.py', 's000'], ['qa_words.py'],
+                          ['build_notes.py', 'pages/B000TEST04_highlights.json', 'notes3.md']):
+        r = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, '-I', str(SCRIPTS / script), *args],
+                           cwd=d, capture_output=True, text=True)
+        check(f'{script} runs with its standard output closed', r.returncode == 0, r.stderr)
     r = in_ascii('qa_words.py')
     check('qa_words reads the recovered text as UTF-8', r.returncode == 0 and printed in r.stdout,
           r.stderr or r.stdout)

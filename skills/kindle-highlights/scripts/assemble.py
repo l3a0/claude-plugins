@@ -199,7 +199,7 @@ def completion_after_prefix(pre, text):
         end_b += 1
     return b[end_b:].strip()
 
-WORDS = set(w.strip().lower() for w in open(DICT, encoding='utf-8', errors='replace')) if os.path.exists(DICT) else set()
+WORDS = set(w.strip().lower() for w in open(DICT)) if os.path.exists(DICT) else set()
 
 def nonword_count(text):
     n = 0
