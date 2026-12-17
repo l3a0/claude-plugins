@@ -307,17 +307,28 @@ jobs:
 """
 check("the scratch workflow is the pinned template, which copies what can drift, runs on its own branch alone, and holds read access and no secret", workflow == TEMPLATE_WORKFLOW)
 # Every command is pinned in order, so one that names another branch, forces a step or drops a check fails here.
-check("scan-branch-image.md runs its commands in order, pushes and deletes the scratch branch alone, and forces nothing", [line for lang, body in fences if lang == "bash" for line in body.splitlines()] == COMMANDS)
-check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "Then run every check above again, push," in IMAGE)
+check("scan-branch-image.md runs its commands in order, pushes and deletes the scratch branch alone, and forces nothing", [line for lang, body in fences if lang != "yaml" for line in body.splitlines()] == COMMANDS)
+# The checks before a push are pinned whole, because a dropped sentence is a check a session no longer runs.
+CHECKS_BEFORE_A_PUSH = """\
+The scratch branch runs the pull request's code and workflows, and each merge into it can change them. So run these checks in the scratch worktree that step 1 below makes, after its `git fetch` and before each push, the first included.
+
+1. **The pull request's branch is the repository's own.** `gh pr view <n> --json isCrossRepository` must say `false`. Code on the repository's own branches runs with more access than a fork's pull request gets, so never push a fork's commits.
+2. **The scratch branch adds its one workflow and nothing else.** This must print `.github/workflows/scratch-scan.yml` alone once that file is committed. Any other file means the run would not build the pull request's head.
+
+   ```bash
+   git diff --no-renames --name-only origin/<pull request branch> HEAD
+   ```
+
+3. **The scratch branch starts nothing that publishes, deploys or reads a secret.** That covers its creation, each push and its deletion, and any workflow those start through another one, such as by `workflow_run`. Read every `on:` block in `.github/workflows/`, on the scratch branch and on the default branch, because GitHub reads some triggers from each. Stop if one would start.
+4. **The build publishes nothing.** Read every step of the reusable build that can run on a `push` event, which is the event it sees here.
+5. **The two scan steps match.** Only the `image` line may differ, and an input left out because it reads a secret.
+
+   ```bash
+   grep -A 12 'uses: <the scan action>' .github/workflows/<the scan workflow> .github/workflows/scratch-scan.yml
+   ```
+"""
+check("scan-branch-image.md keeps its five checks before every push as they read here", IMAGE.split("## Before every push\n")[1].split("## The steps\n")[0].strip() == CHECKS_BEFORE_A_PUSH.strip() and "Then run every check above again, push," in IMAGE)
 for stop in (
-    "must say `false`",
-    "never push a fork's commits",
-    "**The scratch branch starts nothing that publishes, deploys or reads a secret.**",
-    "That covers its creation, each push and its deletion",
-    "on the scratch branch and on the default branch, because GitHub reads some triggers from each",
-    "Stop if one would start.",
-    "Read every step of the reusable build that can run on a `push` event",
-    "**The two scan steps match.** Only the `image` line may differ",
     "Leave out a scan input that reads one, such as a registry password",
     "First move any fix committed here by mistake to the pull request's branch",
     "Name no secret in either job.",
@@ -325,14 +336,13 @@ for stop in (
     "Run check 2 in the scratch worktree once more",
     "never pass it `--force`",
     "Leave out the `git push` line where no push from this worktree succeeded",
-    "any workflow those start through another one, such as by `workflow_run`",
-    "**The build publishes nothing.**",
     "and stop if the scan cannot run without it",
     "where the merge conflicts, after `git merge --abort`",
+    "never on the scratch branch or by changing the scan's inputs",
 ):
     check(f"scan-branch-image.md keeps its stop: {stop}", stop in IMAGE)
 
-check("SKILL.md's step 4 refuses a scratch run that built an older head", "--jq '.status, (.files[] | .filename, (.previous_filename // empty))'`. It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
+check("SKILL.md's step 4 refuses a scratch run that built an older head", "`gh api repos/<owner>/<repo>/compare/<anchor>...<run's headSha> --jq '.status, (.files[] | .filename, (.previous_filename // empty))'`. It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
 
 
 def run_fault_step(body):
