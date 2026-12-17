@@ -560,11 +560,14 @@ def test_receiver(d):
         host, port = p.stdout.readline().split()
         return p, host, int(port)
 
+    printed_before = [0]  # how many lines the receiver had printed when the last request was sent
+
     def post(path, body, origin=READER, length=None, method='POST'):
         """Send one request, saying the body is length bytes long. Return the status, the reply's text and its headers.
 
         A status of 0 is a connection dropped with no answer.
         """
+        printed_before[0] = len((d / 'stderr').read_text().splitlines())
         head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n' + (f'Origin: {origin}\r\n' if origin else '')
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=20) as s:
@@ -580,8 +583,10 @@ def test_receiver(d):
         return {f.name: f.read_bytes() for f in pages.iterdir()}
 
     def readable(r, name):
-        """Whether the page may read the answer r, and the receiver printed it."""
-        return f'Access-Control-Allow-Origin: {READER}' in r[2] and f'answered {r[0]}: {name} ' in (d / 'stderr').read_text()
+        """Whether the page may read the answer r, and the receiver's last line printed it."""
+        lines = (d / 'stderr').read_text().splitlines()
+        return (f'Access-Control-Allow-Origin: {READER}' in r[2] and len(lines) == printed_before[0] + 1
+                and lines[-1].startswith(f'answered {r[0]}: {name} '))
 
     p, host, port = start()
     try:
@@ -902,7 +907,7 @@ K.capture = function (name) {
   captured++;
   if ((SCEN === 'stopped' || SCEN === 'twice') && captured === 2) K.stopSweep();
   if (SCEN === 'hidden' && captured === 2) document.visibilityState = 'hidden';
-  if (SCEN === 'err' && captured === 2) return Promise.reject(new Error('canvas failed'));
+  if (SCEN === 'err' && (captured === 2 || captured === 4) || SCEN === 'twice' && captured === 1) return Promise.reject(new Error('canvas failed'));
   return Promise.resolve({ label: K.label() });
 };
 function report(r) {
@@ -993,10 +998,10 @@ def test_capture(d):
     check('a refused name shows in sweepLog with its err and label', log.get('name') == 's026' and log.get('label') == 'Location 7'
           and log.get('err') == 'Error: 409 b100.png already exists', r)
     check('sweepEnd names the captures that were not saved', (r.get('result') or {}).get('failed') == ['s026'], r)
-    check('sweepEnd names no capture when every one was saved',
-          (run('200,200,200', 'sweep').get('result') or {}).get('failed') == [], r)
     check('a batch posts its log under its first capture\'s name', r.get('posted') == [
         '/page?name=s026.png', '/json?name=s026-sweeplog.json'], r)
+    r = run('200,200,200', 'sweep')
+    check('sweepEnd names no capture when every one was saved', (r.get('result') or {}).get('failed') == [], r)
 
 
 SWEEP_FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'sweeplog-2026-11-08.json'
@@ -1057,12 +1062,15 @@ def test_sweep(d):
     r = run('hidden')
     check('sweep stops when the tab goes hidden and posts its log', ended(r, 'hidden', 2, 'b002'), r)
     r = run('err')
-    check('a capture that fails is logged with its error and the sweep goes on', ended(r, 'end', 8, 'b008') and r['errs'] == ['b002'], r)
+    check('a capture that fails is logged with its error and the sweep goes on', ended(r, 'end', 8, 'b008') and r['errs'] == ['b002', 'b004'], r)
+    check('sweepEnd lists every capture that failed, whatever the error', (r.get('end') or {}).get('failed') == ['b002', 'b004'], r)
     r = run('twice')
     check('sweepEnd is null while a sweep runs', r.get('endNullWhileRunning') is True, r)
     check('a second sweep starts with sweepEnd cleared', r.get('endNullAtSecondStart') is True, r)
     check('a stop from the first sweep does not stop the second', (r.get('first') or {}).get('end', {}).get('why') == 'stopped'
           and (r.get('second') or {}).get('end', {}).get('why') == 'end', r)
+    check('a second sweep lists only its own failed captures', (r.get('first') or {}).get('end', {}).get('failed') == ['b001']
+          and (r.get('second') or {}).get('end', {}).get('failed') == [], r)
     # The first sweep logs two screens before its stop. The second picks up at screen 2 and adds screens 3 to 5 and three
     # unchanged flips, so its log holds eight entries, and six if each sweep started a fresh log.
     f, g = r.get('first') or {}, r.get('second') or {}

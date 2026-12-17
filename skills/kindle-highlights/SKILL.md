@@ -385,9 +385,9 @@ file, without the captures.
    then sweep in batches that each start one past the last, `__kh.sweep(1, 25)`, `__kh.sweep(26, 25)` and so on.
    Poll `__kh.sweepLog` for progress and `__kh.sweepEnd` for each batch's end, as the full-book path's step 4 says,
    until the last blocked token has appeared and then left the screen. Read `__kh.sweepEnd.failed` after each
-   batch too, because a batch that reuses a number saves nothing under it and the reader still moves on. Handle each
-   name in it as that step says rather than under a new letter, because `assemble.py` joins a highlight's screens
-   in name order. Budget ~5,500 characters per two-column screen at
+   batch too, because a batch that reuses a number saves nothing under it and the reader still moves on. When it
+   names any, redo the sweep as that step says rather than under a new letter, because `assemble.py` joins a
+   highlight's screens in name order. Budget ~5,500 characters per two-column screen at
    font index 4 (`align_extents.py` prints the estimate). One continuous sweep of ~100 screens
    beats per-cluster jumps once the blocked span covers most of the book. If the sweep has to
    resume in a new window (see the full-screen gotcha), give the new series a new prefix
@@ -467,7 +467,8 @@ When nothing is fully hidden, skip both the full sweep and geometry x-cuts:
    ~44 captures total instead of ~300.
 2. **Per cluster:** open the annotations panel → jump to the cluster's first highlight
    (`#notebook-grouped-item-<startPos>`) → **close the panel** (see the key-swallowing gotcha)
-   → capture → flip → capture …, numbering the captures on from cluster to cluster, until the cluster's LAST token (`<start>/<end>` of its last
+   → capture → flip → capture …, numbering the captures on from cluster to cluster and reading each capture's reply
+   for an `err` before flipping, until the cluster's LAST token (`<start>/<end>` of its last
    truncated highlight) has appeared and then left the screen. ~3 screens per cluster.
 3. **Cut by prefix anchor, not geometry.** Proportional-x boundary cuts assume monospace and
    overshoot by 3–4 words in the book's proportional font. Instead: take the OCR lines inside
@@ -489,7 +490,7 @@ Screenshot-per-highlight does not scale; do a **sweep + OCR + position-math** pi
 
 1. **Sweep** every screen from the first blocked highlight to the end: flip → wait ~2 s →
    canvas-capture → POST, in batches of ~10–12 per JS call (staggered `setTimeout`s), verifying
-   the page label advances between batches. Number the captures on from batch to batch, because the
+   the page label advances and every reply starts with `saved` between batches. Number the captures on from batch to batch, because the
    receiver refuses a name already in `pages/`. ~150–250 screens covers half a book.
 2. **OCR locally** with the line-level [scripts/ocr.swift](scripts/ocr.swift), which emits the text
    stream the stitch step below consumes. [scripts/ocr_words.swift](scripts/ocr_words.swift) is the
@@ -558,14 +559,17 @@ Scalability* this way.
    `__kh.END_AFTER` before the sweep gives it more flips. The log is cumulative within a page load, so a
    later batch's file repeats the earlier entries, and a new page load starts a new log. A log entry with an `err`, or with `changed: false` before the
    last three, marks a capture to check. `__kh.sweepEnd.failed` names the captures of that sweep
-   with an `err`, which means at least one of the screen's two files was not saved. There are two cases.
+   with an `err`, which means at least one of the screen's two files was not saved. A name whose two files already hold that same
+   screen needs nothing. Compare its PNG with the reader, because two screens can share a `label`. Otherwise redo
+   the sweep from the first failed name that does need it.
 
-   - **The `err` starts with `Error: 409` and the name already held another screen.** Leave that file alone. Move
-     every capture file this sweep saved after the first refused name out of `pages/` into a new folder, go back in
-     the reader to the screen before the first refused one, and sweep again from one more than the highest number
-     left in `pages/`. The sweep flips before it captures, so it starts at the refused screen.
-   - **Any other `err`.** Go back to that screen and retake it under its own name, as step 6 says. Then return
-     the reader to the last screen captured before sweeping on, because a sweep starts from the screen it shows.
+   1. Move every file this sweep saved under that name or a later one out of `pages/` into a new folder. Leave the
+      files an earlier sweep saved.
+   2. Go back in the reader to the screen before that one, because a sweep flips before it captures.
+   3. Sweep again, with `from` one more than the highest number left in that series, or the failed number when none
+      is left.
+
+   The price is capturing the later screens a second time. In return, the new captures follow book order.
 
    Until the sweep checked for its own end, the loop never noticed it, and only a
    reload stopped it. The 2026-11-08 run of *The Evaluation and Optimization of Trading Strategies* reached its
@@ -593,7 +597,7 @@ Scalability* this way.
    after the first, so move its text into place by its footer label. To retake a bad or half-saved capture under
    its own name instead, first move everything under that name out of `pages/` into a new folder: `<name>.png`,
    `<name>.json`, `<name>.ocr.jsonl`, `<name>.cut.json` and each `recut_<name>_*`. Then run
-   `__kh.capture('<name>').then(r => __kh.last = r)` and read `__kh.last`. Moving only the PNG would pair the new
+   `__kh.last = null; __kh.capture('<name>').then(r => __kh.last = r)` and read `__kh.last` until it is not null. Moving only the PNG would pair the new
    screen with the old screen's highlight positions. To put the old capture back, move the retake's files out the same
    way first, because `cutter.py` reads a screen again only when its PNG is newer than its cached OCR.
 7. **Keep the text private.** `book.txt` is the whole book's copyrighted text, so it stays in the run
