@@ -10,14 +10,16 @@ Optional run-directory files:
   approx.json      [<loc>, ...]                               spans crossing a table, figure or display equation: tagged "≈ approximate"
 
 A WARN line means a loc_fixes.json pattern no longer matches the assembler's current output. Treat it as a stop:
-re-key the pattern or drop it. --strict turns those warnings into a non-zero exit.
+re-key the pattern or drop it. --strict turns those warnings into a non-zero exit before anything is written.
 
-It refuses to write over a file it reads, and stops when build_notes.py fails, so the tags and the checks never run on
-an earlier run's notes.
+It refuses to write over any file that does not open with the heading of a notes file, such as one it reads. The notes
+are built and tagged in a temporary folder and replace <out.md> once, so a run that stops before then leaves the earlier
+notes.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, re, subprocess, sys, tempfile
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPTS)
+from build_notes import check_output  # noqa: E402
 from safe_output import same_file, write_text  # noqa: E402
 RUN_DIR = os.getcwd()
 ap = argparse.ArgumentParser()
@@ -34,10 +36,12 @@ H = {str(h['loc']): h for h in A['highlights']}
 HL_JSON = opts.highlights or os.path.join(RUN_DIR, 'pages', f"{A['book']['asin']}_highlights.json")
 FINAL = os.path.join(RUN_DIR, 'completions_final.json')
 INPUTS = [os.path.join(RUN_DIR, n) for n in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json')] + [HL_JSON]
-for path, kept in ((opts.out, INPUTS + [FINAL]), (FINAL, INPUTS)):
-    for k in kept:
-        if same_file(path, k):
-            sys.exit(f'refusing to write {path} over {k}, which this script reads')
+check_output(opts.out)
+if same_file(opts.out, FINAL):
+    sys.exit(f'refusing to write {opts.out}, where the final completions go')
+for path in INPUTS:
+    if same_file(FINAL, path):
+        sys.exit(f'refusing to write {FINAL} over {path}, which this script reads')
 
 final = {}
 MISSED = 0
@@ -49,35 +53,38 @@ for loc, t in C.items():
             print(f"WARN loc {loc}: fix {pat!r} matched nothing")
         t = t2
     final[loc] = t
-write_text(FINAL, json.dumps(final, indent=1, ensure_ascii=False))
-
-out = opts.out
-cmd = [sys.executable, os.path.join(SCRIPTS, 'build_notes.py'), HL_JSON, out, FINAL]
-for k in ('edition', 'publisher', 'year'):
-    if getattr(opts, k):
-        cmd += [f'--{k}', getattr(opts, k)]
-r = subprocess.run(cmd, capture_output=True, text=True)
-print(r.stdout.strip()); print(r.stderr.strip())
-if r.returncode:
-    sys.exit(f'build_notes.py failed, so {out} was not updated')
-
-md = open(out, encoding='utf-8').read()
-for loc in APPROX:
-    m = re.search(rf"^### Location {loc} · \w+ · ↻ recovered$", md, re.M)  # the colour is whatever build_notes wrote
-    if not m:
-        sys.exit(f"approx.json lists loc {loc}, which is not a recovered section in {out}")
-    md = md.replace(m.group(0), m.group(0) + " · ≈ approximate")
-if APPROX:
-    md = md.replace("and is marked with a `↻` tag.", "and is marked with a `↻` tag. A few spans that cross a table, a figure or a display equation are tagged `≈`. Their text is faithful. The exact boundaries are best-effort.")
-md = md.rstrip('\n') + '\n'
-write_text(out, md)
-
-# ---- QA ----
-print('--- QA')
 if MISSED:
     print(f'loc fixes that matched nothing: {MISSED} (stale patterns — re-key them against the current assemble output, or drop the ones the recut path made redundant)')
     if opts.strict:
         sys.exit('stale loc_fixes.json: re-key the patterns, or drop --strict to accept')
+write_text(FINAL, json.dumps(final, indent=1, ensure_ascii=False))
+
+out = opts.out
+with tempfile.TemporaryDirectory() as tmp:
+    draft = os.path.join(tmp, 'draft.md')
+    cmd = [sys.executable, os.path.join(SCRIPTS, 'build_notes.py'), HL_JSON, draft, FINAL]
+    for k in ('edition', 'publisher', 'year'):
+        if getattr(opts, k):
+            cmd += [f'--{k}', getattr(opts, k)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f'{r.stderr.strip()}\nbuild_notes.py failed, so {out} was not updated')
+    print(r.stdout.strip().replace(draft, 'a draft'))
+    md = open(draft, encoding='utf-8').read()
+for loc in APPROX:
+    m = re.search(rf"^### Location {loc} · \w+ · ↻ recovered$", md, re.M)  # the colour is whatever build_notes wrote
+    if not m:
+        sys.exit(f"approx.json lists loc {loc}, which is not a recovered section, so {out} was not updated")
+    md = md.replace(m.group(0), m.group(0) + " · ≈ approximate")
+if APPROX:
+    md = md.replace("and is marked with a `↻` tag.", "and is marked with a `↻` tag. A few spans that cross a table, a figure or a display equation are tagged `≈`. Their text is faithful. The exact boundaries are best-effort.")
+md = md.rstrip('\n') + '\n'
+os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+write_text(out, md)
+print(f'wrote {out}')
+
+# ---- QA ----
+print('--- QA')
 secs = re.findall(r'^### Location (\d+)', md, re.M)
 print('sections', len(secs), 'unique', len(set(secs)))
 print('pending markers', md.count('full_text_pending'), '| stray «', md.count('«'), '| ellipsis in body', sum(1 for l in md.splitlines() if l.startswith('> ') and '…' in l))

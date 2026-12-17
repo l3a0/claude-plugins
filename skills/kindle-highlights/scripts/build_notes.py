@@ -12,15 +12,16 @@ Usage:
   row has text=null, hidden=true) the value is the FULL text.
 
 Fill EDITION / PUBLISHER / YEAR below, or pass the flags, for a complete citation (not on the notebook page).
-Re-run any time; it's deterministic. It refuses to write over an input, and a write that fails leaves the earlier
-notes as they were.
+Re-run any time; it's deterministic. It refuses to write over any file that does not open with the heading it writes,
+such as <completions.json> when <out.md> is left out. A write that fails leaves the earlier notes as they were.
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from safe_output import same_file, write_text  # noqa: E402
+from safe_output import write_text  # noqa: E402
 
 EDITION = ""    # e.g. "2nd ed."
 PUBLISHER = ""  # e.g. "McGraw-Hill"
@@ -32,6 +33,15 @@ def reconstruct(text, completion):
     base = text[:-1].rstrip() if text.endswith("…") else text.rstrip()
     joiner = "" if completion[:1] in ".,;:!?)»”’-" else " "
     return base + joiner + completion
+
+
+def check_output(out):
+    """Stop unless out is new, empty, or opens with the heading of a notes file. No input does, because each is JSON."""
+    if os.path.isfile(out) and os.path.getsize(out):
+        with open(out, encoding='utf-8', errors='replace') as f:
+            if not re.fullmatch(r'# .* — Kindle Highlights\n?', f.readline()):
+                sys.exit(f'refusing to write {out}: its first line is not the heading this script writes, so it may not be '
+                         'notes from an earlier run. Move it, or name another output.')
 
 
 def main():
@@ -49,14 +59,13 @@ def main():
     src, out = argv[0], argv[1]
     comp_path = argv[2] if len(argv) > 2 else None
 
-    if any(same_file(out, p) for p in (src, comp_path) if p):
-        sys.exit(f'refusing to write {out} over an input')
+    check_output(out)
 
     payload = json.load(open(src))
     book = payload.get("book", {})
     data = list(payload["highlights"])
     completions = {}
-    if comp_path and os.path.exists(comp_path):
+    if comp_path:
         completions = {int(k): v for k, v in json.load(open(comp_path)).items()}
 
     data.sort(key=lambda x: (x["loc"] is None, x["loc"]))
@@ -85,7 +94,8 @@ def main():
         + f"{pend_note}."
     ) if n_trunc else ""
 
-    L = [f"# {title} — Kindle Highlights", ""]
+    heading = " ".join(title.split())  # on one line, so that check_output knows the notes on a rerun
+    L = [f"# {heading} — Kindle Highlights", ""]
     L.append(f"**{author}**" + (f" · {cite_bits}" if cite_bits else "") + (f" · Kindle (ASIN {asin})" if asin else " · Kindle"))
     L.append("")
     L.append(f"{n} highlights · {n_notes} notes · {color_note}. Quoted verbatim and located by Kindle location number.{trunc_note}")

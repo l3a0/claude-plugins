@@ -70,8 +70,8 @@ It exits 0 on a pass, 1 on a failure, and 2 when it compared no changed label, s
 wrong base commit never reads as a pass. A file name that is not valid text fails.
 
 page prints the faults it finds, and writes one HTML file that draws every Mermaid
-block and lists the words each one drew. It refuses to write over a Markdown file it
-reads. out.html must be alone in its folder, because serving that folder serves
+block and lists the words each one drew. It replaces an existing file only where
+that file is a page it wrote. out.html must be alone in its folder, because serving that folder serves
 everything in it, and a diagram can hold anyone's words:
 
     mkdir <new folder>
@@ -448,16 +448,6 @@ def read_base(repo, base, path):
     return git(repo, "show", f"{base}:{path}")[1]
 
 
-def same_file(a, b):
-    """Whether two paths name one file. Where both exist the disk decides, because macOS ignores case in a name and
-    a hard link gives one file two names. Where one is missing the resolved paths are compared. Any other error from
-    the disk stops the script, because it does not show that the file is absent."""
-    try:
-        return os.path.samefile(a, b)
-    except FileNotFoundError:
-        return os.path.realpath(a) == os.path.realpath(b)
-
-
 def read_file(repo, path):
     """Read a file inside the repository, or return "" for one that is gone."""
     full = os.path.join(repo, path)
@@ -597,6 +587,7 @@ def compare(args):
     return 1 if failures else 0
 
 
+PAGE_START = "<!doctype html><meta charset=utf-8>\n<meta http-equiv=Content-Security-Policy "
 PAGE = """<!doctype html><meta charset=utf-8>
 <meta http-equiv=Content-Security-Policy content="default-src 'none'; script-src 'nonce-%(nonce)s' %(url)s; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'">
 <title>drawing</title>
@@ -629,12 +620,14 @@ def page(args):
     others = set(os.listdir(folder)) - {os.path.basename(args.out)}
     if others:
         stop(f"{folder} holds other files, and serving it would serve them: use a new folder")
+    if os.path.isfile(args.out) and os.path.getsize(args.out):
+        with open(args.out, encoding="utf-8", errors="replace") as handle:
+            if not handle.read(len(PAGE_START)) == PAGE_START:
+                stop(f"refusing to write {args.out}: it holds something other than a page this command wrote")
     blocks, found = [], []
     for path in sorted(markdown_files(args.repo, "--cached", "--others")):
         if "\ufffd" in path:
             stop(f"{path}: the file name is not valid text, so it cannot be read")
-        if same_file(args.out, os.path.join(args.repo, path)):
-            stop(f"refusing to write {args.out} over {path}, which this command reads")
         try:
             parsed, _ = split_blocks(read_file(args.repo, path))
         except ValueError as error:

@@ -202,7 +202,8 @@ then `### Location N · color` sections with verbatim `> ` blockquotes. Truncate
 recovered completion get a `⚠ truncated` flag; hidden ones get `⚠ hidden` placeholders. In
 `completions.json`, a truncated loc's value is the **completion** (text after the `…`) and a hidden
 loc's value is the **full text**. Recovered entries get a `↻ recovered` tag. Re-run any time — it's
-deterministic. The script refuses an `<out>.md` that is one of its inputs.
+deterministic. The script refuses to replace a file that does not open with the heading
+of a notes file, such as one of its inputs.
 
 ## Step 4 — get exact extents from the Mac Kindle app (do this before any recovery)
 
@@ -417,8 +418,8 @@ file, without the captures.
    Tag spans that cross a table, a figure or a display equation in `approx.json`.
    A `WARN` line from `finalize.py` means one of those patterns no longer matches. Treat it as a stop, not
    as noise: on the fifth run 16 stale patterns scrolled past and the garbled text they targeted shipped.
-   `--strict` turns those warnings into a non-zero exit. `finalize.py` also refuses an output that is one of the
-   files it reads, such as `completions.json`, and stops when `build_notes.py` fails.
+   `--strict` turns those warnings into a non-zero exit, before the earlier notes are replaced. `finalize.py` also
+   refuses to replace a file that does not open with the heading of a notes file, such as `overrides.json`.
 4. **Finalize and QA.**
 
    ```

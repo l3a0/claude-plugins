@@ -61,7 +61,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
 def check_failed_write(script, d, args, out, limit=300):
     """Run script over an earlier output with a write that fails part way, and check that the earlier output stays."""
-    earlier, names = 'the earlier output\n' * 40, set(os.listdir(d))
+    earlier, names = '# Earlier — Kindle Highlights\n' * 40, set(os.listdir(d))
     (d / out).write_text(earlier)
     r = run('-c', SMALL_FILES, limit, SCRIPTS / script, *args, cwd=d)
     check(f'{script} exits non-zero on a write to {out} that failed part way', r.returncode != 0 and 'File too large' in
@@ -238,6 +238,20 @@ def test_build_notes(d):
     os.link(d / 'hl.json', d / 'second_name')
     for out, name in (('hl.json', 'hl.json'), ('second_name', 'hl.json'), ('completions.json', 'completions.json')):
         refused(d, 'build_notes.py', out, name, 'hl.json', out, 'completions.json')
+    # With <out.md> left out, the completions file sits in its place and is no longer named as an input.
+    refused(d, 'build_notes.py', 'completions.json with no <out.md>', 'completions.json', 'hl.json', 'completions.json')
+    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'missing.json', cwd=d)
+    check('build_notes stops on a completions file that is missing, and keeps the earlier notes', r.returncode != 0
+          and 'missing.json' in r.stderr and (d / 'out' / 'notes.md').read_text(encoding='utf-8') == notes, r.stdout)
+    (d / 'empty.md').touch()
+    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'empty.md', cwd=d)
+    check('build_notes writes over an empty file', r.returncode == 0, r.stderr)
+    (d / 'odd.json').write_text(json.dumps(dict(SCRAPE, book={'title': 'A title\nover two lines'})))
+    for _ in range(2):
+        r = run(SCRIPTS / 'build_notes.py', 'odd.json', 'odd.md', cwd=d)
+    check('build_notes knows its own notes under a title with a line break', r.returncode == 0, r.stderr)
+    (d / 'vault.md').write_text('# My vault\n\ntyped by hand\n\n# A title — Kindle Highlights\n', encoding='utf-8')
+    refused(d, 'build_notes.py', 'a file that holds the heading further down', 'vault.md', 'hl.json', 'vault.md')
     if (d / 'HL.JSON').exists():
         refused(d, 'build_notes.py', 'HL.JSON', 'hl.json', 'hl.json', 'HL.JSON')
     else:
@@ -262,8 +276,9 @@ def test_finalize(d):
     notes = (d / 'notes.md').read_text(encoding='utf-8')
     check('finalize applies a location fix and tags an approximate span', 'that was cut off.' in notes
           and '### Location 30 · blue · ↻ recovered · ≈ approximate' in notes, notes)
+    (d / 'overrides.json').write_text('{"20": "typed by hand"}')
     for name in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json', 'completions_final.json',
-                 'pages/B000TEST02_highlights.json'):
+                 'pages/B000TEST02_highlights.json', 'overrides.json'):
         refused(d, 'finalize.py', name, name, name)
     if (d / 'COMPLETIONS.json').exists():
         refused(d, 'finalize.py', 'COMPLETIONS.json', 'completions.json', 'COMPLETIONS.json')
@@ -275,18 +290,29 @@ def test_finalize(d):
     os.link(d / 'completions.json', d / 'completions_final.json')
     refused(d, 'finalize.py', 'a completions_final.json linked to completions.json', 'completions.json', 'notes.md')
     (d / 'completions_final.json').unlink()
+    r = run(SCRIPTS / 'finalize.py', 'completions_final.json', cwd=d)
+    check('finalize refuses completions_final.json as its output when no run has written it yet', r.returncode != 0
+          and 'refusing to write' in r.stderr and not (d / 'completions_final.json').exists(), r.stderr or r.stdout)
     run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
     check_failed_write('finalize.py', d, ['notes.md'], 'notes.md')
     check_failed_write('finalize.py', d, ['notes.md'], 'completions_final.json', limit=50)
+    (d / 'notes.md').write_text(notes, encoding='utf-8')
+    kept = lambda: (d / 'notes.md').read_text(encoding='utf-8') == notes
+    for name, text, args in (('approx.json', '[30, 10]', []), ('loc_fixes.json', '{"20": [["no such", "x"]]}', ['--strict'])):
+        good = (d / name).read_text()
+        (d / name).write_text(text)
+        r = run(SCRIPTS / 'finalize.py', 'notes.md', *args, cwd=d)
+        check(f'finalize keeps the earlier notes when it stops on {name}', r.returncode != 0 and kept()
+              and name in r.stderr, r.stderr or r.stdout)
+        (d / name).write_text(good)
     # The approximate tags make finalize's own write longer than build_notes' write, so this limit fails only the second.
     run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
     run(SCRIPTS / 'build_notes.py', scrape, 'untagged.md', 'completions_final.json', cwd=d)
     size = (d / 'untagged.md').stat().st_size
     r = run('-c', SMALL_FILES, size, SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
-    check('finalize exits non-zero when only its own write fails, and leaves whole notes without the tags',
+    check('finalize exits non-zero when only its own write fails, and keeps the earlier notes',
           r.returncode != 0 and 'File too large' in r.stderr and 'build_notes.py failed' not in r.stderr
-          and (d / 'notes.md').read_bytes() == (d / 'untagged.md').read_bytes(), r.stderr or r.stdout)
-    (d / 'notes.md').write_text(notes, encoding='utf-8')
+          and kept(), r.stderr or r.stdout)
     scrape.unlink()
     r = run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
     check('finalize stops when build_notes fails rather than check the earlier notes', r.returncode != 0
@@ -317,6 +343,17 @@ def test_write_text(d):
         except PermissionError:
             kept = out.read_text() == 'through the link'
         check('write_text refuses an output the user made read-only', kept)
+    os.symlink('nope/../n.md', d / 'lost.md')
+    for script, args, name in (('build_notes.py', ['h.json', 'nope/../n.md'], 'n.md'),
+                               ('hlmap.py', ['b.txt', 'h.json', 'nope/../n.json'], 'n.json'),
+                               ('locmap.py', ['l.txt', 'l.json', 'nope/../n.txt'], 'n.txt'),
+                               ('build_notes.py', ['h.json', 'lost.md'], 'n.md')):
+        for path, text in (('h.json', json.dumps(SCRAPE)), ('b.txt', PAGES), ('l.txt', BOOK), ('l.json', json.dumps(LOC_HL)),
+                           (name, 'earlier')):
+            (d / path).write_text(text)
+        r = run(SCRIPTS / script, *args, cwd=d)
+        check(f'{script} writes nothing through a folder that does not exist, to {args[-1]}', r.returncode != 0
+              and (d / name).read_text() == 'earlier', r.stderr or r.stdout)
     taken = d / f'fresh.txt.{os.getpid()}.tmp'
     taken.write_text('someone else')
     try:

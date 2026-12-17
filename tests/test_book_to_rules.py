@@ -189,11 +189,28 @@ with tempfile.TemporaryDirectory() as d:
     book, other = os.path.join(home, 'book_pages.txt'), os.path.join(home, 'second_name.txt')
     shutil.copy(pages, book)
     os.link(book, other)
+    code, out, err = run('split_parts.py', book, os.path.join(home, 'new', '..'), 'book_pages=4', '--force')
+    check('split refuses the book text through a folder that does not exist yet', code != 0 and 'refusing to write' in err
+          and open(book, encoding='utf-8').read() == PAGES)
+    shutil.copy(pages, book)
+    for names in (('ch', 'ch'), ('ch', 'CH'), ('./ch', 'ch'), ('caf\u00e9', 'cafe\u0301')):
+        code, out, err = run('split_parts.py', book, os.path.join(home, 'twice'), names[0] + '=1', names[1] + '=4')
+        check(f'split refuses two parts named {" and ".join(names)}', code != 0 and 'share a name' in err
+              and not os.path.exists(os.path.join(home, 'twice')))
+    stitched = os.path.join(home, 'book.txt')
+    with open(stitched, 'w') as f:
+        f.write('another capture')
+    code, out, err = run('split_parts.py', book, home, '1-first=1', 'book=4')
+    check('split refuses an existing part file without --force, before it writes any part', code != 0
+          and 'pass --force' in err and open(stitched).read() == 'another capture'
+          and not os.path.exists(os.path.join(home, '1-first.txt')))
+    code, out, err = run('split_parts.py', book, home, 'book=4', '--force')
+    check('split replaces an existing part file with --force', code == 0 and open(stitched).read() != 'another capture')
     for part, kind in (('book_pages', 'its own name'), ('second_name', 'a hard link'), ('BOOK_PAGES', 'a change of case')):
         if not os.path.exists(os.path.join(home, part + '.txt')):
             print(f'skip split on {kind}: this filesystem respects case')
             continue
-        code, out, err = run('split_parts.py', book, home, '1-first=1', part + '=4')
+        code, out, err = run('split_parts.py', book, home, '1-first=1', part + '=4', '--force')
         check(f'split refuses a part that would replace the book text under {kind}, before it writes any part',
               code != 0 and 'refusing to write' in err and open(book, encoding='utf-8').read() == PAGES
               and not os.path.exists(os.path.join(home, '1-first.txt')))
@@ -233,12 +250,16 @@ with tempfile.TemporaryDirectory() as d:
     with open(out_json, 'rb') as f:
         check('hlmap replaces an existing output with --force', code == 0 and f.read() == earlier)
     code, out, err = run('hlmap.py', pages, hl, hl, '--force')
+    code, out, _ = run('hlmap.py', pages, hl, os.path.join(d, 'nope', '..', 'hl_pages.json'))
+    with open(out_json, 'rb') as f:
+        check('hlmap writes nothing through a folder that does not exist', code != 0 and f.read() == earlier)
+    code, out, err = run('hlmap.py', pages, hl, hl, '--force')
     check('hlmap refuses to write over its input even with --force', code != 0 and 'overwrite' in err)
     # A 300-byte limit on every file makes the write fail part way, as a full disk would.
     small = ("import resource, runpy, sys\nresource.setrlimit(resource.RLIMIT_FSIZE, (300, 300))\n"
              "sys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
     for script, args, kept_path in (('hlmap.py', [pages, hl, out_json, '--force'], out_json),
-                                    ('split_parts.py', [pages, parts, '1-ch1=1', '2-ch2=4'],
+                                    ('split_parts.py', [pages, parts, '1-ch1=1', '2-ch2=4', '--force'],
                                      os.path.join(parts, '1-ch1.txt'))):
         with open(kept_path, 'rb') as f:
             before = f.read()
@@ -287,15 +308,11 @@ with tempfile.TemporaryDirectory() as d:
     check('hlmap names a missing input rather than failing on the comparison', code != 0 and 'samefile' not in err
           and 'missing.txt' in err)
 
-    # safe_output.py ships in two skills, and diagram_words.py carries same_file alone, so nothing else keeps them level.
+    # safe_output.py ships in two skills, and nothing else keeps the copies level.
     skills = os.path.join(HERE, '..', 'skills')
     with open(os.path.join(SCRIPTS, 'safe_output.py'), encoding='utf-8') as f, \
-            open(os.path.join(skills, 'kindle-highlights', 'scripts', 'safe_output.py'), encoding='utf-8') as g, \
-            open(os.path.join(skills, 'ask-team', 'scripts', 'diagram_words.py'), encoding='utf-8') as h:
-        ours, theirs, diagram = f.read(), g.read(), h.read()
-    check("the two skills' copies of safe_output.py are the same", ours == theirs)
-    helper = ours[ours.index('def same_file'):ours.index('def write_text')]
-    check('diagram_words.py carries the same same_file', helper in diagram)
+            open(os.path.join(skills, 'kindle-highlights', 'scripts', 'safe_output.py'), encoding='utf-8') as g:
+        check("the two skills' copies of safe_output.py are the same", f.read() == g.read())
 
     clean = write('clean.md', '+ A rule paraphrases the book and cites p. 4.\n')
     copied = write('copied.md', '+ The rule says: Chapter two talks about estimates that converge late.\n')
