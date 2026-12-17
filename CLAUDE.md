@@ -238,6 +238,14 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   6. The "Mutate only a copy" check in `scripts/gen_team.py`, which writes the eight role agents' files, in the two sentences that start "For a suite of plain test scripts" and "For another program".
 
   The `fast-mutation` item of [SECURITY.md](SECURITY.md)'s scope list names `tofu test` as an example of a command that can reach a cloud API, so a new kind of program checks that item too. `python3 scripts/gen_team.py --check` compares the agent files with the generator. `tests/test_fast_mutation.py` pins the commands and safety wording of `## An OpenTofu module's tests`, and the agents' sentence that starts "For `tofu test`". No test holds the six places together, so that check is by hand.
+- **The procedure for building and scanning a branch's container image before it merges** is stated in five places besides `skills/ask-team/scan-branch-image.md`, which holds its steps. So a change to when a session runs it, to the access or secrets its workflow has, to what its pushes may start, to which branches it pushes or deletes, or to how a run is matched to the pull request's head is checked against all five. The owner approved this entry on 2026-12-16, for [#191](https://github.com/l3a0/claude-plugins/issues/191).
+  1. `skills/ask-team/SKILL.md`, in the sentence of its `description` that names the file, and in item 5 of step 4's list of claims and how to check each, which holds the command that compares a run's commit with the anchor and what it must print.
+  2. The last sentence of step 1's paragraph in `skills/ask-team/review-round.md` that starts "The template's sections say what else the brief holds".
+  3. The facts line in `skills/ask-team/templates/review-brief.md` that starts "<Where the subject changes its container image".
+  4. The sentence in [README.md](README.md)'s `### ask-team` section that starts "Beside it, `scan-branch-image.md`".
+  5. The `scan-branch-image.md` item of [SECURITY.md](SECURITY.md)'s scope list.
+
+  `tests/test_ask_team_links.py` pins the procedure's commands, its workflow template and its five checks before a push, and the compare command in `SKILL.md`. So a change to one of those changes a test too. No test holds the five places together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
