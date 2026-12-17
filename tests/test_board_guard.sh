@@ -166,6 +166,19 @@ old_lc_all=${LC_ALL-}
 LC_ALL=en_US.UTF-8; export LC_ALL
 check "33k deny: a board agent's call whose bytes are not UTF-8 before its agent_type" 2 "$(bad_byte)"
 check "33l deny: a board agent reads a path that is not UTF-8" 2 "$(bad_path)"
+# Only macOS grep is known to have the fault, so this case holds the setting itself. CI runs on Linux.
+mkdir "$work/bin"
+printf '#!/bin/sh\necho "$LC_ALL" >"%s/grep-locale"\nexec "%s" "$@"\n' "$work" "$(command -v grep)" >"$work/bin/grep"
+chmod +x "$work/bin/grep"
+old_path=$PATH
+PATH=$work/bin:$PATH
+check "33m deny: the same call, through a grep that records its locale" 2 "$(bad_byte)"
+PATH=$old_path
+if [ "$(cat "$work/grep-locale" 2>/dev/null)" = C ]; then
+  pass=$((pass + 1)); echo "ok   33n the guard's grep matches bytes"
+else
+  fail=$((fail + 1)); echo "FAIL 33n the guard's grep matches bytes"
+fi
 if [ -n "$old_lc_all" ]; then LC_ALL=$old_lc_all; else unset LC_ALL; fi
 
 # WebFetch: only counsel and the accountant, only primary-source hosts.

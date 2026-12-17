@@ -15,7 +15,8 @@ three pull requests to clear, so this file guards it in two ways.
 
 The source check knows calls by name and runs nothing. So it passes `subprocess.run(..., **options)`, an `open` whose
 mode is a variable on any object but the built-in, and a script that sets the print handler after it prints or in a
-function it never calls. It reads no Python inside a Markdown file or a shell script. A false alarm is cleared by
+function it never calls, standard input read under another name, and other ways to run a program, such as
+`os.popen`. It reads no Python inside a Markdown file or a shell script. A false alarm is cleared by
 adding the line to a list of exceptions below, with its reason.
 """
 import ast, json, os, pathlib, stat, subprocess, sys, tempfile
@@ -133,6 +134,7 @@ for source, wrong in (
         ("webbrowser.open(u)", 0), ("tempfile.NamedTemporaryFile('w')", 1), ("tempfile.NamedTemporaryFile()", 0),
         ("from subprocess import run", 1), ("import subprocess as sp", 1), ("from subprocess import DEVNULL", 0),
         ("subprocess.run(a, stdin=sys.stdin)", 0), ("sys.stdin.close()", 0), ("sys.stdin is None", 0),
+        ("subprocess.run(a, encoding='latin-1')", 1),
         ("# sys.stdin.reconfigure(encoding='utf-8')\nsys.stdin.read()", 1), ("print(t, file=sys.stdout)", 1),
         ("sys.stdout.writelines(t)", 1), ("sys.stdout.reconfigure(errors='strict')\nprint(t)", 1),
         ("sys.stdout.write(t)", 1), ("sys.stdout.reconfigure(errors='backslashreplace')\nprint(t)", 0)):

@@ -9,11 +9,12 @@ or p-000.png from `pdfimages -png`, both PDF page 1. --pages, the page count fro
 the end. OCR_DIR holds <stem>_body.ocr.tsv and, where the page has a margin crop, <stem>_margin.ocr.tsv. The script
 stops when a crop's .tsv is missing or older than the crop, since that crop has not been read. The .tsv files alone do
 not show that a page has a margin crop, so it looks for the crops in --crops, the folder prep.py wrote, or
-RUN_DIR/clean without it. It stops when that folder lacks any page's body crop, or the margin crop of a margin .tsv,
-since the OCR then read other crops. Each page block holds the body lines in reading order, with a hyphen at a line
-end joined to a lowercase continuation, then one `[margin]` line carrying the margin column. Without --offset, the
-offset comes from the page numbers in the first-pass OCR of whole pages, which --first-pass names. Writes
-RUN_DIR/book_pages.txt and RUN_DIR/parts/NAME.txt, and lists the pages with no text and the pages whose body is empty.
+RUN_DIR/clean without it. It stops when that folder lacks any page's body crop, since it then cannot tell which pages
+have a margin, or lacks the margin crop of a margin .tsv. Each page block holds the body lines in reading order, with
+a hyphen at a line end joined to a lowercase continuation, then one `[margin]` line carrying the margin column.
+Without --offset, the offset comes from the page numbers in the first-pass OCR of whole pages, which --first-pass
+names. Writes RUN_DIR/book_pages.txt and RUN_DIR/parts/NAME.txt, and lists the pages with no text and the pages whose
+body is empty.
 """
 import argparse, pathlib, re, sys
 
@@ -63,9 +64,9 @@ def main(argv=None):
     other = [n for n, s in pages.items()
              if (ocr / f'{s}_margin.ocr.tsv').exists() and not (crops / f'{s}_margin.png').exists()]
     if other:
-        sys.exit(f'{crops} has no margin crop for PDF pages {other}, but {ocr} holds OCR of one, so that OCR read other '
-                 f'crops. Pass --crops with the folder it read, or empty {ocr} and '
-                 'rerun ocr_pages.py on these crops')
+        sys.exit(f'{crops} has no margin crop for PDF pages {other}, but {ocr} holds OCR of one. If that OCR read '
+                 'another folder, pass --crops with it. Otherwise empty both folders, then rerun prep.py '
+                 'and ocr_pages.py')
 
     def unread(crop, text):
         # A .tsv older than its crop read an earlier cut. ocr_pages.py makes the same comparison.
@@ -75,8 +76,8 @@ def main(argv=None):
               for name in ('body', 'margin')}
     if any(failed.values()):
         sys.exit(' and '.join(f'no {name} OCR for PDF pages {ns}' for name, ns in failed.items() if ns)
-                 + ', or it is older than the crop, so rerun ocr_pages.py on the crops. '
-                 'If that OCR read crops in another folder, pass --crops with it instead')
+                 + f', or it is older than the crop in {crops}. If the last OCR into {ocr} read another folder, pass '
+                 '--crops with that folder. Otherwise rerun ocr_pages.py on these crops')
 
     offset = a.offset
     if offset is None:
