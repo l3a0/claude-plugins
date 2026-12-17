@@ -8,8 +8,9 @@
 #     worktrees.sh <scratch> --safe <commit>
 #                                      safe=[...] for that commit's full hash,
 #                                      and exit 0 only when it is not empty.
-#                                      Exit 1 means nothing on GitHub holds it,
-#                                      and 2 that the script could not check it
+#                                      Exit 1 means the tests found nothing on
+#                                      GitHub that holds it, and 2 that the
+#                                      script refused what it was given
 #
 # <scratch> holds merged-commits.txt and merged-prs.txt, which the skill's two
 # fetch blocks write. `live=[...]` holds the signs that a session is using the
@@ -42,7 +43,7 @@ since=$(( $(date +%s) - HOURS * 3600 ))
 
 # Set `safe` to what on GitHub holds the commit $1, or to nothing.
 find_safe() {
-  safe=$( { git merge-base --is-ancestor "$1" refs/remotes/origin/main && echo main; } || git branch -r --contains "$1" | grep -e '^ *origin/' | head -1 | tr -d ' ')
+  safe=$( { git merge-base --is-ancestor "$1" refs/remotes/origin/main && echo main; } || git branch -r --no-column --no-color --contains "$1" | grep -e '^ *origin/' | head -1 | tr -d ' ')
   grep -qxF "$1" "$merged" && safe="$safe merged-pr"
   pr=$(git for-each-ref --contains "$1" --format='%(refname:lstrip=2)' refs/pr-heads/ | grep -xF -f "$merged_prs" | head -1)
   [ -n "$pr" ] && safe="$safe merged-pr/$pr"

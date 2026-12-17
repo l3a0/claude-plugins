@@ -752,6 +752,13 @@ def one_commit():
                   f"exit {done.returncode}\n{done.stdout}{done.stderr}")
         prints("a commit on origin/main exits 0", 0, "safe=[main]\n", main)
         prints("a commit nothing on GitHub holds exits 1", 1, "safe=[]\n", head)
+        for ref in ("aaa/f", "origin/f", "zzz/f"):
+            repo.git(repo.repo, "update-ref", f"refs/remotes/{ref}", "feat")
+        for setting in ("column.ui", "color.ui"):
+            repo.git(repo.repo, "config", setting, "always")
+            done = repo.run("bash", str(SCRIPT), str(repo.scratch), "--safe", head, COLUMNS="200")
+            check(f"with --safe, {setting}=always hides no branch on origin", done.stdout == "safe=[origin/f]\n", done.stdout + done.stderr)
+            repo.git(repo.repo, "config", "--unset", setting)
         tree_hash = repo.git(tree, "rev-parse", "HEAD^{tree}")
         for name, *args in (("a missing commit", ), ("an empty one", ""), ("a branch's name", "main"), ("a short hash", main[:7]),
                             ("a hash no commit here has", "1" * 40), ("a hash that is no commit's", tree_hash)):
