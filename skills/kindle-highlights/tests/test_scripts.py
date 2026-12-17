@@ -583,10 +583,9 @@ def test_receiver(d):
         return {f.name: f.read_bytes() for f in pages.iterdir()}
 
     def readable(r, name):
-        """Whether the page may read the answer r, and the receiver's last line printed it."""
-        lines = (d / 'stderr').read_text().splitlines()
-        return (f'Access-Control-Allow-Origin: {READER}' in r[2] and len(lines) == printed_before[0] + 1
-                and lines[-1].startswith(f'answered {r[0]}: {name} '))
+        """Whether the page may read the answer r, and the receiver printed it since the request was sent."""
+        new = (d / 'stderr').read_text().splitlines()[printed_before[0]:]
+        return f'Access-Control-Allow-Origin: {READER}' in r[2] and any(x.startswith(f'answered {r[0]}: {name} ') for x in new)
 
     p, host, port = start()
     try:
@@ -948,7 +947,7 @@ var document = {
   querySelectorAll: function (s) { return s === 'img' ? [img] : s === '.kg-client-highlight' ? [word] : []; },
   createElement: function () {
     return { getContext: function () { return { fillRect: function () {}, drawImage: function () {} }; },
-             toBlob: function (done) { done('png bytes'); } };
+             toBlob: function (done) { if (HOW === 'throws') throw new Error('canvas failed'); done('png bytes'); } };
   }
 };
 var localStorage = { getItem: function () { return '{}'; }, setItem: function () {} };
@@ -963,8 +962,10 @@ load(arguments[0]);
 var K = window.__kh;
 K.sleep = function (ms) { now += ms; return Promise.resolve(); };
 K.next = function () {};
-(HOW === 'sweep' ? K.sweep(26, 1, 's') : K.capture('b100')).then(
-  function (r) { print(JSON.stringify({ result: r, posted: posted, log: K.sweepLog })); },
+K.last = { r1: 'an earlier reply' };
+var run = HOW === 'sweep' ? K.sweep(26, 1, 's') : K.capture('b100'), during = K.last;
+run.then(
+  function (r) { print(JSON.stringify({ result: r, posted: posted, log: K.sweepLog, during: during, last: K.last })); },
   function (e) { print(JSON.stringify({ threw: String(e), posted: posted })); });
 """
 
@@ -989,6 +990,10 @@ def test_capture(d):
     c = r.get('result') or {}
     check('capture returns a 409 as err with the label, and posts no JSON for a PNG that was refused', r.get('posted') == [png]
           and c.get('err') == 'Error: 409 b100.png already exists' and c.get('label') == 'Location 7' and 'r1' not in c, r)
+    check('__kh.last drops the earlier reply while a capture runs, then holds its result', 'during' in r and r['during'] is None
+          and r.get('last') == c and c, r)
+    r = run('200,200', 'throws')
+    check('a capture that throws leaves its error in __kh.last', 'canvas failed' in (r.get('last') or {}).get('err', ''), r)
     r = run('200,500')
     check('capture returns a failed JSON post as err', (r.get('result') or {}).get('err', '').startswith('Error: 500'), r)
     r = run('0')

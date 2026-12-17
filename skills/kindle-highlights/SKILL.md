@@ -190,8 +190,8 @@ Gotchas:
   `TypeError: Failed to fetch`, and the receiver prints the refused origin to its stderr. The receiver also never
   replaces a file. It answers 409 to a name already in `pages/` and keeps the old file, so a reused name cannot lose a
   capture. An empty or cut-short body gets 400 and a failed write gets 500, and neither leaves a file, so the same file
-  can be posted again. `__kh.capture` posts two files, so when only one was saved, retake the screen as step 6 of the
-  full-book path says. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
+  can be posted again. `__kh.capture` posts two files, so a capture may be half saved. Step 4 of the full-book path says
+  what to do about one a sweep took. Take one made by hand again under the next free number, or as step 6 says. `fetch` does not throw on these three answers, so read the reply, which starts with `saved`
   only when the file was written. Regional Kindle sites such
   as `read.amazon.co.uk` are refused too, because no run has used one. Add the site's origin to `ALLOWED_ORIGINS` in
   `receiver.py` to run there.
@@ -386,7 +386,7 @@ file, without the captures.
    Poll `__kh.sweepLog` for progress and `__kh.sweepEnd` for each batch's end, as the full-book path's step 4 says,
    until the last blocked token has appeared and then left the screen. Read `__kh.sweepEnd.failed` after each
    batch too, because a batch that reuses a number saves nothing under it and the reader still moves on. When it
-   names any, redo the sweep as that step says rather than under a new letter, because `assemble.py` joins a
+   names any, redo the series as that step says rather than under a new letter, because `assemble.py` joins a
    highlight's screens in name order. Budget ~5,500 characters per two-column screen at
    font index 4 (`align_extents.py` prints the estimate). One continuous sweep of ~100 screens
    beats per-cluster jumps once the blocked span covers most of the book. If the sweep has to
@@ -468,7 +468,7 @@ When nothing is fully hidden, skip both the full sweep and geometry x-cuts:
 2. **Per cluster:** open the annotations panel → jump to the cluster's first highlight
    (`#notebook-grouped-item-<startPos>`) → **close the panel** (see the key-swallowing gotcha)
    → capture → flip → capture …, numbering the captures on from cluster to cluster and reading each capture's reply
-   for an `err` before flipping, until the cluster's LAST token (`<start>/<end>` of its last
+   for an `err` before flipping, and capturing a failed one again at once under the next free number, until the cluster's LAST token (`<start>/<end>` of its last
    truncated highlight) has appeared and then left the screen. ~3 screens per cluster.
 3. **Cut by prefix anchor, not geometry.** Proportional-x boundary cuts assume monospace and
    overshoot by 3–4 words in the book's proportional font. Instead: take the OCR lines inside
@@ -490,7 +490,8 @@ Screenshot-per-highlight does not scale; do a **sweep + OCR + position-math** pi
 
 1. **Sweep** every screen from the first blocked highlight to the end: flip → wait ~2 s →
    canvas-capture → POST, in batches of ~10–12 per JS call (staggered `setTimeout`s), verifying
-   the page label advances and every reply starts with `saved` between batches. Number the captures on from batch to batch, because the
+   the page label advances and every reply starts with `saved` between batches. After a failed
+   one, redo the series from it, as the full-book path's step 4 says. Number the captures on from batch to batch, because the
    receiver refuses a name already in `pages/`. ~150–250 screens covers half a book.
 2. **OCR locally** with the line-level [scripts/ocr.swift](scripts/ocr.swift), which emits the text
    stream the stitch step below consumes. [scripts/ocr_words.swift](scripts/ocr_words.swift) is the
@@ -550,7 +551,7 @@ Scalability* this way.
    unchanged, so the loop stops after `__kh.END_AFTER` flips in a row that change nothing, three by default. It
    also stops when the tab goes hidden, after `__kh.stopSweep()`, or after `n` screens. Whichever it is, it posts
    `__kh.sweepLog` to the receiver before it returns, as `pages/<first capture>-sweeplog.json`, such as `b003-sweeplog.json` for `__kh.sweep(3, 700, 'b')`, and only once that post has settled sets
-   `__kh.sweepEnd` to `{why, last, label, failed}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last`. So poll
+   `__kh.sweepEnd` to `{why, last, label, failed}`, with `why` one of `end`, `hidden`, `stopped` or `count`, and with `saved`, the receiver's reply, or `saveErr` when the post failed. A `saveErr` means the log is not on disk, so post it again under a name not yet in `pages/` before any reload, with `__kh.last = null; __kh.post('/json', 'b003-again-sweeplog.json', JSON.stringify(__kh.sweepLog)).then(t => __kh.last = t, e => __kh.last = String(e))`, and read `__kh.last`. So poll
    `JSON.stringify(__kh.sweepEnd)` until it is not null, and read `why`. Anything but `end` on a full-book sweep
    means the book is not finished: `hidden` asks for the tab to be made visible and the sweep resumed under a
    new prefix, and `count` asks for another sweep, with `from` one past the last capture. Check `end` too, by comparing `__kh.sweepEnd.label` with the
@@ -559,17 +560,18 @@ Scalability* this way.
    `__kh.END_AFTER` before the sweep gives it more flips. The log is cumulative within a page load, so a
    later batch's file repeats the earlier entries, and a new page load starts a new log. A log entry with an `err`, or with `changed: false` before the
    last three, marks a capture to check. `__kh.sweepEnd.failed` names the captures of that sweep
-   with an `err`, which means at least one of the screen's two files was not saved. A name whose two files already hold that same
-   screen needs nothing. Compare its PNG with the reader, because two screens can share a `label`. Otherwise redo
-   the sweep from the first failed name that does need it.
+   with an `err`, which means at least one of the screen's two files was not saved. When it names any,
+   redo the series from the first failed name.
 
-   1. Move every file this sweep saved under that name or a later one out of `pages/` into a new folder. Leave the
-      files an earlier sweep saved.
-   2. Go back in the reader to the screen before that one, because a sweep flips before it captures.
-   3. Sweep again, with `from` one more than the highest number left in that series, or the failed number when none
-      is left.
+   1. Move every file under that name and every later number in the series out of `pages/` into a new folder,
+      whichever sweep saved it.
+   2. Go in the reader to the screen that the highest-numbered PNG left in the series shows, and compare the two.
+      The sweep flips before it captures, so it starts on the screen after that one. When no PNG is left, go to
+      the screen before the series' first one.
+   3. Sweep again, with `from` set to the first failed number, and keep on past the last screen that the failed sweep
+      reached or a moved file shows.
 
-   The price is capturing the later screens a second time. In return, the new captures follow book order.
+   The price is capturing the good screens after that one again.
 
    Until the sweep checked for its own end, the loop never noticed it, and only a
    reload stopped it. The 2026-11-08 run of *The Evaluation and Optimization of Trading Strategies* reached its
@@ -596,8 +598,8 @@ Scalability* this way.
    since the receiver refuses a name already in `pages/`. `stitch.py` places the new series
    after the first, so move its text into place by its footer label. To retake a bad or half-saved capture under
    its own name instead, first move everything under that name out of `pages/` into a new folder: `<name>.png`,
-   `<name>.json`, `<name>.ocr.jsonl`, `<name>.cut.json` and each `recut_<name>_*`. Then run
-   `__kh.last = null; __kh.capture('<name>').then(r => __kh.last = r)` and read `__kh.last` until it is not null. Moving only the PNG would pair the new
+   `<name>.json`, `<name>.ocr.jsonl`, `<name>.cut.json` and each `recut_<name>_*`. Then go to that screen in the reader, run
+   `__kh.capture('<name>')`, read `__kh.last` until it is not null, and check that the new PNG shows the screen. Moving only the PNG would pair the new
    screen with the old screen's highlight positions. To put the old capture back, move the retake's files out the same
    way first, because `cutter.py` reads a screen again only when its PNG is newer than its cached OCR.
 7. **Keep the text private.** `book.txt` is the whole book's copyrighted text, so it stays in the run

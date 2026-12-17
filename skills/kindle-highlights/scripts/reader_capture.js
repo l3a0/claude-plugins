@@ -10,7 +10,7 @@
  *                                               // the wrong thing.
  *   __kh.applySettings(4, 2)                    // font index 4 + two columns via localStorage, then reload (re-install after)
  *   __kh.jump(299484)                           // annotations panel: open → click #notebook-grouped-item-<pos> → close
- *   __kh.capture('s000').then(r => __kh.last = r)   // capture the current screen; poll __kh.last
+ *   __kh.capture('s000')                        // capture the current screen; poll __kh.last, null until it is done
  *   __kh.sweep(1, 25, 's')                      // 25 × (next page → wait for the new render → capture 's001'..'s025')
  *                                               // The next batch is __kh.sweep(26, 25, 's'): a name is never reused
  *   JSON.stringify(__kh.sweepLog.slice(-5))     // poll progress: [i, changed, label, tokens] per screen
@@ -56,7 +56,7 @@
     if (!r.ok) throw new Error(r.status + ' ' + text);
     return text;
   };
-  K.capture = async (name) => {
+  K.shoot = async (name) => {
     const imgs = K.pageImgs();
     if (!imgs.length) return { err: 'no page img' };
     const rs = imgs.map(i => i.getBoundingClientRect());
@@ -79,6 +79,12 @@
       const r2 = await K.post('/json', name + '.json', JSON.stringify(meta));
       return { r1, r2, ...seen };
     } catch (e) { return { err: String(e), ...seen }; }
+  };
+  // K.last is null while a capture runs and then holds its result, so a poll never reads an earlier capture's reply.
+  K.capture = async (name) => {
+    K.last = null;
+    let r; try { r = await K.shoot(name); } catch (e) { r = { err: String(e) }; }
+    return K.last = r;
   };
   // Page flip: mousedown + mouseup at the centre of the chevron — exactly one viewport per pair. (.click() is inert,
   // synthetic ArrowRight dies after any Aa-panel interaction, and the full 5-event pointer sequence double-fires.)
