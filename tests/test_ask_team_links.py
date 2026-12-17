@@ -6,9 +6,13 @@ review alone covers what they mean. These links are different: a heading or a
 step that one file names and another renames breaks without any file looking
 wrong.
 """
+import os
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILL = (ROOT / "skills/ask-team/SKILL.md").read_text()
@@ -258,8 +262,36 @@ check("SKILL.md names the prompt template", "and the prompts for a round's lense
 
 IMAGE = (ROOT / "skills/ask-team/scan-branch-image.md").read_text()
 check("SKILL.md's description and step 4, and review-round.md's step 1, point at scan-branch-image.md", "scan-branch-image.md" in SKILL.split("---")[1] and "`scan-branch-image.md`" in SKILL.split("### 4. Verify")[1].split("### 5. ")[0] and "(scan-branch-image.md)" in ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0])
-check("scan-branch-image.md pins no action commit and no scan input, so neither can drift", not re.search(r"@[0-9a-f]{7,}|@v\d|severity-cutoff|only-fixed|fail-build", IMAGE))
-check("scan-branch-image.md pushes by name from a branch with no upstream", "git worktree add --no-track -b " in IMAGE and not re.search(r"^\s*git push *$", IMAGE, re.M) and "git push origin claude/scratch-<issue>-scan" in IMAGE)
-check("scan-branch-image.md gives the scratch workflow read access alone", re.search(r"permissions:\n\s+contents: read\n\s*jobs:", IMAGE) and ": write" not in IMAGE)
+fences = [(lang, textwrap.dedent(body)) for lang, body in re.findall(r"^ *```(\w+)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
+workflow, fault = [body for lang, body in fences if lang == "yaml"]
+commands = [re.sub(r" &&$", "", line) for lang, body in fences if lang == "bash" for line in body.splitlines()]
+uses = re.findall(r"uses: (.*)", workflow)
+check("the scratch workflow copies every action and scan input from the repository, so none can drift", uses[0] == "./.github/workflows/<the reusable build>" and len(uses) == 3 and all(u.startswith("<copy: ") for u in uses[1:]) and "<copy: every other input of the scan step, unchanged>" in workflow)
+check("the scratch workflow runs on its own branch, with read access and no secret", "  push:\n    branches: [claude/scratch-<issue>-scan]\n" in workflow and workflow.count("permissions:\n") == workflow.count("contents: read\n") == 2 and ": write" not in workflow and "secrets" not in workflow)
+check("scan-branch-image.md pushes and deletes the scratch branch alone, and forces nothing", [c for c in commands if c.startswith("git push")] == ["git push origin claude/scratch-<issue>-scan", "git push origin --delete claude/scratch-<issue>-scan"] and "git worktree add --no-track -b claude/scratch-<issue>-scan <scratch folder> origin/<pull request branch>" in commands and not any("--force" in c or " -f" in c for c in commands) and "git worktree remove <scratch folder> &&\ngit push origin --delete" in IMAGE)
+check("scan-branch-image.md checks the branch before every push", "before each push, the first included" in IMAGE and "never push a fork's commits" in IMAGE and "git diff --name-only origin/<pull request branch> HEAD" in commands and "Then run every check above again, push," in IMAGE)
+
+check("SKILL.md's step 4 refuses a scratch run that built an older head", "It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
+
+
+def run_fault_step(body):
+    """Run the fault step under `bash -e` with a docker that saves the Dockerfile it is given."""
+    step = textwrap.dedent(fault.split("run: |\n")[1])
+    for blank, value in (("<image tag>", "good"), ("<a command that adds the fault>", "add-fault"), ("<copy: the image's own user>", "65534"), ('<the check\'s own command, copied from the build, with "$1" as the image>', body)):
+        assert blank in step, blank
+        step = step.replace(blank, value)
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / "good").write_text("USER 65534\n")
+        (root / "docker").write_text('#!/bin/sh\ncat > "$3"\n')
+        (root / "docker").chmod(0o755)
+        done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True, env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"})
+    return done.returncode, "NOT CAUGHT" in done.stdout
+
+
+check("the fault step passes when the check catches the fault", run_fault_step('if grep -q add-fault "$1"; then exit 1; fi') == (0, False))
+check("the fault step fails when the check misses the fault", run_fault_step("true") == (1, True))
+check("the fault step fails at the good image when the check always fails", run_fault_step("false") == (1, False))
+check("the fault step is not fooled by a check that refuses a root user", run_fault_step('test "$(grep "^USER" "$1" | tail -n 1)" != "USER root"') == (1, True))
 
 sys.exit(1 if failures else 0)
