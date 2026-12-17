@@ -20,6 +20,9 @@ import re
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 SPEC = re.compile(r"^(?P<checkout>.+)=(?P<base>[^=\s]+?)\.\.(?P<head>[^=\s]+)$")
 TEXT_FILE = re.compile(r"\.(md|py|sh|json|ya?ml|txt)$")
 

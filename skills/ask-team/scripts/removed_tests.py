@@ -51,6 +51,9 @@ import re
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 SPEC = re.compile(r"^(?P<checkout>.+)=(?P<base>[^=\s]+?)\.\.(?P<head>[^=\s]+)$")
 TEST = re.compile(r"^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(", re.MULTILINE)
 
@@ -64,7 +67,7 @@ def git(checkout, *args, stdin=None):
 
 def commit(checkout, name):
     done = subprocess.run(["git", "-C", checkout, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}"],
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         sys.exit(f"{name} is not a commit in {checkout}")
     return done.stdout.strip()

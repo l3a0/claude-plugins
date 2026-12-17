@@ -143,6 +143,8 @@ import tempfile
 import time
 from pathlib import Path
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
 
 # Where the target interpreter keeps the bytecode of root's files when it has a
 # ``sys.pycache_prefix``, or None, and the mutated files' paths under root, each as the spec names
@@ -234,8 +236,9 @@ def prefixed_bytecode(spec: dict, root: Path) -> Path | None:
     ask = "import sys; print('fast-mutation prefix', ascii(sys.pycache_prefix))"
     try:
         out = subprocess.run([py, "-c", ask], cwd=root, env=test_env(root), capture_output=True,
-                             text=True, timeout=60, stdin=subprocess.DEVNULL).stdout
-    except (subprocess.TimeoutExpired, UnicodeDecodeError):
+                             encoding="utf-8", errors="backslashreplace", timeout=60,
+                             stdin=subprocess.DEVNULL).stdout
+    except subprocess.TimeoutExpired:
         out = ""
     answer = re.search(r"^fast-mutation prefix (.+)$", out, flags=re.M)
     if not answer:
@@ -256,7 +259,7 @@ def pytest(spec: dict, root: Path, args: list[str], env: dict | None = None,
     start = time.monotonic()
     try:
         done = subprocess.run(
-            cmd, cwd=root, capture_output=True, text=True, env=env,
+            cmd, cwd=root, capture_output=True, encoding="utf-8", errors="backslashreplace", env=env,
             timeout=timeout or spec.get("timeout", 300)
         )
     except subprocess.TimeoutExpired:
@@ -387,7 +390,8 @@ def scripts(spec: dict, root: Path, selection: list, env: dict | None = None,
             if left <= 0:
                 raise subprocess.TimeoutExpired(cmd, limit)
             done = subprocess.run([interpreter(spec, root), *cmd], cwd=root, capture_output=True,
-                                  text=True, env=env, timeout=left, stdin=subprocess.DEVNULL)
+                                  encoding="utf-8", errors="backslashreplace", env=env, timeout=left,
+                                  stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             # A command that already failed decided the run, whatever a later one would do.
             return {"status": "red" if code else "timeout",
@@ -423,7 +427,7 @@ def resolve_workers(spec: dict, root: Path, opts) -> int:
               f" Running every run serially.", flush=True)
         return 0
     py = interpreter(spec, root)
-    probe = subprocess.run([py, "-c", "import xdist"], capture_output=True, text=True)
+    probe = subprocess.run([py, "-c", "import xdist"], capture_output=True)
     if probe.returncode != 0:
         print(f"workers: {wanted} was asked for, but {py} cannot import xdist. Install"
               f" pytest-xdist in that environment to use workers. Running every run"
@@ -513,7 +517,7 @@ def found_elsewhere(spec: dict, root: Path, out: Path, rel: str) -> tuple[str, s
     first = [str(p) for p in (root / "src", root) if p.is_dir()]
     try:
         done = subprocess.run([interpreter(spec, root), "-c", FIND_ORIGIN, rel, *first], cwd=out,
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=60)
         found = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -593,7 +597,7 @@ def function_of_edits(spec: dict, root: Path, original: bytes, mutant: dict,
     key = str(backup_path)
     if key not in _SPANS:
         done = subprocess.run([interpreter(spec, root), str(SCRIPTS / "cover_map.py"),
-                               "--spans", key], capture_output=True, text=True)
+                               "--spans", key], capture_output=True, encoding="utf-8", errors="backslashreplace")
         _SPANS[key] = (json.loads(done.stdout) if done.returncode == 0
                        else done.stderr.strip().splitlines()[-1:])
     spans = _SPANS[key]
@@ -623,7 +627,7 @@ def function_of_edits(spec: dict, root: Path, original: bytes, mutant: dict,
 
 def load_map(path: Path) -> dict | None:
     """The map JSON, or None when the map run wrote none."""
-    return json.loads(path.read_text()) if path.exists() else None
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 def plan_scope(spec: dict, root: Path, out: Path, survivors: list[dict], backups: dict,
@@ -644,7 +648,7 @@ def plan_scope(spec: dict, root: Path, out: Path, survivors: list[dict], backups
         return everyone("script runner, no coverage map"), rows
     py = interpreter(spec, root)
     probe = subprocess.run([py, "-c", "import sys; print(sys.version_info >= (3, 12))"],
-                           capture_output=True, text=True)
+                           capture_output=True, encoding="utf-8", errors="backslashreplace")
     if probe.stdout.strip() != "True":
         print(f"coverage-scoped escalation needs Python 3.12 in {py}; running full escalation.",
               flush=True)
@@ -673,7 +677,7 @@ def plan_scope(spec: dict, root: Path, out: Path, survivors: list[dict], backups
         print(f"the coverage plugin failed ({reason}); running full escalation.", flush=True)
         return everyone("coverage plugin failed"), rows
     if result["status"] != "green":
-        (out / "map.log").write_text(result["_out"])
+        (out / "map.log").write_text(result["_out"], encoding="utf-8")
         first = result.get("failed", [])[:1]
         print(f"the unmutated escalate run is not green{' (' + first[0] + ')' if first else ''},"
               f" so every wide verdict would read as caught. Skipping escalation. Log:"
@@ -740,7 +744,7 @@ def escalate(spec: dict, root: Path, out: Path, survivors: list[dict], backups: 
             if kind == "coverage":
                 select = out / "select.json"
                 report = out / "select-report.json"
-                select.write_text(json.dumps(plan["tests"]))
+                select.write_text(json.dumps(plan["tests"]), encoding="utf-8")
                 report.unlink(missing_ok=True)
                 env = child_env(root, MUTATE_SELECT_FILE=str(select), MUTATE_SELECT_REPORT=str(report))
                 args = [*spec["escalate"], "-p", "cover_map"]
@@ -756,7 +760,7 @@ def escalate(spec: dict, root: Path, out: Path, survivors: list[dict], backups: 
             esc = run_tests(spec, root, args, env=env, timeout=limit, workers=workers)
             restore()
             if kind == "coverage" and esc["status"] != "red":
-                seen = json.loads(report.read_text()) if report.exists() else None
+                seen = json.loads(report.read_text(encoding="utf-8")) if report.exists() else None
                 if not seen or seen["missing_count"]:
                     # The map's node IDs did not all collect, so the scoped run is not the
                     # selection it claims to be. Fall back rather than trust it.
@@ -884,14 +888,14 @@ def main() -> int:
     rows = [{"name": "BASE", **clean(base)}]
     if base["status"] != "green":
         print("baseline is not green; every mutant would read as caught. Stopping.", flush=True)
-        (out / "results.txt").write_text(line + "\n")
+        (out / "results.txt").write_text(line + "\n", encoding="utf-8")
         return 2
 
     survivors = []
     try:
         stop = [] if opts.no_setup else setup_mutants(spec, root, out, files, restore)
         if stop:
-            (out / "results.txt").write_text("\n".join([line, *stop]) + "\n")
+            (out / "results.txt").write_text("\n".join([line, *stop]) + "\n", encoding="utf-8")
             return 4
         for m in mutants:
             why = apply(root, m)
@@ -922,7 +926,7 @@ def main() -> int:
     finally:
         last_restore(restore)
 
-    with (out / "results.jsonl").open("w") as fh:
+    with (out / "results.jsonl").open("w", encoding="utf-8") as fh:
         for row in rows:
             fh.write(json.dumps(row) + "\n")
     scoped = [r for r in rows if r["name"] not in ("BASE", "MAP") and not r.get("escalated")]
@@ -931,7 +935,7 @@ def main() -> int:
     print(f"applied {applied} caught {caught} survived-scoped {len(survivors)} results {out}",
           flush=True)
     (out / "results.txt").write_text(
-        "\n".join(json.dumps(r) for r in rows) + "\n")
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     return 3 if any(r.get("name") == "MAP" and r.get("status") != "green" for r in rows) else 0
 
 

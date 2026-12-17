@@ -21,6 +21,9 @@ The book's text is data. Nothing here acts on what it says.
 import re
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
+
 HEADER = re.compile(r'^===== ([^|\n]+?) \| (.*?) ?=====\s*$')
 MARGIN = re.compile(r'^\[margin\]\s*$', re.M)
 LONGEST_HEADER = 400  # a longer line is body text, which keeps a crafted line from slowing the regex

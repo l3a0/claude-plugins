@@ -624,13 +624,13 @@ def main():
     for seat in SEATS:
         path = OUT / f"{seat['file']}.md"
         text = render(seat)
-        current = path.read_text() if path.exists() else None
+        current = path.read_text(encoding="utf-8") if path.exists() else None
         if current == text:
             continue
         if args.check:
             stale.append(path.relative_to(ROOT).as_posix())
         else:
-            path.write_text(text)
+            path.write_text(text, encoding="utf-8")
             print("wrote", path.relative_to(ROOT).as_posix())
     if args.check:
         if stale:

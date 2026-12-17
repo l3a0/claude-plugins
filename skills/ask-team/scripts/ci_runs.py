@@ -94,7 +94,7 @@ NAMED = {'\t': '\\t', '\n': '\\n', '\r': '\\r', '\\': '\\\\'}
 
 
 def gh(*args):
-    done = subprocess.run(('gh', *args), capture_output=True, text=True)
+    done = subprocess.run(('gh', *args), capture_output=True, encoding='utf-8', errors='backslashreplace')
     if done.returncode:
         sys.exit(f"gh {clean(' '.join(args))} failed: {clean(done.stderr.strip())}")
     return json.loads(done.stdout)

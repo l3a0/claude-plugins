@@ -266,6 +266,9 @@ import tempfile
 import time
 import urllib.parse
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 SPEC = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<num>\d+)$")
 TARGET = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<num>\d+)=(?P<head>[0-9a-f]{7,40})=(?P<anchor>[0-9a-f]{7,40})=(?P<file>.+)$")
 HEADING = re.compile(r"^ {0,3}#{1,6}(\s|$)")
@@ -285,15 +288,20 @@ SECTION = "## Revision"
 
 
 def run(*args):
-    done = subprocess.run(args, capture_output=True, text=True)
+    """Run a command and return what it printed. A body read here is edited and sent back, so text that is not UTF-8
+    stops the run. The machine's own encoding would garble the body, and an escape would be posted in it."""
+    done = subprocess.run(args, capture_output=True)
     if done.returncode:
-        sys.exit(f"{' '.join(args)} failed: {done.stderr.strip()}")
-    return done.stdout
+        sys.exit(f"{' '.join(args)} failed: {done.stderr.decode('utf-8', 'backslashreplace').strip()}")
+    try:
+        return done.stdout.decode("utf-8")
+    except UnicodeDecodeError as error:
+        sys.exit(f"{' '.join(args)} printed text that is not UTF-8, so it cannot be read: {error}")
 
 
 def write(*args, where=""):
     try:
-        done = subprocess.run(args, capture_output=True, text=True)
+        done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace")
     except KeyboardInterrupt:
         sys.exit(f"{' '.join(args[:3])} was interrupted, so the outcome is unknown. Rerun this command, which looks "
                  f"before it writes. {where}")
@@ -1044,7 +1052,8 @@ def compare_status(repo, anchor, head):
     # commit the repository does not hold. Unpaged, it lists at most 250 commits, so the call pages through
     # them 100 at a time, and --jq then prints the status and the count again at the top of each page.
     done = subprocess.run(("gh", "api", f"repos/{repo}/compare/{anchor}...{head}?per_page=100", "--paginate",
-                           "--jq", ".status, .ahead_by, .commits[].sha"), capture_output=True, text=True)
+                           "--jq", ".status, .ahead_by, .commits[].sha"), capture_output=True,
+                          encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         return f"GitHub could not compare {anchor[:7]} with the head {head[:7]}: {done.stderr.strip()}", [], None
     statuses, counts, later = [], [], []
@@ -1098,7 +1107,7 @@ def replaced_head(repo, num, anchor):
     done = subprocess.run(("gh", "api", "graphql", "--paginate", "-f", f"query={FORCE_PUSHES}", "-f", f"owner={owner}",
                            "-f", f"name={name}", "-F", f"num={num}", "--jq",
                            ".data.repository.pullRequest.timelineItems.nodes[].beforeCommit.oid // empty"),
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         return None, f"GitHub's record of force pushes on {repo}#{num} could not be read: {done.stderr.strip()}"
     befores = list(dict.fromkeys(line.strip() for line in done.stdout.split("\n") if line.strip()))
@@ -1296,7 +1305,7 @@ def branch_tip(repo, branch):
     # A raw "#" or "?" would end the path, and GitHub resolves "..", so the name is encoded and the name
     # GitHub answers for must be the one asked for.
     done = subprocess.run(("gh", "api", f"repos/{repo}/branches/{urllib.parse.quote(branch, safe='/')}",
-                           "--jq", ".name, .commit.sha"), capture_output=True, text=True)
+                           "--jq", ".name, .commit.sha"), capture_output=True, encoding="utf-8", errors="backslashreplace")
     lines = done.stdout.strip().split("\n")
     if done.returncode or len(lines) != 2 or not re.fullmatch(r"[0-9a-f]{40}", lines[1]):
         return None, f"GitHub did not give the tip of {branch} in {repo}: {done.stderr.strip() or done.stdout.strip()!r}"

@@ -438,7 +438,7 @@ if _OUT:
         return report
 
     def _write(path: str, report: dict) -> None:
-        with open(path, "w") as fh:
+        with open(path, "w", encoding="utf-8") as fh:
             json.dump(report, fh, indent=1, sort_keys=True)
 
     def pytest_sessionfinish(session, exitstatus):
@@ -455,7 +455,7 @@ if _OUT:
                 if error is not None or not os.path.exists(path):
                     problems.append(f"worker {worker} wrote no map ({error or 'no file'})")
                     continue
-                with open(path) as fh:
+                with open(path, encoding="utf-8") as fh:
                     reports.append(json.load(fh))
             if not _state["nodes"]:
                 problems.append("no xdist worker reported back")
@@ -476,7 +476,7 @@ if _OUT:
 # -- select mode -----------------------------------------------------------------------------
 
 if _SELECT:
-    with open(_SELECT) as fh:
+    with open(_SELECT, encoding="utf-8") as fh:
         _WANTED = set(json.load(fh))
     _WANTED_FILES: set[str] | None = None
 
@@ -502,7 +502,7 @@ if _SELECT:
         if report:
             matched = _WANTED & collected
             missing = sorted(_WANTED - matched)
-            with open(report, "w") as fh:
+            with open(report, "w", encoding="utf-8") as fh:
                 json.dump({"wanted": len(_WANTED), "matched": len(matched),
                            "missing": missing[:20], "missing_count": len(missing)}, fh)
 

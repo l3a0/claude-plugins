@@ -64,6 +64,9 @@ import re
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REMOVED_TESTS = os.path.join(HERE, "removed_tests.py")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
@@ -132,12 +135,14 @@ def markers(checkout, merge, path):
 
 def removed_tests(checkout, ours, merge, paths, functions):
     print("## removed tests")
-    argv = [sys.executable, "-I", REMOVED_TESTS]
+    # -X utf8 makes the script print UTF-8 whatever the machine's encoding is, because it is read as UTF-8 below.
+    argv = [sys.executable, "-I", "-X", "utf8", REMOVED_TESTS]
     for path in paths:
         argv += ["--path", path]
     for function in functions:
         argv += ["--calls", function]
-    done = subprocess.run(argv + [f"{checkout}={ours}..{merge}"], capture_output=True, text=True, errors="replace")
+    done = subprocess.run(argv + [f"{checkout}={ours}..{merge}"], capture_output=True, encoding="utf-8",
+                          errors="replace")
     sys.stdout.write(done.stdout)
     if done.stderr:
         print(done.stderr.rstrip())

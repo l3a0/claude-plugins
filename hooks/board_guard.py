@@ -380,7 +380,7 @@ def decide(data):
 
 def main():
     try:
-        updated = decide(json.loads(sys.stdin.read()))
+        updated = decide(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     except Denied as reason:
         sys.stderr.write(
             f"ask-board guard: {reason}. Board agents may read only inside the working directory "
