@@ -6,9 +6,13 @@ review alone covers what they mean. These links are different: a heading or a
 step that one file names and another renames breaks without any file looking
 wrong.
 """
+import os
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
+import textwrap
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SKILL = (ROOT / "skills/ask-team/SKILL.md").read_text()
@@ -255,5 +259,110 @@ check("the role prompt names its agent file's finding format and what the brief 
 check("the verifier prompt asks whether a planned fix holds and what it breaks", "<Where a fix is planned: name any new fault it introduces, with its exact sentence, at the lowest kind that fits.>" in blocks["verifier"] and "<, or whether the planned fix holds>" in blocks["verifier"] and "<, and to say whether the planned fix holds>" in blocks["verifier"] and "<Where a fix is planned: Each planned fix is in <scratchpad>/review-r<N>/planned-<repo>.patch, because your copy holds only what is committed. Take one copy per checkout, each archived at its own head into its own folder, `<your scratch folder>/<repo>/`. Inside each copy, run `git apply --check -v` on its own repository's patch, stop on any `Skipped` line, then run `git apply`, and read the fix there.>" in blocks["verifier"] and "Wherever a verifier reads a fix the session plans but has not committed, hand the fix over as a patch, one for each checkout the fix changes" in step4 and 0 <= step4.find("`git -C <checkout> add -N <each file the fix adds, including the new name of a file it renames>`") < step4.find("`git -C <checkout> diff HEAD --binary > <scratchpad>/review-r<N>/planned-<repo>.patch`") < step4.find("Name each patch in the verifier's prompt.") and "Name each patch in the verifier's prompt. The verifier takes one copy per checkout, each archived at its own head into its own folder, and inside each runs `git apply --check -v` on that repository's patch, stops on any `Skipped` line, and then runs `git apply`" in step4 and "It holds every uncommitted edit to a tracked file, so first commit or set aside any edit outside the fix." in step4 and "The verifier also says whether the fix holds" in step4)
 check("the role prompt has a slot for the charter or its absence", "<The charter's path and commit, or: No `docs/team-charter.md`, so use your agent file's defaults.>" in blocks["role"] and "`docs/team-charter.md` and its commit, or that it has none" in SKILL)
 check("SKILL.md names the prompt template", "and the prompts for a round's lenses, roles and verifiers" in SKILL)
+
+IMAGE = (ROOT / "skills/ask-team/scan-branch-image.md").read_text()
+check("SKILL.md's description and step 4, and review-round.md's step 1, point at scan-branch-image.md", "scan-branch-image.md" in SKILL.split("---")[1] and "`scan-branch-image.md`" in SKILL.split("### 4. Verify")[1].split("### 5. ")[0] and "(scan-branch-image.md)" in ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0])
+fences = [(lang.strip(), textwrap.dedent(body)) for lang, body in re.findall(r"^ *```([^\n]*)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
+workflow, fault = [body for lang, body in fences if lang == "yaml"]
+COMMANDS = [
+    "git diff --no-renames --name-only origin/<pull request branch> HEAD",
+    "grep -A 12 'uses: <the scan action>' .github/workflows/<the scan workflow> .github/workflows/scratch-scan.yml",
+    "git fetch origin",
+    "git worktree add --no-track -b claude/scratch-<issue>-scan <scratch folder> origin/<pull request branch>",
+    "git push origin claude/scratch-<issue>-scan",
+    'gh run list --commit "$(git rev-parse HEAD)" --json databaseId,headSha,name,url',
+    "gh run watch <databaseId> --exit-status",
+    "git fetch origin",
+    "git merge origin/<pull request branch>",
+    "git worktree remove <scratch folder> &&",
+    "git push origin --delete claude/scratch-<issue>-scan &&",
+    "git branch -D claude/scratch-<issue>-scan",
+]
+# The whole template is pinned, so a typed-in pin, threshold, trigger, scope or secret fails here.
+TEMPLATE_WORKFLOW = """\
+name: Scratch scan for <issue>
+on:
+  push:
+    branches: [claude/scratch-<issue>-scan]
+permissions:
+  contents: read
+jobs:
+  image:
+    uses: ./.github/workflows/<the reusable build>
+    permissions:
+      contents: read
+  scan:
+    needs: image
+    runs-on: <copy: the scan workflow's runner>
+    timeout-minutes: <copy: the scan workflow's limit>
+    steps:
+      - uses: <copy: the download-artifact line and its commit, from a workflow that has one>
+        with:
+          name: <copy: the artifact the build saves the image as>
+      - run: docker load --input <copy: the file in that artifact>
+      - uses: <copy: the scan action's line and its commit, from the scan workflow>
+        with:
+          image: <copy: the tag the build gives the image>
+          <copy: every other input of the scan step, unchanged>
+"""
+check("the scratch workflow is the pinned template, which copies what can drift, runs on its own branch alone, and holds read access and no secret", workflow == TEMPLATE_WORKFLOW)
+# Every command is pinned in order, so one that names another branch, forces a step or drops a check fails here.
+check("scan-branch-image.md runs its commands in order, pushes and deletes the scratch branch alone, and forces nothing", [line for lang, body in fences if lang != "yaml" for line in body.splitlines()] == COMMANDS)
+# The checks before a push are pinned whole, because a dropped sentence is a check a session no longer runs.
+CHECKS_BEFORE_A_PUSH = """\
+The scratch branch runs the pull request's code and workflows, and each merge into it can change them. So run these checks in the scratch worktree that step 1 below makes, after its `git fetch` and before each push, the first included.
+
+1. **The pull request's branch is the repository's own.** `gh pr view <n> --json isCrossRepository` must say `false`. Code on the repository's own branches runs with more access than a fork's pull request gets, so never push a fork's commits.
+2. **The scratch branch adds its one workflow and nothing else.** This must print `.github/workflows/scratch-scan.yml` alone once that file is committed. Any other file means the run would not build the pull request's head.
+
+   ```bash
+   git diff --no-renames --name-only origin/<pull request branch> HEAD
+   ```
+
+3. **The scratch branch starts nothing that publishes, deploys or reads a secret.** That covers its creation, each push and its deletion, and any workflow those start through another one, such as by `workflow_run`. Read every `on:` block in `.github/workflows/`, on the scratch branch and on the default branch, because GitHub reads some triggers from each. Stop if one would start.
+4. **The build publishes nothing.** Read every step of the reusable build that can run on a `push` event, which is the event it sees here.
+5. **The two scan steps match.** Only the `image` line may differ, and an input left out because it reads a secret.
+
+   ```bash
+   grep -A 12 'uses: <the scan action>' .github/workflows/<the scan workflow> .github/workflows/scratch-scan.yml
+   ```
+"""
+check("scan-branch-image.md keeps its five checks before every push as they read here", IMAGE.split("## Before every push\n")[1].split("## The steps\n")[0].strip() == CHECKS_BEFORE_A_PUSH.strip() and "Then run every check above again, push," in IMAGE)
+for stop in (
+    "Leave out a scan input that reads one, such as a registry password",
+    "First move any fix committed here by mistake to the pull request's branch",
+    "Name no secret in either job.",
+    "so stop, and neither force the push nor delete the branch",
+    "Run check 2 in the scratch worktree once more",
+    "never pass it `--force`",
+    "Leave out the `git push` line where no push from this worktree succeeded",
+    "and stop if the scan cannot run without it",
+    "where the merge conflicts, after `git merge --abort`",
+    "never on the scratch branch or by changing the scan's inputs",
+):
+    check(f"scan-branch-image.md keeps its stop: {stop}", stop in IMAGE)
+
+check("SKILL.md's step 4 refuses a scratch run that built an older head", "`gh api repos/<owner>/<repo>/compare/<anchor>...<run's headSha> --jq '.status, (.files[] | .filename, (.previous_filename // empty))'`. It must print `ahead` and the scratch workflow alone, and `diverged` means the run built an older head." in SKILL.split("### 4. Verify")[1].split("### 5. ")[0])
+
+
+def run_fault_step(body):
+    """Run the fault step under `bash -e` with a docker that saves the Dockerfile it is given."""
+    step = textwrap.dedent(fault.split("run: |\n")[1])
+    for blank, value in (("<image tag>", "good"), ("<a command that adds the fault>", "add-fault"), ("<copy: the image's own user>", "65534"), ('<the check\'s own command, copied from the build, with "$1" as the image>', body)):
+        assert blank in step, blank
+        step = step.replace(blank, value)
+    with tempfile.TemporaryDirectory() as folder:
+        root = pathlib.Path(folder)
+        (root / "good").write_text("USER 65534\n")
+        (root / "docker").write_text('#!/bin/sh\ncat > "$3"\n')
+        (root / "docker").chmod(0o755)
+        done = subprocess.run(["bash", "-e", "-c", step], cwd=root, capture_output=True, text=True, env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"})
+    return done.returncode, "NOT CAUGHT" in done.stdout
+
+
+check("the fault step passes when the check catches the fault", run_fault_step('if grep -q add-fault "$1"; then exit 1; fi') == (0, False))
+check("the fault step fails when the check misses the fault", run_fault_step("true") == (1, True))
+check("the fault step fails at the good image when the check always fails", run_fault_step("false") == (1, False))
+check("the fault step is not fooled by a check that refuses a root user", run_fault_step('test "$(grep "^USER" "$1" | tail -n 1)" != "USER root"') == (1, True))
 
 sys.exit(1 if failures else 0)
