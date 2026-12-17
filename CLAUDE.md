@@ -246,6 +246,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   5. The `scan-branch-image.md` item of [SECURITY.md](SECURITY.md)'s scope list.
 
   `tests/test_ask_team_links.py` pins the procedure's commands, its workflow template and its five checks before a push, and the compare command in `SKILL.md`. So a change to one of those changes a test too. No test holds the five places together, so that check is by hand.
+- **When `book-text`'s `stitch.py` stops over the crops and their OCR text, and the recovery steps it names,** are stated in three places. So a change to what makes it stop there, to how it finds the crops, or to a recovery step is checked against all three. Four of the five rounds of the review of [PR #207](https://github.com/l3a0/claude-plugins/pull/207) raised findings in this wording, and the owner approved this entry on 2026-12-17. The `kindle-highlights` skill has a `stitch.py` of its own, which this entry does not cover.
+  1. The docstring of `skills/book-text/scripts/stitch.py`, in the paragraph that starts "PAGE_DIR holds one image". It says when the script stops and names no recovery step.
+  2. The messages the same script stops with, the comments beside them, and the `--crops` help text. The variable `again` holds the recovery step that two of the messages share: delete the crops and their `.tsv` files, then rerun `prep.py` and `ocr_pages.py`. The stop on a missing body crop names its own: pass `--crops`, or rerun `prep.py`.
+  3. Step B5 of `skills/book-text/SKILL.md`, in the paragraph that starts "Each page block holds the body lines". It tells the reader to delete the old crops and `.tsv` files before cutting the pages into another folder, so it changes with the recovery step.
+
+  `tests/test_book_text.py` holds each of these stops and the wording of the shared recovery step. No test holds the three places together, so that check is by hand.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
