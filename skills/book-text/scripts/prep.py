@@ -17,15 +17,16 @@ a margin column share baselines, because it reads each baseline across both colu
 3. Each crop gets a --border of white pixels and is scaled up --scale times.
 
 Writes OUT_DIR/<stem>_body.png and, where the margin is wider than --min-margin pixels, OUT_DIR/<stem>_margin.png.
-A margin crop left from an earlier run is removed when this run writes none for that page. Prints the pages that
-had no first-pass .tsv and the pages that had no long line, since both keep one whole-page body crop. OUT_DIR must
-sit outside every git repository.
+A margin crop left from an earlier run is removed when this run writes none for that page. A write that fails stops
+the script and leaves that crop's earlier image as it was. Prints the pages that had no first-pass .tsv and the
+pages that had no long line, since both keep one whole-page body crop. OUT_DIR must sit outside every git repository.
 """
-import argparse, pathlib, sys
+import argparse, io, pathlib, sys
 from PIL import Image, ImageOps
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import booktext  # noqa: E402
+from safe_output import write_bytes  # noqa: E402
 
 
 def whiten(im, threshold):
@@ -81,7 +82,9 @@ def main(argv=None):
         im = whiten(Image.open(page), a.threshold)
         names = set()
         for name, c in crops(im, int(im.width * split), a.border, a.scale, a.min_margin):
-            c.save(out / f'{page.stem}_{name}.png')
+            png = io.BytesIO()
+            c.save(png, 'PNG')
+            write_bytes(out / f'{page.stem}_{name}.png', png.getvalue())
             names.add(name)
             written += 1
         if 'margin' not in names:

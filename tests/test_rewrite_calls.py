@@ -6,7 +6,7 @@
 Each check runs a script as the skill tells a session to, then reads the file it left. The scripts need
 Python 3.12 or later, so on an older interpreter run it with `uv run --no-project --python '>=3.12' python`.
 """
-import ast, os, subprocess, sys, tempfile, textwrap
+import ast, os, stat, subprocess, sys, tempfile, textwrap
 
 if sys.version_info < (3, 12):
     print('FAIL the rewrite-calls scripts need Python 3.12 or later, and this is '
@@ -28,6 +28,25 @@ def check(name, cond):
 def run(script, *args, cwd=None):
     return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True,
                           cwd=cwd)
+
+
+# Runs a script with a limit in bytes on every file it writes, so a longer write fails part way, as on a full disk.
+# Python ignores the signal the limit sends, so the write raises OSError instead.
+SMALL_FILES = """import os, resource, runpy, sys
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+sys.argv = sys.argv[2:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+# Makes ASCII the encoding Python prints in and reads other programs' output in. It stands in for every locale that is
+# not UTF-8, such as Latin-1, because the C locale is on every machine and stops on any character Latin-1 would garble.
+ASCII_LOCALE = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
+
+
+def run_in_ascii(script, *args):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True,
+                          env=ASCII_LOCALE)
 
 
 def write(path, text):
@@ -414,6 +433,75 @@ with tempfile.TemporaryDirectory() as root:
     done = run('reflow_strings.py', deep_file, '--check')
     check('the closest config wins even when it sets no length, as in ruff', done.returncode == 0)
     os.remove(os.path.join(root, 'ruff.toml'))
+
+    # writing over the source file
+    CALLS = ''.join(f'log.warn("invented message number {n}", {n})\n' for n in range(40))
+    LONG = ''.join(f'f(\n    "invented message number {n} that runs past the length"\n)\n' for n in range(40))
+    for script, before, after, source, changed in (
+            ('rewrite_calls.py', ['log.warn', 'log.warning({args})'], [], CALLS, b'log.warning("invented message number 39"'),
+            ('reflow_strings.py', [], ['--line-length', '40'], LONG, b'    "runs past the length"')):
+        folder = os.path.join(root, script.removesuffix('.py'))
+        os.makedirs(folder)
+        file, link = os.path.join(folder, 'm.py'), os.path.join(folder, 'link.py')
+        write(file, source)
+        done = subprocess.run([sys.executable, '-c', SMALL_FILES, '300', os.path.join(SCRIPTS, script), *before, file,
+                               *after], capture_output=True, text=True)
+        check(f'{script} exits non-zero when its write fails part way', done.returncode != 0
+              and 'File too large' in done.stderr)
+        check(f'{script} keeps the source file when its write fails part way', read(file) == source)
+        check(f'{script} leaves no temporary file when its write fails', os.listdir(folder) == ['m.py'])
+
+        with open(file, 'wb') as f:
+            f.write(source.replace('\n', '\r\n').encode())
+        os.chmod(file, 0o750)
+        os.symlink('m.py', link)
+        done = run(script, *before, link, *after)
+        with open(file, 'rb') as f:
+            new = f.read()
+        check(f'{script} rewrites the file a symlink names and keeps the symlink', done.returncode == 0
+              and os.path.islink(link) and changed in new)
+        check(f"{script} keeps the source file's mode", stat.S_IMODE(os.stat(file).st_mode) == 0o750)
+        check(f"{script} keeps the source file's line endings", new.count(b'\r\n') == new.count(b'\n') >= 40)
+        os.remove(file)
+        write(file, source)
+        os.chmod(file, 0o440)
+        if os.access(file, os.W_OK):
+            print(f'skip {script} on a read-only file: this user may write to any file')
+        else:
+            done = run(script, *before, file, *after)
+            check(f'{script} refuses a read-only source file', done.returncode != 0 and read(file) == source)
+
+    # a machine whose text encoding is not UTF-8
+    write(path, 'f("caf\u00e9 \u2019 one two three four five six")\n')
+    done = run_in_ascii('rewrite_calls.py', 'f', '--list', path)
+    check('--list prints a character the terminal lacks as an escape', done.returncode == 0
+          and 'caf\\xe9 \\u2019' in done.stdout)
+    done = run_in_ascii('rewrite_calls.py', 'f', 'g({args})', path, '--check')
+    check('rewrite --check prints a character the terminal lacks as an escape', done.returncode == 1
+          and '+g("caf\\xe9 \\u2019' in done.stdout)
+    write(path, 'f(\n    "caf\u00e9 \u2019 one two three four five six seven"\n)\n')
+    done = run_in_ascii('reflow_strings.py', path, '--line-length', '40', '--check')
+    check('reflow --check prints a character the terminal lacks as an escape', done.returncode == 1
+          and '+    "caf\\xe9 \\u2019' in done.stdout)
+    repo = os.path.join(root, 'utf8')
+    os.makedirs(repo)
+    git = lambda *args: subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                                       check=True, capture_output=True)
+    git('init', '-q')
+    file = os.path.join(repo, 'm.py')
+    write(file, 'f("caf\u00e9 \u2019")\n')
+    git('add', '.')
+    git('commit', '-qm', 'x')
+    done = run_in_ascii('check_strings.py', file)
+    check("check_strings reads git's copy as UTF-8", done.returncode == 0 and 'every string unchanged' in done.stdout)
+    write(file, 'f("na\u00efve \u2019")\n')
+    done = run_in_ascii('check_strings.py', file)
+    check('check_strings prints a character the terminal lacks as an escape', done.returncode == 1
+          and 'caf\\xe9' in done.stdout and 'na\\xefve' in done.stdout)
+    write(file, 'f(\n    "caf\u00e9 one two three four five six seven"\n)\n')
+    done = run_in_ascii('reflow_strings.py', file, '--line-length', '40', '--changed-since', 'HEAD')
+    check('--changed-since reads a diff that holds a character outside ASCII', done.returncode == 0
+          and 'reflowed' in done.stdout)
 
     write(path, 'f(\n')
     done = run('reflow_strings.py', path)

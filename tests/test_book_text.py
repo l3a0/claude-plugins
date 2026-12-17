@@ -276,6 +276,50 @@ with tempfile.TemporaryDirectory() as tmp:
         skip('a failed write of book.txt', 'pdftotext is not installed')
 
 
+# --- a machine whose text encoding is not UTF-8 ---------------------------------------------------------------------
+
+# Makes ASCII the encoding Python prints in and reads other programs' output in. It stands in for every locale that is
+# not UTF-8, such as Latin-1, because the C locale is on every machine and stops on any character Latin-1 would garble.
+ASCII_LOCALE = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
+
+
+def run_in_ascii(script, *args):
+    return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True,
+                          env=ASCII_LOCALE)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    (tmp / 'img').mkdir()
+    (tmp / 'img' / 'p-000.png').write_bytes(b'')
+    stub = tmp / 'stub.sh'
+    stub.write_text("#!/bin/sh\nprintf '0.1\\t0.2\\tinvent\\303\\251\\342\\200\\231s word\\n'\n")
+    stub.chmod(0o755)
+    r = run_in_ascii('ocr_pages.py', tmp / 'img', tmp / 'ocr', '--ocr', stub)
+    rows = tmp / 'ocr' / 'p-000.ocr.tsv'
+    check("ocr_pages reads the OCR program's output as UTF-8", r.returncode == 0
+          and rows.read_bytes() == '0.1\t0.2\tinvent\u00e9\u2019s word\n'.encode())
+    (tmp / 'book_pages.txt').write_text(booktext.block(1, 0, 'It\u2019s the caf\u00e9.'), encoding='utf-8')
+    r = run_in_ascii('ctx.py', tmp / 'book_pages.txt', "1:It's the caf")
+    check('ctx prints a character the terminal lacks as an escape', r.returncode == 0
+          and 'It\\u2019s the caf\\xe9.' in r.stdout)
+    repo = tmp / 'caf\u00e9'
+    subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+    r = run_in_ascii('ocr_pages.py', tmp / 'img', repo / 'ocr', '--ocr', stub)
+    check('an output folder in a repository whose path is not ASCII is refused', r.returncode != 0
+          and 'is inside a git repository' in r.stderr and not (repo / 'ocr').exists())
+    if shutil.which('pdftotext'):
+        # Byte 0x92 is a curly apostrophe in the encoding write_pdf's font uses.
+        write_pdf(tmp / 'web.pdf', [['1', 'Invented text.', 'It\u0092s at www.example.com'],
+                                    ['2', 'More of it.', 'It\u0092s at www.example.com']])
+        r = run_in_ascii('text_layer.py', tmp / 'web.pdf', tmp / 'run', '--part', 'all:1-2')
+        check('text_layer prints a character the terminal lacks as an escape, and goes on to write the parts',
+              r.returncode == 0 and 'It\\u2019s at www.example.com' in r.stdout
+              and 'It\u2019s' in (tmp / 'run' / 'parts' / 'all.txt').read_text(encoding='utf-8'))
+    else:
+        skip('text_layer under an ASCII locale', 'pdftotext is not installed')
+
+
 # --- the citation checker ------------------------------------------------------------------------------------------
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -456,6 +500,10 @@ if Image:
         check('--split, --border and --scale override the defaults',
               Image.open(tmp / 'fixed' / 'p-001_body.png').size == (W // 2 + 20, H + 20))
         run(prep.main, [str(tmp / 'pages'), str(tmp / 'text'), str(tmp / 'clean'), '--split', '0.04'])
+        dots = Image.frombytes('L', (W, H), bytes(n * n % 251 for n in range(W * H)))  # so the crops compress badly
+        dots.save(tmp / 'pages' / 'p-000.png')
+        check_failed_write('prep.py', [tmp / 'pages', tmp / 'text', tmp / 'clean', '--split', '0.5'], tmp / 'clean',
+                           set(), 300)
         (tmp / 'wide').mkdir()
         Image.new('L', (1000, 100), 255).save(tmp / 'wide' / 'p-000.png')
         (tmp / 'wtext').mkdir()

@@ -38,7 +38,8 @@ from.
 calls it rewrote in each file.
 
 The script works out every file's new text before it writes any file, and a
-refusal in one file writes none. It refuses these cases and names the call:
+refusal in one file writes none. Each file is replaced in one step, so a write that
+fails leaves that file as it was. It refuses these cases and names the call:
 
 1. A field the call lacks, such as `{severity}` for a call with no `severity=`.
 2. A spec whose count differs from the file's matching calls.
@@ -61,10 +62,17 @@ import ast
 import difflib
 import io
 import json
+import os
 import re
 import string
 import sys
 import tokenize
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
 
 RESERVED = ("call", "func", "args")
 
@@ -278,8 +286,7 @@ def main(argv=None):
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
+            write_text(path, new)
             print(f"{path}: {changed} calls rewritten")
     return 1 if args.check and any_change else 0
 

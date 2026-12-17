@@ -32,7 +32,7 @@ def ocr_binary(out_dir, given):
 
 
 def run_one(binary, image, out):
-    r = subprocess.run([str(binary), str(image)], capture_output=True, text=True)
+    r = subprocess.run([str(binary), str(image)], capture_output=True, encoding='utf-8')
     if r.returncode:
         out.unlink(missing_ok=True)  # so an older .tsv cannot stand in for the image that failed
         return f'{image.name}: {r.stderr.strip()}'

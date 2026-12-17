@@ -32,6 +32,9 @@ import os
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 
 def strings(text):
     """Return a count of every string in the source, each as `ast.unparse` writes it."""
@@ -47,7 +50,7 @@ def strings(text):
 
 
 def git(folder, *args):
-    return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True)
+    return subprocess.run(["git", "-C", folder, *args], capture_output=True, encoding="utf-8")
 
 
 def at_ref(path, ref):

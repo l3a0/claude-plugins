@@ -107,6 +107,8 @@ uv run -q --with 'pillow>=10' python $SKILL/prep.py $RUN/pages $RUN/text $RUN/cl
 2. **Splitting.** The page splits into a body crop and a margin crop, 2% of the page width left of the body column (`--gap`). The body column's left edge is the 10th percentile, by lower rank, of the x of the first pass's lines longer than 45 characters (`--percentile`, `--min-chars`), since only body text runs that long. A page with no such line keeps one whole-page body crop, and the script lists those pages. `--split FRACTION` cuts every page at one fixed fraction instead.
 3. **Padding and scaling.** Each crop gets a 64-pixel white border and is scaled up 2 times (`--border`, `--scale`). The border keeps text off the crop's edge, where the cut runs, and the scaling enlarges small type such as the margin notes.
 
+If `prep.py` exits non-zero, rerun it before the second pass, because the crops it did not reach can be from an earlier run.
+
 The hand run cut at the median x minus 3%, and a review of it on 2026-11-03 found two faults, measured on 590 pages with an ordinary layout. A page's body edge was found from its pixels and compared with each rule's cut.
 
 1. **Lost first letters.** Where a list or a quotation indents most of a page's long lines, the median moves right and the cut lands inside the lines that are not indented. Their first letters went to the margin crop on 28 pages.

@@ -19,9 +19,15 @@ def same_file(a, b):
 
 
 def write_text(path, text):
-    """Write text to path as UTF-8, so that a write that fails leaves the earlier output as it was.
+    """Write text to path as UTF-8 with write_bytes, which says what a failed write leaves. Line endings stay as they
+    are in the text."""
+    write_bytes(path, text.encode('utf-8'))
 
-    The text goes to a temporary file beside the output, which then replaces the output in one step. A write that
+
+def write_bytes(path, data):
+    """Write data to path, so that a write that fails leaves the earlier output as it was.
+
+    The data goes to a temporary file beside the output, which then replaces the output in one step. A write that
     fails part way raises and removes the temporary file. A symlink stays a symlink and its target is replaced. An
     output the user may not write to is refused, as open() refuses it, and a pipe is written directly, because it
     cannot be replaced.
@@ -31,8 +37,8 @@ def write_text(path, text):
     to a file fails, so name the file instead.
     """
     if os.path.exists(path) and not os.path.isfile(path):
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(text)
+        with open(path, 'wb') as f:
+            f.write(data)
         return
     target = os.path.realpath(path)
     exists = os.path.exists(target)
@@ -43,10 +49,10 @@ def write_text(path, text):
     if exists and not os.access(target, os.W_OK):
         raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
     tmp = f'{target}.{os.getpid()}.tmp'
-    f = open(tmp, 'x', encoding='utf-8')  # 'x' stops on a file that is already there rather than replace it
+    f = open(tmp, 'xb')  # 'x' stops on a file that is already there rather than replace it
     try:
         with f:
-            f.write(text)
+            f.write(data)
         if exists:
             shutil.copymode(target, tmp)
         os.replace(tmp, target)

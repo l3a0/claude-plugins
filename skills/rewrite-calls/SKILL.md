@@ -29,7 +29,7 @@ Run the steps in this order, from the root of the repository being changed. `<th
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm --list src/app/*.py
    ```
 
-2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing, then run again without it. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was.
+2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing, then run again without it. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was. If a write itself fails, such as on a full disk, the script exits non-zero, that file and the ones after it stay as they were, and the files it had already printed stay rewritten. Free some space, then run the same command on the files it did not print.
 
    ```bash
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm '{func}(Alarm({args}))' src/app/*.py --check
@@ -95,6 +95,16 @@ Before keeping a change, the script parses the file with it and compares the par
 By default the script rewraps only a run that holds a line past the length. `--ragged` also rewraps every run of two or more lines, and `--changed-since REF` limits both to runs that touch a line changed since that commit. A run between `# fmt: off` and `# fmt: on`, and a line marked `# fmt: skip` or `noqa`, are left alone, as ruff leaves them.
 
 The line length comes from `--line-length`, or else from the config file ruff itself would pick. That is the nearest folder holding `.ruff.toml`, `ruff.toml`, or a `pyproject.toml` with a `[tool.ruff]` table, checked in that order. Its `line-length` is used, or 88, ruff's default, when it sets none. An `extend` setting is not followed, so a repository that keeps its length in an extended file passes `--line-length`. A tab counts as four columns, ruff's default indent width.
+
+## How a source file is written
+
+`rewrite_calls.py` and `reflow_strings.py` write the new text to a temporary file beside the source file, which then replaces it in one step. So a write that fails part way leaves the source file whole, with any edits not yet committed. The file keeps its permissions and its line endings, and a symlink still points to the same file. A read-only file is refused.
+
+Replacing a file has three prices.
+
+1. The folder must allow new files.
+2. Another hard link to the file keeps the old text.
+3. Finder tags and other extended attributes on the file are lost.
 
 ## What the scripts do not handle
 

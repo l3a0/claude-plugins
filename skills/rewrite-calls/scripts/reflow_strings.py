@@ -27,7 +27,8 @@ Every change is checked before it is kept. The script parses the file with the
 change and compares its `ast` dump with the original's, which fails when the
 joined text of any string differs, when a split would turn one statement into
 two, or when the file stops parsing. A run that fails the check is left as it
-was and reported. So a run inside a docstring is never touched.
+was and reported. So a run inside a docstring is never touched. Each file is replaced
+in one step, so a write that fails leaves that file as it was.
 
 The line length comes from --line-length, or else from ruff's own choice of
 config: the nearest folder holding `.ruff.toml`, `ruff.toml`, or a
@@ -52,6 +53,12 @@ import pathlib
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
 
 LITERAL = re.compile(
     r"^(?P<ind>[ \t]*)(?P<pre>[fF]?)(?P<q>[\"'])(?P<body>(?:\\.|(?!(?P=q))[^\\\n])*)(?P=q)(?P<rest>.*)$")
@@ -191,7 +198,7 @@ def changed_lines(path, ref):
     """Return the 1-based numbers of the lines in the file on disk that differ from REF."""
     folder, name = os.path.split(os.path.abspath(path))
     done = subprocess.run(["git", "-C", folder, "diff", "-U0", "--no-color", "--end-of-options", ref, "--", name],
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise ValueError(f"git diff against {ref} failed: {done.stderr.strip()}")
     numbers = set()
@@ -294,8 +301,7 @@ def main(argv=None):
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
+            write_text(path, new)
             print(f"{path}: reflowed at {length} columns, from {origin}")
     return 1 if args.check and any_change else 0
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
-align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails.
+align_extents.py, assemble.py, cutter.py, stitch.py, receiver.py and crop.swift do when a write fails.
 
 The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
 
@@ -14,15 +14,19 @@ fails instead when it is missing.
 
 Prints one line per check and exits non-zero when any fails.
 """
+import http.client
 import json
 import os
 import pathlib
 import re
+import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent / 'scripts'
 JSC = os.environ.get('JSC') or '/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc'
@@ -503,6 +507,93 @@ def test_assemble(d):
     check_cut_short('assemble.py', d, ['--write'], 'completions.json')
 
 
+def test_inspect_highlight(d):
+    fake_vision(d)
+    (d / 'aligned.json').write_text(json.dumps({'highlights': [
+        {'loc': 5, 'start': 10, 'end': 23, 'extent': 14, 'text': '', 'truncated': False, 'hidden': True}]}))
+    inspect = lambda: run('-c', SMALL_FILES, 1 << 30, SCRIPTS / 'inspect_highlight.py', '5', cwd=d)
+    r = inspect()
+    check('inspect_highlight prints where a crop sits and the assembled text', r.returncode == 0
+          and 'crop: {"x0": 0' in r.stdout and 'ASSEMBLED' in r.stdout, r.stderr or r.stdout)
+    for script, why in (('echo "no space left" >&2; exit 3', 'no space left'), ('exit 3', 'exit code 3')):
+        (d / 'bin' / 'crop').write_text(f'#!/bin/sh\n{script}\n')
+        r = inspect()
+        check(f'inspect_highlight stops when crop runs `{script}`, and names the image', r.returncode != 0
+              and 'crop_5_s000_c0.png' in r.stderr and why in r.stderr and 'ASSEMBLED' not in r.stdout,
+              r.stderr or r.stdout)
+
+
+# Runs the receiver on a free port it prints, with a limit in bytes on every file it writes once it is up.
+SMALL_CAPTURES = """import http.server, os, resource, runpy, sys
+class Server(http.server.HTTPServer):
+    def __init__(self, address, handler):
+        super().__init__((address[0], 0), handler)
+        print(self.server_address[1], flush=True)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+http.server.HTTPServer = Server
+sys.path.insert(0, os.path.dirname(sys.argv[2]))
+runpy.run_path(sys.argv[2], run_name='__main__')
+"""
+
+
+def test_receiver(d):
+    server = subprocess.Popen([sys.executable, '-I', '-c', SMALL_CAPTURES, '300', str(SCRIPTS / 'receiver.py')], cwd=d,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        port = int(server.stdout.readline())
+
+        def post(path, body):
+            c = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+            try:
+                c.request('POST', path, body, {'Origin': 'https://read.amazon.com'})
+                return c.getresponse().status
+            except (http.client.HTTPException, OSError):
+                return None  # the receiver drops the connection, which the page sees as a failed fetch
+            finally:
+                c.close()
+
+        png, meta = b'\x89PNG\r\n' + bytes(range(200)), json.dumps({'label': WORDS}, ensure_ascii=False).encode()
+        check('the receiver saves a capture byte for byte', post('/page?name=s000', png) == 200
+              and post('/json?name=s000', meta) == 200 and (d / 'pages' / 's000.png').read_bytes() == png
+              and (d / 'pages' / 's000.json').read_bytes() == meta)
+        check('the receiver does not answer 200 when its write fails part way', post('/page?name=s000', png * 9) != 200)
+        check('the receiver keeps the earlier capture when its write fails',
+              (d / 'pages' / 's000.png').read_bytes() == png)
+        check('the receiver leaves no part of a new capture whose write fails', post('/page?name=s001', png * 9) != 200
+              and sorted(os.listdir(d / 'pages')) == ['s000.json', 's000.png'], os.listdir(d / 'pages'))
+    finally:
+        server.kill()
+        server.wait()
+        server.stdout.close()
+
+
+def test_crop(d):
+    """crop.swift needs macOS and swiftc, so CI's Linux runner skips this."""
+    if sys.platform != 'darwin' or not shutil.which('swiftc'):
+        print('skip crop.swift checks: they need macOS and swiftc')
+        return
+    subprocess.run(['swiftc', '-O', str(SCRIPTS / 'crop.swift'), '-o', str(d / 'crop')], check=True)
+    size, rows = 200, b''.join(b'\0' + bytes(x * y * 7 % 251 for x in range(200)) for y in range(200))
+    chunk = lambda kind, data: (struct.pack('>I', len(data)) + kind + data
+                                + struct.pack('>I', zlib.crc32(kind + data)))
+    (d / 'in.png').write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 0, 0, 0, 0))
+                               + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b''))
+    (d / 'out').mkdir()
+    out = d / 'out' / 'crop.png'
+    crop = [str(d / 'crop'), str(d / 'in.png'), '0', '0', '1', '1', str(out)]
+    r = subprocess.run(crop, capture_output=True, text=True)
+    before = out.read_bytes() if out.exists() else b''
+    check('crop writes a whole PNG', r.returncode == 0 and before.endswith(b'IEND\xaeB`\x82'), r.stderr)
+    r = subprocess.run([sys.executable, '-I', '-c', 'import os, resource, signal, sys\n'
+                        'signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n'
+                        'resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))\nos.execv(sys.argv[1], sys.argv[1:])',
+                        *crop], capture_output=True, text=True)
+    check('crop exits non-zero when its write fails part way', r.returncode != 0, r.stdout)
+    check('crop keeps the earlier image when its write fails, and leaves no temporary file',
+          out.read_bytes() == before and os.listdir(d / 'out') == ['crop.png'],
+          f'{out.stat().st_size} of {len(before)} bytes, {os.listdir(d / "out")}')
+
+
 def test_stitch(d):
     fake_vision(d)
     check_cut_short('stitch.py', d, [], 'text/s000.txt')
@@ -560,6 +651,19 @@ def test_ascii_locale(d):
     r = in_ascii('inspect_highlight.py', '-v', '5')
     check('inspect_highlight prints the page label and the OCR lines', r.returncode == 0
           and f'label=Page {printed}' in r.stdout and f'| {printed}' in r.stdout, r.stderr or r.stdout)
+    found = [dict(row, loc=n, text=f'{WORDS} {name} words of an invented passage', hidden=False)
+             for n, name in ((1, 'first'), (2, 'second'), (3, 'third'))]
+    lost = dict(row, loc=9, text=f'{WORDS} sits on no page that the book holds', hidden=False)
+    utf8('map_highlights.json', {'highlights': [*found, lost]})
+    # The third passage sits before the second, so locmap drops one pin and names its screen.
+    (d / 'map_book.txt').write_text(''.join(f'===== s00{n} | Page {WORDS} =====\n{found[k]["text"]}\n'
+                                            for n, k in enumerate((0, 2, 1))), encoding='utf-8')
+    r = in_ascii('locmap.py', 'map_book.txt', 'map_highlights.json', 'map_loc.txt')
+    check('locmap prints the header of a dropped pin', r.returncode == 0 and 'dropped pin' in r.stdout
+          and f'Page {printed}' in r.stdout, r.stderr or r.stdout)
+    r = in_ascii('hlmap.py', 'map_book.txt', 'map_highlights.json', 'map_pages.json')
+    check('hlmap prints the text of a highlight it could not match', r.returncode == 0
+          and f'unmatched loc 9: {printed}' in r.stdout, r.stderr or r.stdout)
     # finalize runs build_notes as a process of its own, which takes no changed default from here.
     r = in_ascii('build_notes.py', 'pages/B000TEST04_highlights.json', f'{WORDS}.md', 'completions_final.json')
     holds_words('build_notes.py', r, f'{WORDS}.md')
@@ -864,6 +968,7 @@ with tempfile.TemporaryDirectory() as t:
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
                      ('finalize', test_finalize), ('write_text', test_write_text),
                      ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
+                     ('inspect_highlight', test_inspect_highlight), ('receiver', test_receiver), ('crop', test_crop),
                      ('stitch', test_stitch), ('ascii_locale', test_ascii_locale)):
         (t / name).mkdir()
         fn(t / name)

@@ -9,8 +9,10 @@ from cutter import cut, PAGES, CROP
 from assemble import H, BY_TOK, collect, best_text, assemble_one
 
 def crop(png, box, out):
-    r = subprocess.run([CROP, png, *[str(v) for v in box], out], capture_output=True, text=True)
-    return r.stdout.strip() or r.stderr.strip()
+    r = subprocess.run([CROP, png, *[str(v) for v in box], out], capture_output=True, encoding='utf-8')
+    if r.returncode:  # an earlier run may have left an image under this name, so going on would show the wrong one
+        sys.exit(f'crop failed on {out}: {r.stderr.strip() or f"exit code {r.returncode}"}')
+    return r.stdout.strip()
 
 def main(locs):
     names, agg = collect()
