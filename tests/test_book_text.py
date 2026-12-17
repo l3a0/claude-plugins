@@ -383,7 +383,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tsv(tmp / 'text2' / 'p-002_body.ocr.tsv', [(0.1, 0.3, 'A line that ends in a broken compu-'),
                                                  (0.2, 0.3, 'tation and a kept dash -'), (0.3, 0.3, 'Next line')])
     tsv(tmp / 'text2' / 'p-002_margin.ocr.tsv', [(0.1, 0.1, 'See also'), (0.12, 0.1, 'Chapter 9.')])
-    tsv(tmp / 'text2' / 'p-003_body.ocr.tsv', [(0.1, 0.3, 'Page two text.')])
+    tsv(tmp / 'text2' / 'p-003_body.ocr.tsv', [(0.1, 0.3, 'Page two “naïve”\u2028text.')])
     tsv(tmp / 'text2' / 'p-005_body.ocr.tsv', [(0.1, 0.3, 'Page four text.')])
     for i in (1, 4):
         tsv(tmp / 'text2' / f'p-{i:03d}_body.ocr.tsv', [])  # OCR of a blank page writes an empty file
@@ -397,6 +397,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check('stitch joins a word split at a line end', 'broken computation and' in text)
     check('stitch keeps a dash before a capital', 'kept dash -\nNext line' in text)
     check('stitch puts the margin after the body on one line', 'Next line\n[margin] See also Chapter 9.\n' in text)
+    check('stitch keeps an accent, a curly quote and the words after a line separator', 'Page two “naïve”\u2028text.\n' in text)
     check('a blank page still gets its block', '===== pdf 5 | p. 3 =====\n\n' in text)
     two = (tmp / 'run' / 'parts' / 'two.txt').read_text(encoding='utf-8')
     check('a part holds its printed range', '| p. 3 =' in two and '| p. 4 =' in two and '| p. 2 =' not in two)
@@ -422,7 +423,20 @@ with tempfile.TemporaryDirectory() as tmp:
           and (tmp / 'run' / 'book_pages.txt').read_text(encoding='utf-8') == kept)
     (clean / 'p-002_margin.png').unlink()
     check('a page with no margin crop needs no margin OCR file', stitch_run()[0] == 0)
+    margin.write_bytes(rows)
+    code, err = stitch_run()
+    check('stitch stops on OCR of a margin crop the folder does not hold', code not in (0, None)
+          and 'no margin crop for PDF pages [3]' in err and '--crops' in err)
     (clean / 'p-002_margin.png').write_bytes(b'')
+    for name in ('margin', 'body'):
+        text, crop = tmp / 'text2' / f'p-002_{name}.ocr.tsv', clean / f'p-002_{name}.png'
+        at = text.stat().st_mtime
+        os.utime(crop, (at + 9, at + 9))
+        code, err = stitch_run()
+        check(f'stitch stops on {name} OCR older than its crop', code not in (0, None)
+              and f'no {name} OCR for PDF pages [3], or it is older' in err)
+        os.utime(crop, (at, at))
+        check(f'stitch takes {name} OCR as old as its crop', stitch_run()[0] == 0)
     margin.write_bytes(b'')
     check('a margin crop whose OCR found no text passes', stitch_run()[0] == 0)
     margin.write_bytes(rows)
@@ -434,7 +448,9 @@ with tempfile.TemporaryDirectory() as tmp:
     code, err = stitch_run()
     check('stitch stops when the crops folder lacks a page', code not in (0, None) and 'PDF pages [5]' in err)
     (clean / 'p-004_body.png').write_bytes(b'')
-    tsv(tmp / 'text2' / 'p-004_margin.ocr.tsv', [(0.1, 0.1, 'Only a margin.')])
+    (clean / 'p-004_margin.png').write_bytes(b'')
+    for name, rows in (('body', []), ('margin', [(0.1, 0.1, 'Only a margin.')])):
+        tsv(tmp / 'text2' / f'p-004_{name}.ocr.tsv', rows)
     code, out = run(stitch.main, args)
     check('stitch lists a page with margin text but no body', 'an empty body: PDF pages [5]' in out)
     (tmp / 'text2' / 'p-003_body.ocr.tsv').unlink()

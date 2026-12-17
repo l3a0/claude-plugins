@@ -88,6 +88,20 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
+# Runs a script, and records the encoding its child is told to print in and the one the child's output is read in.
+CHILD_ENCODING = """import os, runpy, subprocess, sys
+record = sys.argv[1]
+class Popen(subprocess.Popen):
+    def __init__(self, *args, encoding=None, env=None, **kwargs):
+        open(record, 'w').write(f"{(env or {}).get('PYTHONIOENCODING')} {encoding}")
+        super().__init__(*args, encoding=encoding, env=env, **kwargs)
+subprocess.Popen = Popen
+sys.argv = sys.argv[2:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
 def check_failed_write(script, d, args, out, limit=300):
     """Run script over an earlier output with a write that fails part way, and check that the earlier output stays."""
     folder = (d / out).parent
@@ -381,6 +395,9 @@ def test_finalize(d):
     check('finalize exits non-zero when only its own write fails, and keeps the earlier notes',
           r.returncode != 0 and 'File too large' in r.stderr and 'build_notes.py failed' not in r.stderr
           and kept(), r.stderr or r.stdout)
+    r = run('-c', CHILD_ENCODING, d / 'child_encoding', SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    check('finalize has build_notes print the encoding it reads', r.returncode == 0
+          and (d / 'child_encoding').read_text() == 'utf-8 utf-8', r.stderr or (d / 'child_encoding').read_text())
     scrape.unlink()
     r = run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
     check('finalize stops when build_notes fails rather than check the earlier notes', r.returncode != 0

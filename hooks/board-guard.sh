@@ -14,7 +14,9 @@
 
 input=$(cat) || input=""
 
-if ! printf '%s' "$input" | grep -Eq '"agent_type"[[:space:]]*:[[:space:]]*"l3a0:board-'; then
+# LC_ALL=C makes grep match bytes. In a UTF-8 locale, macOS grep finds nothing
+# after a byte that is not valid UTF-8, and the call would pass unchecked.
+if ! printf '%s' "$input" | LC_ALL=C grep -Eq '"agent_type"[[:space:]]*:[[:space:]]*"l3a0:board-'; then
   exit 0
 fi
 

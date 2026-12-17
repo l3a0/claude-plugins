@@ -7,13 +7,13 @@
 PAGE_DIR holds one image per PDF page, named the way pdfimages names them: p-001-000.png from `pdfimages -p -png`,
 or p-000.png from `pdfimages -png`, both PDF page 1. --pages, the page count from pdfinfo, catches missing pages at
 the end. OCR_DIR holds <stem>_body.ocr.tsv and, where the page has a margin crop, <stem>_margin.ocr.tsv. The script
-stops when a page's body .tsv is missing, or a margin .tsv whose crop exists, since either means its OCR failed. The
-.tsv files alone do not show that a page has a margin crop, so it looks for the crops in --crops, the folder prep.py
-wrote, or RUN_DIR/clean without it, and stops when that folder lacks any page's body crop. Each page block holds the
-body lines in reading order, with a hyphen at a line end joined to a lowercase continuation, then one `[margin]` line
-carrying the margin column. Without --offset, the offset comes from the page numbers in the first-pass OCR of whole
-pages, which --first-pass names. Writes RUN_DIR/book_pages.txt and RUN_DIR/parts/NAME.txt, and lists the pages with no
-text and the pages whose body is empty.
+stops when a crop's .tsv is missing or older than the crop, since that crop has not been read. The .tsv files alone do
+not show that a page has a margin crop, so it looks for the crops in --crops, the folder prep.py wrote, or
+RUN_DIR/clean without it. It stops when that folder lacks any page's body crop, or the margin crop of a margin .tsv,
+since the OCR then read other crops. Each page block holds the body lines in reading order, with a hyphen at a line
+end joined to a lowercase continuation, then one `[margin]` line carrying the margin column. Without --offset, the
+offset comes from the page numbers in the first-pass OCR of whole pages, which --first-pass names. Writes
+RUN_DIR/book_pages.txt and RUN_DIR/parts/NAME.txt, and lists the pages with no text and the pages whose body is empty.
 """
 import argparse, pathlib, re, sys
 
@@ -24,7 +24,8 @@ import booktext  # noqa: E402
 def tsv_lines(path):
     if not path.exists():
         return []
-    return [row.split('\t', 2)[2] for row in path.read_text(encoding='utf-8').splitlines() if row.count('\t') >= 2]
+    # split, not splitlines, which also breaks a row at characters such as U+2028 and loses the rest of it.
+    return [row.split('\t', 2)[2] for row in path.read_text(encoding='utf-8').split('\n') if row.count('\t') >= 2]
 
 
 def page_text(body, margin):
@@ -59,12 +60,23 @@ def main(argv=None):
     if uncropped:
         sys.exit(f'{crops} has no body crop for {"any page" if len(uncropped) == len(pages) else f"PDF pages {uncropped}"}, so it cannot show which pages have a margin. '
                  'Pass --crops with the folder prep.py wrote, or rerun prep.py')
-    failed = {name: [n for n, s in pages.items()
-                     if (crops / f'{s}_{name}.png').exists() and not (ocr / f'{s}_{name}.ocr.tsv').exists()]
+    other = [n for n, s in pages.items()
+             if (ocr / f'{s}_margin.ocr.tsv').exists() and not (crops / f'{s}_margin.png').exists()]
+    if other:
+        sys.exit(f'{crops} has no margin crop for PDF pages {other}, but {ocr} holds OCR of one, so that OCR read other '
+                 f'crops. Pass --crops with the folder it read, or empty {ocr} and '
+                 'rerun ocr_pages.py on these crops')
+
+    def unread(crop, text):
+        # A .tsv older than its crop read an earlier cut. ocr_pages.py makes the same comparison.
+        return crop.exists() and (not text.exists() or text.stat().st_mtime < crop.stat().st_mtime)
+
+    failed = {name: [n for n, s in pages.items() if unread(crops / f'{s}_{name}.png', ocr / f'{s}_{name}.ocr.tsv')]
               for name in ('body', 'margin')}
     if any(failed.values()):
         sys.exit(' and '.join(f'no {name} OCR for PDF pages {ns}' for name, ns in failed.items() if ns)
-                 + ', so rerun ocr_pages.py on the crops')
+                 + ', or it is older than the crop, so rerun ocr_pages.py on the crops. '
+                 'If that OCR read crops in another folder, pass --crops with it instead')
 
     offset = a.offset
     if offset is None:

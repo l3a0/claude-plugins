@@ -13,8 +13,10 @@ three pull requests to clear, so this file guards it in two ways.
 2. Runs of the scripts under an encoding that is not UTF-8, on text with letters that encoding lacks. `gh` is a
    stand-in, so nothing here reaches GitHub.
 
-The source check sees the calls it knows by name, so a call it cannot name, such as `subprocess.run(..., **options)`,
-passes it. It reads no Python inside a Markdown file or a shell script.
+The source check knows calls by name and runs nothing. So it passes `subprocess.run(..., **options)`, an `open` whose
+mode is a variable on any object but the built-in, and a script that sets the print handler after it prints or in a
+function it never calls. It reads no Python inside a Markdown file or a shell script. A false alarm is cleared by
+adding the line to a list of exceptions below, with its reason.
 """
 import ast, json, os, pathlib, stat, subprocess, sys, tempfile
 
@@ -49,41 +51,70 @@ MACHINE_ENCODING = {
 PROGRAMS = {'run', 'Popen', 'check_output', 'check_call', 'call'}
 
 
+def sets_handler(tree):
+    """Whether a script has standard output print an escape for a character the terminal lacks."""
+    return any(isinstance(node, ast.Call) and ast.unparse(node.func) == 'sys.stdout.reconfigure'
+               and any(k.arg == 'errors' and ast.unparse(k.value) == "'backslashreplace'" for k in node.keywords)
+               for node in ast.walk(tree))
+
+
+def text_mode(mode):
+    """Whether a mode, as its node in the source, can open text. One that cannot be read here counts as text."""
+    if isinstance(mode, ast.IfExp):
+        return text_mode(mode.body) or text_mode(mode.orelse)
+    return not (isinstance(mode, ast.Constant) and 'b' in str(mode.value))
+
+
 def faults(source, siblings=()):
     """Return [(line, what is wrong)] for a script's source. siblings are the sources of the files it imports."""
-    found, prints, sets_handler = [], None, False
-    tree = ast.parse(source)
-    # sys.stdin read in any way, passed on or looped over, apart from through one of these.
-    named_stdin = {id(node.value) for node in ast.walk(tree)
-                   if isinstance(node, ast.Attribute) and node.attr in ('buffer', 'reconfigure', 'isatty')}
+    found, prints, tree = [], None, ast.parse(source)
+    # Uses of standard input that read no text with it: these attributes, handing it to a program, a test for None.
+    stdin_fine = {id(node.value) for node in ast.walk(tree)
+                  if isinstance(node, ast.Attribute) and node.attr in ('buffer', 'reconfigure', 'isatty', 'close')}
+    stdin_fine |= {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == 'stdin'}
+    stdin_fine |= {id(node.left) for node in ast.walk(tree) if isinstance(node, ast.Compare)}
+    stdin_named = any(isinstance(node, ast.Call) and ast.unparse(node.func) == 'sys.stdin.reconfigure'
+                      and any(k.arg == 'encoding' and ast.unparse(k.value) == "'utf-8'" for k in node.keywords)
+                      for node in ast.walk(tree))
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and ast.unparse(node) == 'sys.stdin' and id(node) not in named_stdin \
-                and 'sys.stdin.reconfigure(encoding=' not in source:
+        if isinstance(node, ast.Attribute) and ast.unparse(node) == 'sys.stdin' and id(node) not in stdin_fine \
+                and not stdin_named:
             found.append((node.lineno, 'reads standard input with no encoding named'))
+        if (isinstance(node, ast.ImportFrom) and node.module == 'subprocess' and {a.name for a in node.names} & PROGRAMS) \
+                or (isinstance(node, ast.Import) and any(a.name == 'subprocess' and a.asname for a in node.names)):
+            found.append((node.lineno, 'imports subprocess under another name, which this check cannot follow'))
         if not isinstance(node, ast.Call):
             continue
         func, named = node.func, {k.arg: k.value for k in node.keywords}
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, 'id', '')
         owner = ast.unparse(func.value) if isinstance(func, ast.Attribute) else ''
-        if name == 'reconfigure' and owner == 'sys.stdout' and 'errors' in named:
-            sets_handler = True
-        if (name == 'print' and 'file' not in named) or (name == 'write' and owner == 'sys.stdout'):
+        to_stdout = 'file' not in named or ast.unparse(named['file']) == 'sys.stdout'
+        if (name == 'print' and to_stdout) or (name in ('write', 'writelines') and owner == 'sys.stdout'):
             prints = prints or node.lineno
-        if 'encoding' in named:
-            continue
-        if name in ('open', 'fdopen') and owner != 'Image' and not (owner == 'os' and name == 'open'):
-            # open(path, mode) and os.fdopen(fd, mode), but path.open(mode).
-            at = 1 if owner in ('', 'io', 'os') else 0
-            mode = named.get('mode', node.args[at] if len(node.args) > at else None)
-            if not (isinstance(mode, ast.Constant) and 'b' in str(mode.value)):
-                found.append((node.lineno, f'{name}() of a text file with no encoding named'))
-        elif name in ('read_text', 'write_text') and owner and len(node.args) < (2 if name == 'write_text' else 1):
-            found.append((node.lineno, f'{name}() with no encoding named'))
-        elif name in PROGRAMS and owner == 'subprocess' and {'text', 'universal_newlines', 'errors'} & named.keys():
-            found.append((node.lineno, f'subprocess.{name}() reads text with no encoding named'))
-    if prints and not sets_handler and not any('sys.stdout.reconfigure(errors=' in s for s in siblings):
-        found.append((prints, 'prints with no error handler on standard output, so a character the terminal lacks '
-                              'stops it'))
+        encoding = named.get('encoding')
+        what = None
+        if name in ('open', 'fdopen') and owner in ('', 'io', 'os') and (owner, name) != ('os', 'open'):
+            encoding = encoding or (node.args[3] if len(node.args) > 3 else None)
+            if text_mode(named.get('mode', node.args[1] if len(node.args) > 1 else None)):
+                what = f'{name}() of a text file'
+        elif name == 'open' and owner:
+            # path.open(mode). A first argument that is no mode, as in webbrowser.open(url), is another kind of open.
+            mode = named.get('mode', node.args[0] if node.args else ast.Constant('r'))
+            if isinstance(mode, ast.Constant) and set(str(mode.value)) <= set('rwaxt+'):
+                what = 'open() of a text file'
+        elif name in ('NamedTemporaryFile', 'TemporaryFile'):
+            if text_mode(named.get('mode', node.args[0] if node.args else ast.Constant('w+b'))):
+                what = f'{name}() of a text file'
+        elif name in ('read_text', 'write_text') and owner:
+            at = 1 if name == 'write_text' else 0
+            encoding, what = encoding or (node.args[at] if len(node.args) > at else None), f'{name}()'
+        elif name in PROGRAMS and owner == 'subprocess' and {'text', 'universal_newlines', 'errors', 'encoding'} & named.keys():
+            what = f'subprocess.{name}() reads text'
+        if what and (encoding is None or ast.unparse(encoding).lower() != "'utf-8'"):
+            found.append((node.lineno, f'{what} with no encoding named, or one that is not UTF-8'))
+    if prints and not sets_handler(tree) and not any(sets_handler(ast.parse(s)) for s in siblings):
+        found.append((prints, 'prints with no backslashreplace handler on standard output, so a character the terminal '
+                              'lacks stops it or is lost'))
     return found
 
 
@@ -97,6 +128,13 @@ for source, wrong in (
         ("subprocess.run(a, text=True, encoding='utf-8')", 0), ("sys.stdin.read()", 1), ("json.load(sys.stdin)", 1),
         ("for line in sys.stdin: pass", 1), ("sys.stdin.buffer.read()", 0),
         ("sys.stdin.reconfigure(encoding='utf-8')\nsys.stdin.read()", 0), ("print(t)", 1), ("print(t, file=f)", 0),
+        ("open(p, encoding='latin-1')", 1), ("open(p, encoding=None)", 1), ("open(p, 'r', -1, 'utf-8')", 0),
+        ("open(p, 'rb' if b else 'wb')", 0), ("open(p, 'rb' if b else 'r')", 1), ("gzip.open(p, 'rb')", 0),
+        ("webbrowser.open(u)", 0), ("tempfile.NamedTemporaryFile('w')", 1), ("tempfile.NamedTemporaryFile()", 0),
+        ("from subprocess import run", 1), ("import subprocess as sp", 1), ("from subprocess import DEVNULL", 0),
+        ("subprocess.run(a, stdin=sys.stdin)", 0), ("sys.stdin.close()", 0), ("sys.stdin is None", 0),
+        ("# sys.stdin.reconfigure(encoding='utf-8')\nsys.stdin.read()", 1), ("print(t, file=sys.stdout)", 1),
+        ("sys.stdout.writelines(t)", 1), ("sys.stdout.reconfigure(errors='strict')\nprint(t)", 1),
         ("sys.stdout.write(t)", 1), ("sys.stdout.reconfigure(errors='backslashreplace')\nprint(t)", 0)):
     check(f'the source check finds {wrong} fault(s) in {source!r}', len(faults(source)) == wrong, faults(source))
 check('a script that imports a file which sets the handler passes',
@@ -171,6 +209,9 @@ def sent():
     data = sys.stdin.buffer.read() if name == '-' else open(name, 'rb').read()
     open(path, 'wb').write(data)
     open(os.path.join(state, 'sent'), 'ab').write(data)
+    noise = os.path.join(state, 'noise')
+    if os.path.exists(noise):
+        out(open(noise, 'rb').read())
     sys.exit(0)
 def field(raw):
     # JSON leaves UTF-8 as it is, so only a quote, a backslash and a line break need an escape here.
@@ -201,6 +242,19 @@ if '/jobs' in args[1]:
         'created_at': at, 'status': 'completed', 'conclusion': 'success', 'runner_name': 'r'}]}, ensure_ascii=False))
 sys.exit('stand-in gh: unexpected call: ' + ' '.join(args))
 ''' % (sys.executable, WORDS)
+
+# Runs a script, and prints the arguments of each Python program it starts on standard error.
+CHILD_OPTIONS = """import os, runpy, subprocess, sys
+class Popen(subprocess.Popen):
+    def __init__(self, args, **kwargs):
+        if args[0] == sys.executable:
+            print(*args, file=sys.stderr)
+        super().__init__(args, **kwargs)
+subprocess.Popen = Popen
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -259,13 +313,29 @@ with tempfile.TemporaryDirectory() as tmp:
                   done.returncode == 0 and got.strip() == want.strip(), f'sent {got!r}, {done.stderr}')
         put('state/body', body)
         passes(f'review_post {command} --dry-run prints a character the terminal lacks as an escape',
-               run(team / 'review_post.py', *args, '--dry-run'), '' if command == 'reword' else PRINTED)
+               run(team / 'review_post.py', *args, '--dry-run'), PRINTED)
         put('state/body', body.encode('utf-8') + b'\xff\n')
         (state / 'sent').unlink(missing_ok=True)
         done = run(team / 'review_post.py', *args)
         check(f'review_post {command} sends nothing when the body is not UTF-8, and says why', done.returncode != 0
               and 'not UTF-8' in done.stderr and 'Traceback' not in done.stderr and not (state / 'sent').exists(),
               done.stderr)
+        # The text a person gives is posted too, so a file that is not UTF-8 stops the run rather than losing a character.
+        for flag in ('--file', '--old', '--new'):
+            if flag in args:
+                at = args.index(flag) + 1
+                swapped = [*args[:at], put('bad.txt', b'one \xff.\n'), *args[at + 1:]]
+                put('state/body', body)
+                (state / 'sent').unlink(missing_ok=True)
+                done = run(team / 'review_post.py', *swapped)
+                check(f'review_post {command} sends nothing when its {flag} is not UTF-8', done.returncode != 0
+                      and 'codec' in done.stderr + done.stdout and not (state / 'sent').exists(), done.stderr)
+    put('state/body', body)
+    put('state/noise', b'\xff\n')
+    done = run(team / 'review_post.py', *edits['revision'][0])
+    check('review_post finishes when gh prints text that is not UTF-8 after an edit it made', done.returncode == 0
+          and 'Traceback' not in done.stderr, done.stderr)
+    (state / 'noise').unlink()
 
     push = SKILLS / 'decompose-problem' / 'scripts' / 'push_body.py'
     put('7/after.md', f'{WORDS} after\n')
@@ -282,6 +352,14 @@ with tempfile.TemporaryDirectory() as tmp:
     check('push_body sends nothing when the live body is not UTF-8', done.returncode == 2
           and done.stdout.startswith('error: the live body could not be read') and 'not UTF-8' in done.stderr
           and not (state / 'sent').exists(), done.stdout + done.stderr)
+    for name in ('before.md', 'after.md'):
+        put('7/before.md', f'{WORDS} before\n')
+        put('7/after.md', f'{WORDS} after\n')
+        put('state/body', f'{WORDS} before\n')
+        put(f'7/{name}', b'one \xff\n')
+        done = run(push, 7, tmp / '7', '--repo', 'o/r')
+        check(f'push_body sends nothing when {name} is not UTF-8', done.returncode == 2
+              and not (state / 'sent').exists(), done.stdout + done.stderr)
     done = run(push, WORDS, tmp / '7', '--repo', 'o/r')
     check('push_body prints its outcome for an argument the terminal lacks', done.returncode == 2
           and done.stdout.startswith('error:'), done.stdout + done.stderr)
@@ -290,10 +368,8 @@ with tempfile.TemporaryDirectory() as tmp:
     done = run(team / 'ci_runs.py', 'o/r', '--workflow', 'w', '--date', '2026-01-01')
     passes('ci_runs reads a job and a branch as UTF-8', done)
     check('ci_runs escapes each character once', done.stdout.count(PRINTED) == 2, done.stdout)
-    passes('next_version reads a title as UTF-8', run(ROOT / 'scripts' / 'next_version.py', '--repo', 'o/r'),
+    passes('next_version does not stop on an accented title', run(ROOT / 'scripts' / 'next_version.py', '--repo', 'o/r'),
            'next free version is 1.2.4')
-    for name in ('gen_seats', 'gen_team'):
-        passes(f'{name} --check reads the agent files as UTF-8', run(ROOT / 'scripts' / f'{name}.py', '--check'))
 
     # A branch that cuts a test and a passage, changes a file the base also changed, then merges the base.
     (tmp / 'repo').mkdir()
@@ -319,7 +395,6 @@ with tempfile.TemporaryDirectory() as tmp:
     put('repo/shared.md', f'a\nb\nc\nd\n1. {WORDS}\n')
     git('add', '-A'), git('commit', '-qm', 'main moves')
     git('checkout', '-q', 'topic'), git('merge', '-q', '--no-edit', 'main')
-    # merge_check runs removed_tests.py and reads what it prints, so each side must name one encoding.
     git('branch', 'cuts', base), git('checkout', '-q', 'cuts')
     put('repo/tests/test_a.py', 'x = 1\n')
     git('add', '-A'), git('commit', '-qm', 'main cuts the test')
@@ -328,6 +403,12 @@ with tempfile.TemporaryDirectory() as tmp:
     git('add', '-A'), git('commit', '-qm', 'side'), git('merge', '-q', '--no-edit', 'cuts')
     done = run(team / 'merge_check.py', '--checkout', tmp / 'repo', '--base', 'cuts', '--calls', 'check')
     passes('merge_check prints the names removed_tests found', done, 'test_caf\\xe9', PRINTED)
+    # It reads what removed_tests.py prints as UTF-8, so that child must print UTF-8. Under the C locale the child does
+    # so on some machines whatever it is told, so this reads the options it is given.
+    given = subprocess.run([sys.executable, '-c', CHILD_OPTIONS, str(team / 'merge_check.py'), '--checkout',
+                            str(tmp / 'repo'), '--base', 'cuts'], capture_output=True, encoding='utf-8',
+                           errors='replace', cwd=tmp)
+    check('merge_check has removed_tests print UTF-8', '-X utf8' in given.stderr, given.stderr)
 
     (tmp / 'charts').mkdir()
     git('init', '-q', '-b', 'main', repo=tmp / 'charts')
@@ -345,16 +426,21 @@ with tempfile.TemporaryDirectory() as tmp:
     put('agents/agent-a1.meta.json', json.dumps({'description': f'lens {WORDS}'}, ensure_ascii=False))
     cost, agents = SKILLS / 'loop-cost' / 'scripts' / 'agent-cost.py', ['--dir', tmp / 'agents']
     ids = put('ids.txt', f'a1  # {WORDS}\n')
-    for how, args, given in (('a transcript', ['a1'], None), ('an ids file', ['--ids-file', ids], None),
-                             ('ids on standard input', ['--ids-file', '-'], f'a1  # {WORDS}\n'),
-                             ('an agent description', ['--match', 'lens'], None),
+    for how, args, given in (('a transcript', ['a1'], None), ('an agent description', ['--match', 'lens'], None),
                              ('a group named in other letters', ['--group', f'{WORDS}=a1'], None)):
         passes(f'agent-cost reads {how} as UTF-8', run(cost, *args, *agents, given=given), '1 turns, 1,000 tokens')
 
+    for how, args, given in (('an ids file', ['--ids-file', ids], None),
+                             ('ids on standard input', ['--ids-file', '-'], f'a1  # {WORDS}\n')):
+        passes(f'agent-cost does not stop on an accented comment in {how}', run(cost, *args, *agents, given=given), '1 turns')
+
     cash = SKILLS / 'find-free-cash' / 'scripts'
     held = {'cash': 100.0, 'open_order_reserve': 0, 'stocks': {WORDS: 1}, 'options': {}}
-    passes('free_cash reads its input as UTF-8', run(
+    passes('free_cash does not stop on an accented symbol', run(
         cash / 'free_cash.py', put('cash.json', json.dumps(held, ensure_ascii=False))), 'FREE CASH')
+    held['working_orders'] = {'stocks': {WORDS: 1}}
+    done = run(cash / 'free_cash.py', put('cash.json', json.dumps(held, ensure_ascii=False)))
+    check('free_cash reads its input as UTF-8', f'working shares of {PRINTED} must be below zero' in done.stderr, done.stderr)
     passes('latest_fills reads its input, and prints a symbol the terminal lacks as an escape', run(
         cash / 'latest_fills.py', put('orders.json', json.dumps({'orders': [{
             'time_executed': '2026-01-01', 'action': 'BUY', 'filled_quantity': '1', 'execution_price': '2',

@@ -66,12 +66,14 @@ write_text(FINAL, json.dumps(final, indent=1, ensure_ascii=False))
 out = opts.out
 with tempfile.TemporaryDirectory() as tmp:
     draft = os.path.join(tmp, 'draft.md')
-    # -X utf8 makes build_notes print UTF-8 whatever the machine's encoding is, because it is read as UTF-8 below.
-    cmd = [sys.executable, '-X', 'utf8', os.path.join(SCRIPTS, 'build_notes.py'), HL_JSON, draft, FINAL]
+    cmd = [sys.executable, os.path.join(SCRIPTS, 'build_notes.py'), HL_JSON, draft, FINAL]
     for k in ('edition', 'publisher', 'year'):
         if getattr(opts, k):
             cmd += [f'--{k}', getattr(opts, k)]
-    r = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='backslashreplace')
+    # PYTHONIOENCODING makes build_notes print UTF-8 whatever the machine's encoding is. -X utf8 would also change how
+    # it reads its arguments, which can garble an accented publisher.
+    r = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='backslashreplace',
+                       env=dict(os.environ, PYTHONIOENCODING='utf-8'))
     if r.returncode:
         sys.exit(f'{r.stderr.strip()}\nbuild_notes.py failed, so {out} was not updated')
     print(r.stdout.strip().replace(draft, 'a draft'))
