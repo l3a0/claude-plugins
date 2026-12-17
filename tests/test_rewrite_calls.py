@@ -520,16 +520,18 @@ with tempfile.TemporaryDirectory() as root:
 
         # A reader that stops reading, and one file named twice.
         many = [os.path.join(folder, f'm{n}.py') for n in range(12)]
-        for name in many:
-            write(name, source)
-        reader, writer = os.pipe()
-        os.close(reader)
-        done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many, *after], stdout=writer,
-                              stderr=subprocess.PIPE, text=True)
-        os.close(writer)
-        check(f'{script} rewrites every file when nothing reads what it prints, and names each on standard error',
-              done.returncode == 0 and all(changed in read(name).encode() for name in many)
-              and [line.split(': ')[0] for line in done.stderr.splitlines()] == many)
+        for unbuffered in ('', '1'):  # an empty value leaves Python's output buffered
+            for name in many:
+                write(name, source)
+            reader, writer = os.pipe()
+            os.close(reader)
+            done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many, *after], stdout=writer,
+                                  stderr=subprocess.PIPE, text=True, env=dict(os.environ, PYTHONUNBUFFERED=unbuffered))
+            os.close(writer)
+            check(f'{script} rewrites every file when nothing reads what it prints, and names each on standard error'
+                  + (', unbuffered' if unbuffered else ''), done.returncode == 0
+                  and all(changed in read(name).encode() for name in many)
+                  and [line.split(': ')[0] for line in done.stderr.splitlines()] == many)
         once = read(many[0])
         for name in many[:2]:
             write(name, source)

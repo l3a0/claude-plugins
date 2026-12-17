@@ -201,19 +201,22 @@ def read(path):
 
 
 def report(line):
-    """Print a line at once, so a run that is killed has named each file it wrote.
+    """Print a line at once, so a run that is killed has named each file it wrote, except perhaps the last.
 
-    Where standard output fails, such as a closed pipe or a log on a full disk, the rest of this line and the ones after it
-    go to standard error, and nowhere when that fails too. Neither stops the run part way through the files.
+    Where standard output fails, such as a closed pipe or a log on a full disk, this line and the ones after it go to
+    standard error, and nowhere when that fails too. Neither stops the run part way through the files.
     """
     try:
         print(line, flush=True)
     except OSError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, 1)
+        sys.stdout.flush()  # drops what is left of the line in the buffer, so the next print sends it whole
         try:
             os.dup2(2, 1)
-            sys.stdout.flush()  # the line is still waiting in the buffer
+            print(line, flush=True)
         except OSError:
-            os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+            os.dup2(nowhere, 1)
 
 
 def changed_lines(path, ref):
