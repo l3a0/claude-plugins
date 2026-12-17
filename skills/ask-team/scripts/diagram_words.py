@@ -100,6 +100,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 MERMAID = "12.2.0"
 MERMAID_SHA384 = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxft5NYgp"
 CDN = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID}/dist/mermaid.min.js"

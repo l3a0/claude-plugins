@@ -380,7 +380,7 @@ def collect(text, home=None, item_fences=None):
 def read(path):
     try:
         if path == "-":
-            text = sys.stdin.read()
+            text = sys.stdin.buffer.read().decode("utf-8")  # not the machine's encoding, which can garble it
         else:
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()

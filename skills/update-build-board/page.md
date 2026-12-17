@@ -80,10 +80,10 @@ In l3a0/repo-template, when the change under test is the page itself, copy the t
 ```bash
 python3 -c "
 import json,re,sys
-t=open(sys.argv[1]).read()
-open('board.js','w').write(re.search(r'<script>(.*?)</script>', t, re.S).group(1))
-open('serve.js','w').write('var fetch=function(){return Promise.resolve({ok:true,status:200,'
-  'text:function(){return Promise.resolve('+json.dumps(open('board.json').read())+');}});};\n')
+t=open(sys.argv[1],encoding='utf-8').read()
+open('board.js','w',encoding='utf-8').write(re.search(r'<script>(.*?)</script>', t, re.S).group(1))
+open('serve.js','w',encoding='utf-8').write('var fetch=function(){return Promise.resolve({ok:true,status:200,'
+  'text:function(){return Promise.resolve('+json.dumps(open('board.json',encoding='utf-8').read())+');}});};\n')
 " board.html
 cat > print.js <<'JS'
 (async function(){ for (var i=0;i<50;i++) { await null; }

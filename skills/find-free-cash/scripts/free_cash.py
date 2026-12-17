@@ -69,6 +69,9 @@ import re
 import sys
 from dataclasses import dataclass
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 OCC = re.compile(r"^(\S+)\s*(\d{6})([CP])(\d{8})$")
 NAKED_CALL = 10**12  # cents; a naked call has no cash bound, so it must lose
 NEVER = 10**15  # cents; a pairing the broker would not allow
@@ -172,7 +175,7 @@ def money(value, name, minimum=None):
 
 def load(path):
     """Read the input and refuse anything that would drop or shrink a hold."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         data = json.load(f, object_pairs_hook=no_repeats)
     if not isinstance(data, dict):
         sys.exit("input must be a JSON object")

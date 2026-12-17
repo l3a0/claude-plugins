@@ -29,6 +29,9 @@ import subprocess
 import sys
 import tempfile
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
+
 MARK = b'\x01'
 CLAUSE_END = rb'(?<=[.,:;?!])'
 LABELS = 'ours', 'base', 'theirs'

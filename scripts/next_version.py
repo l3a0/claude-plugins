@@ -21,6 +21,9 @@ import re
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 MANIFEST = ".claude-plugin/plugin.json"
 LIMIT = 1000
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
@@ -28,7 +31,8 @@ TITLE_VERSION = re.compile(r"\(v(\d+\.\d+\.\d+)\)\s*$")
 
 
 def gh(*args):
-    done = subprocess.run(("gh", *args), capture_output=True, text=True)
+    done = subprocess.run(("gh", *args), capture_output=True, encoding="utf-8",
+                          errors="backslashreplace")
     if done.returncode:
         sys.exit(f"gh {' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout

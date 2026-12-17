@@ -46,6 +46,8 @@ jobs:
         run: python3 tests/test_table_titles.py
       - name: No Python file warns when compiled
         run: python3 tests/test_compile_warnings.py
+      - name: Every script names its encodings
+        run: python3 tests/test_text_encoding.py
       - name: loop-cost agent-cost tests
         run: python3 tests/test_agent_cost.py
       - name: book-to-rules script tests

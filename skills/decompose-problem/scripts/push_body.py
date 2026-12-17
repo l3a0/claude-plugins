@@ -126,6 +126,9 @@ import stat
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 # How many of the issue's newest comments by the running login are read for the text of comment.md.
 RECENT = 20
 # How long one gh call may run, in seconds, unless --timeout says otherwise.
@@ -161,25 +164,30 @@ def finish(code, line):
 
 
 def call(args, text=None):
-    """Run gh with the arguments and any text on its standard input, and return its standard output, or None when it
-    reports an error or gives no answer."""
-    feed = {"input": text} if text is not None else {"stdin": subprocess.DEVNULL}
+    """Run gh with the arguments and any text on its standard input, and return the bytes it printed on its standard
+    output, or None when it reports an error or gives no answer."""
+    feed = {"input": text.encode("utf-8")} if text is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(("gh",) + args, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=Run.timeout, **feed)
+        done = subprocess.run(("gh",) + args, capture_output=True, timeout=Run.timeout, **feed)
     except (OSError, subprocess.TimeoutExpired) as error:
         note(f"gh {args[0]} {args[1]} did not run to the end: {error}")
         return None
     if done.returncode:
-        first = (done.stderr.strip().splitlines() or [""])[0]
+        first = (done.stderr.decode("utf-8", "backslashreplace").strip().splitlines() or [""])[0]
         note(f"gh {args[0]} {args[1]} exited {done.returncode}: {first}")
         return None
     return done.stdout
 
 
 def gh(*args):
-    """Run gh with the arguments, and return its standard output, or None when it fails or gives no answer."""
-    return call(args)
+    """Run gh with the arguments, and return its standard output, or None when it fails, gives no answer or prints
+    text that is not UTF-8. A character standing in for an unreadable one could make two bodies match that differ."""
+    out = call(args)
+    try:
+        return None if out is None else out.decode("utf-8")
+    except UnicodeDecodeError as error:
+        note(f"gh {args[0]} {args[1]} printed text that is not UTF-8: {error}")
+        return None
 
 
 def write(name, text, *args):

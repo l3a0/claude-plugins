@@ -32,7 +32,7 @@ ap.add_argument('--force', action='store_true', help='replace earlier notes, and
 opts = ap.parse_args()
 C = json.load(open(os.path.join(RUN_DIR, 'completions.json'), encoding='utf-8'))
 LOCFIX = json.load(open(os.path.join(RUN_DIR, 'loc_fixes.json'), encoding='utf-8')) if os.path.exists(os.path.join(RUN_DIR, 'loc_fixes.json')) else {}
-APPROX = json.load(open(os.path.join(RUN_DIR, 'approx.json'))) if os.path.exists(os.path.join(RUN_DIR, 'approx.json')) else []
+APPROX = json.load(open(os.path.join(RUN_DIR, 'approx.json'), encoding='utf-8')) if os.path.exists(os.path.join(RUN_DIR, 'approx.json')) else []
 A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))
 H = {str(h['loc']): h for h in A['highlights']}
 HL_JSON = opts.highlights or os.path.join(RUN_DIR, 'pages', f"{A['book']['asin']}_highlights.json")
@@ -70,7 +70,10 @@ with tempfile.TemporaryDirectory() as tmp:
     for k in ('edition', 'publisher', 'year'):
         if getattr(opts, k):
             cmd += [f'--{k}', getattr(opts, k)]
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    # PYTHONIOENCODING makes build_notes print UTF-8 whatever the machine's encoding is. -X utf8 would also change how
+    # it reads its arguments, which can garble an accented publisher.
+    r = subprocess.run(cmd, capture_output=True, encoding='utf-8', errors='backslashreplace',
+                       env=dict(os.environ, PYTHONIOENCODING='utf-8'))
     if r.returncode:
         sys.exit(f'{r.stderr.strip()}\nbuild_notes.py failed, so {out} was not updated')
     print(r.stdout.strip().replace(draft, 'a draft'))

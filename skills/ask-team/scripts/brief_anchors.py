@@ -129,6 +129,9 @@ import re
 import subprocess
 import sys
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 SPEC = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<num>\d+)(?:=(?P<checkout>.+))?$")
 NEXT_SPEC = re.compile(r"^(?:(?P<repo>[\w.-]+/[\w.-]+)#(?P<num>\d+)=)?(?P<head>[0-9a-f]{7,40})$")
 PLAIN_REF = re.compile(r"^[\w./-]+$")
@@ -181,7 +184,7 @@ def ref(name):
 
 
 def run(*args):
-    done = subprocess.run(args, capture_output=True, text=True)
+    done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         sys.exit(f"{' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout.strip()

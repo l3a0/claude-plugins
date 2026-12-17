@@ -24,6 +24,9 @@ import glob, hashlib, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
+
 RUN_DIR = os.getcwd()
 PAGES = os.path.join(RUN_DIR, 'pages')
 TEXT = os.path.join(RUN_DIR, 'text')

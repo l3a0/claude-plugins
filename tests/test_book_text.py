@@ -215,7 +215,9 @@ with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
     (tmp / 'pages').mkdir()
     (tmp / 'ocr').mkdir()
+    (tmp / 'run' / 'clean').mkdir(parents=True)
     for n in (1, 2):
+        (tmp / 'run' / 'clean' / f'p-{n:03d}-000_body.png').write_bytes(b'')
         (tmp / 'pages' / f'p-{n:03d}-000.png').write_bytes(b'')
         (tmp / 'ocr' / f'p-{n:03d}-000_body.ocr.tsv').write_text(f'0.1\t0.3\tInvented text of page {n}.\n')
     args = [str(tmp / 'pages'), str(tmp / 'ocr'), str(tmp / 'run'), '--offset', '0']
@@ -367,10 +369,13 @@ def tsv(path, rows):
 
 with tempfile.TemporaryDirectory() as tmp:
     tmp = pathlib.Path(tmp)
-    for d in ('pages', 'text', 'text2'):
-        (tmp / d).mkdir()
+    for d in ('pages', 'text', 'text2', 'run/clean'):
+        (tmp / d).mkdir(parents=True)
+    clean = tmp / 'run' / 'clean'
     for i in range(6):
         (tmp / 'pages' / f'p-{i:03d}.png').write_bytes(b'')  # stitch reads only the names
+        (clean / f'p-{i:03d}_body.png').write_bytes(b'')
+    (clean / 'p-002_margin.png').write_bytes(b'')
     # Printed page N is on PDF page N + 2, so image p-00(N+1). Image p-004 is blank.
     for i in (2, 3, 5):
         tsv(tmp / 'text' / f'p-{i:03d}.ocr.tsv', [(0.05, 0.5, str(i - 1)), (0.1, 0.3, 'body')])
@@ -378,7 +383,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tsv(tmp / 'text2' / 'p-002_body.ocr.tsv', [(0.1, 0.3, 'A line that ends in a broken compu-'),
                                                  (0.2, 0.3, 'tation and a kept dash -'), (0.3, 0.3, 'Next line')])
     tsv(tmp / 'text2' / 'p-002_margin.ocr.tsv', [(0.1, 0.1, 'See also'), (0.12, 0.1, 'Chapter 9.')])
-    tsv(tmp / 'text2' / 'p-003_body.ocr.tsv', [(0.1, 0.3, 'Page two text.')])
+    tsv(tmp / 'text2' / 'p-003_body.ocr.tsv', [(0.1, 0.3, 'Page two “naïve”\u2028text.')])
     tsv(tmp / 'text2' / 'p-005_body.ocr.tsv', [(0.1, 0.3, 'Page four text.')])
     for i in (1, 4):
         tsv(tmp / 'text2' / f'p-{i:03d}_body.ocr.tsv', [])  # OCR of a blank page writes an empty file
@@ -392,24 +397,71 @@ with tempfile.TemporaryDirectory() as tmp:
     check('stitch joins a word split at a line end', 'broken computation and' in text)
     check('stitch keeps a dash before a capital', 'kept dash -\nNext line' in text)
     check('stitch puts the margin after the body on one line', 'Next line\n[margin] See also Chapter 9.\n' in text)
+    check('stitch keeps an accent, a curly quote and the words after a line separator', 'Page two “naïve”\u2028text.\n' in text)
     check('a blank page still gets its block', '===== pdf 5 | p. 3 =====\n\n' in text)
     two = (tmp / 'run' / 'parts' / 'two.txt').read_text(encoding='utf-8')
     check('a part holds its printed range', '| p. 3 =' in two and '| p. 4 =' in two and '| p. 2 =' not in two)
-    code, _ = run(stitch.main, [str(tmp / 'pages'), str(tmp / 'text2'), str(tmp / 'run2')])
+    code, _ = run(stitch.main, [str(tmp / 'pages'), str(tmp / 'text2'), str(tmp / 'run2'), '--crops', str(clean)])
     check('stitch stops when it has neither an offset nor a first pass', code not in (0, None))
     run(stitch.main, args + ['--offset', '1'])
     check('--offset overrides the first pass', '===== pdf 2 | p. 1 =====' in (tmp / 'run' / 'book_pages.txt').read_text())
     code, _ = run(stitch.main, args + ['--pages', '7'])
     check('stitch stops when the images fall short of the page count', code not in (0, None))
-    tsv(tmp / 'text2' / 'p-004_margin.ocr.tsv', [(0.1, 0.1, 'Only a margin.')])
+
+    def stitch_run(*more, out='run'):
+        """Run stitch.py as a command, so its message is read too, and return (exit code, stderr)."""
+        r = subprocess.run([sys.executable, str(SCRIPTS / 'stitch.py'), args[0], args[1], str(tmp / out), '--offset', '2',
+                            *more], capture_output=True, text=True)
+        return r.returncode, r.stderr
+
+    margin, kept = tmp / 'text2' / 'p-002_margin.ocr.tsv', (tmp / 'run' / 'book_pages.txt').read_text(encoding='utf-8')
+    rows = margin.read_bytes()
+    margin.unlink()
+    code, err = stitch_run()
+    check('stitch stops when a margin crop has no OCR file, names its page, and leaves the earlier text',
+          code not in (0, None) and 'no margin OCR for PDF pages [3]' in err
+          and (tmp / 'run' / 'book_pages.txt').read_text(encoding='utf-8') == kept)
+    (clean / 'p-002_margin.png').unlink()
+    check('a page with no margin crop needs no margin OCR file', stitch_run()[0] == 0)
+    margin.write_bytes(rows)
+    again = f"Delete the _body and _margin files in {clean} and {tmp / 'text2'}, then rerun prep.py and ocr_pages.py"
+    code, err = stitch_run()
+    check('stitch stops on OCR of a margin crop the folder does not hold', code not in (0, None)
+          and 'no margin crop for PDF pages [3]' in err and err.strip().endswith(again))
+    (clean / 'p-002_margin.png').write_bytes(b'')
+    for name in ('margin', 'body'):
+        text, crop = tmp / 'text2' / f'p-002_{name}.ocr.tsv', clean / f'p-002_{name}.png'
+        at = text.stat().st_mtime
+        os.utime(crop, (at + 9, at + 9))
+        code, err = stitch_run()
+        check(f'stitch stops on {name} OCR older than its crop', code not in (0, None)
+              and f'no {name} OCR for PDF pages [3], or it is older' in err and err.strip().endswith(again))
+        os.utime(crop, (at, at))
+        check(f'stitch takes {name} OCR as old as its crop', stitch_run()[0] == 0)
+    margin.write_bytes(b'')
+    check('a margin crop whose OCR found no text passes', stitch_run()[0] == 0)
+    margin.write_bytes(rows)
+    code, err = stitch_run(out='elsewhere')
+    check('stitch stops when it finds no crops, and says to pass --crops', code not in (0, None)
+          and '--crops' in err and not (tmp / 'elsewhere' / 'book_pages.txt').exists())
+    check('--crops names the folder of crops', stitch_run('--crops', str(clean), out='elsewhere')[0] == 0)
+    (clean / 'p-004_body.png').unlink()
+    code, err = stitch_run()
+    check('stitch stops when the crops folder lacks a page', code not in (0, None) and 'PDF pages [5]' in err)
+    (clean / 'p-004_body.png').write_bytes(b'')
+    (clean / 'p-004_margin.png').write_bytes(b'')
+    for name, rows in (('body', []), ('margin', [(0.1, 0.1, 'Only a margin.')])):
+        tsv(tmp / 'text2' / f'p-004_{name}.ocr.tsv', rows)
     code, out = run(stitch.main, args)
     check('stitch lists a page with margin text but no body', 'an empty body: PDF pages [5]' in out)
     (tmp / 'text2' / 'p-003_body.ocr.tsv').unlink()
-    code, out = run(stitch.main, args)
-    check('stitch stops when a body OCR file is missing', code not in (0, None))
+    margin.unlink()
+    code, err = stitch_run()
+    check('stitch stops when a body OCR file is missing, and names every page whose OCR failed', code not in (0, None)
+          and 'no body OCR for PDF pages [4] and no margin OCR for PDF pages [3]' in err)
     (tmp / 'pages' / 'p-003.png').unlink()
-    code, _ = run(stitch.main, args[:3] + ['--offset', '2'])
-    check('stitch stops when a page image is missing', code not in (0, None))
+    code, err = stitch_run()
+    check('stitch stops when a page image is missing', code not in (0, None) and 'no page image for PDF pages [4]' in err)
 
 
 # --- the scan route: the OCR runner, with a stand-in OCR program ----------------------------------------------------
@@ -565,7 +617,8 @@ if Image:
             run(prep.main, [str(tmp / 'pages'), str(tmp / 'text'), str(tmp / 'clean')])
             code, _ = run(ocr_pages.main, [str(tmp / 'clean'), str(tmp / 'text2'), '--glob', '*.png',
                                            '--ocr', str(tmp / 'bin' / 'ocr')])
-            run(stitch.main, [str(tmp / 'pages'), str(tmp / 'text2'), str(tmp / 'run'), '--offset', '0'])
+            run(stitch.main, [str(tmp / 'pages'), str(tmp / 'text2'), str(tmp / 'run'), '--crops',
+                              str(tmp / 'clean'), '--offset', '0'])
             text = (tmp / 'run' / 'book_pages.txt').read_text(encoding='utf-8')
             body_text, _, margin_text = text.partition('[margin]')
             check('the shaded box text survives the second pass', 'gray behind them is quite dark' in body_text)

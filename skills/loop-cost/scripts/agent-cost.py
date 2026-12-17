@@ -69,6 +69,9 @@ import re
 import sys
 from collections import defaultdict
 
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+
 # input, 5-minute cache write, 1-hour cache write, cache read, output
 PRICES = {
     "claude-opus-5-5": (4.00, 5.00, 8.00, 0.20, 20.00),
@@ -94,7 +97,7 @@ def visible_chars(content):
 def last_usage_per_message(paths):
     usage, chars, seen = {}, defaultdict(int), set()
     for path in paths:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
                     record = json.loads(line)
@@ -208,7 +211,9 @@ def resolve(tokens, folder):
 
 def read_ids(source):
     try:
-        f = sys.stdin if source == "-" else open(source)
+        if source == "-":
+            sys.stdin.reconfigure(encoding="utf-8")
+        f = sys.stdin if source == "-" else open(source, encoding="utf-8")
     except OSError as e:
         fail(f"cannot read ids file: {e}")
     with f:
@@ -230,7 +235,7 @@ def match_description(pattern, folder):
         if not name.endswith(".meta.json"):
             continue
         try:
-            with open(os.path.join(folder, name)) as f:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
                 description = json.load(f).get("description") or ""
         except (OSError, ValueError, AttributeError):
             print(f"skipping unreadable {name}", file=sys.stderr)

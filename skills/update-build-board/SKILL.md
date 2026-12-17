@@ -203,7 +203,7 @@ rm -f <scratch>/board.json
 template scripts/build_board.py > <scratch>/build_board.py &&
 uv run --no-project --python '>=3.12' --with pyyaml==6.0.3 python - <scratch>/build_board.py "$REPO" <scratch> <<'PY'
 import subprocess, sys, yaml
-jobs = yaml.safe_load(open(".github/workflows/board.yml"))["jobs"]
+jobs = yaml.safe_load(open(".github/workflows/board.yml", encoding="utf-8"))["jobs"]
 inputs = next(iter(jobs.values())).get("with") or {}
 flags = [f"--{k}={'' if v is None else str(v).lower() if isinstance(v, bool) else v}" for k, v in inputs.items() if k != "icon"]
 generator, repo, out = sys.argv[1:]
