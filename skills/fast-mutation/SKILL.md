@@ -21,7 +21,7 @@ docstring gives the spec format. For each mutant it does five things.
    is reported NOT-APPLIED and nothing is written.
 2. It deletes old bytecode, because a same-length edit can leave a module's bytecode file looking
    current, and the tests would then run the old code and fake a survivor. That covers each
-   `__pycache__` folder under root, and the bytecode of root's files in the folder named by the
+   `__pycache__` folder under root, and the bytecode of root's `.py` files in the folder named by the
    interpreter's `sys.pycache_prefix`, where `PYTHONPYCACHEPREFIX` or macOS's own `/usr/bin/python3`
    puts it instead.
 3. It runs pytest, or the spec's commands for a suite of plain scripts, on the mutant's own selection, or on the spec's default selection.
@@ -29,8 +29,9 @@ docstring gives the spec format. For each mutant it does five things.
    restore byte for byte. `git checkout --` would also discard uncommitted work.
 5. It records CAUGHT, SURVIVED, TIMEOUT or NO-TESTS, with the first failing test.
 
-Before any mutant, it refuses a mutated file that resolves outside `root`, then runs the
-baseline and stops with exit code 2 if the baseline is not green. A baseline
+Before any mutant, it refuses a mutated file that resolves outside `root`. It stops with exit
+code 5 when a mutated file's old bytecode is still there after the first deletion. Then it runs
+the baseline and stops with exit code 2 if the baseline is not green. A baseline
 that already fails, for example a wall-clock test under load, makes every mutant read as
 caught. After a green baseline it runs one setup mutant per mutated Python file, and stops with
 exit code 4 if the baseline does not catch it, as `## An archive copy and an editable install`

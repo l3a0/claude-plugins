@@ -37,11 +37,11 @@ byte.
 A same-length edit can leave a module's old bytecode file looking current, so the tests would run
 the old code and fake a survivor. Two steps prevent that. Every test run gets
 ``PYTHONDONTWRITEBYTECODE=1``, so Python writes no bytecode in it. Bytecode already there is deleted
-after every write: each ``__pycache__`` folder under root, and the bytecode of root's files under the
+after every write: each ``__pycache__`` folder under root, and the bytecode of root's ``.py`` files under the
 target interpreter's ``sys.pycache_prefix``, the folder it keeps bytecode in when
 ``PYTHONPYCACHEPREFIX`` is set. macOS's own ``/usr/bin/python3`` has one without that variable. A
-``.venv`` keeps its bytecode. When some of it cannot be deleted before the baseline, the run stops with
-exit code 5, and later in the run it prints a warning.
+``.venv`` keeps its bytecode. When a mutated file's bytecode is still there before the baseline, the
+run stops with exit code 5, and later in the run it prints a warning.
 
 The runner asks the interpreter for that folder before the baseline. When the interpreter gives no
 answer, the runner says so and goes on. Under the script runner it asks only a program whose name
@@ -121,6 +121,8 @@ Output: one line per mutant on stdout, ``results.jsonl`` and ``results.txt`` in 
 ``cover_map.json`` when escalation was scoped. A red baseline stops the run with exit code 2 and
 writes only ``results.txt``. A setup mutant the baseline does not catch stops the run with
 exit code 4 and writes only ``results.txt``, which then holds the BASE and SETUP lines and the reason.
+A mutated file's old bytecode that is still there after the first deletion stops the run with exit code 5
+before the baseline, and it writes neither file.
 Each run that passes its checks of root and --out first deletes the ``results.jsonl`` and ``results.txt`` an earlier run left there. A map run that is not green exits with code 3.
 """
 
@@ -142,49 +144,49 @@ from pathlib import Path
 
 
 # Where the target interpreter keeps the bytecode of root's files when it has a
-# ``sys.pycache_prefix``, or None. main sets it before the baseline.
+# ``sys.pycache_prefix``, or None, and the mutated files' paths under root, each as the spec names
+# it and with its links resolved. main sets both before the baseline.
 _prefixed: Path | None = None
-# The name Python gives a bytecode file: mod.cpython-314.pyc, or mod.cpython-314.opt-1.pyc under -O.
-BYTECODE = re.compile(r"(.+)\.(?:cpython-|pypy|graalpy)\d[^.]*(?:\.opt-\w+)?\.pyc")
+_mutated: set[Path] = set()
+# The name Python gives a bytecode file: mod.cpython-314.pyc, mod.cpython-314.opt-1.pyc under -O, or
+# test_mod.cpython-314-pytest-9.1.1.pyc for a test file that pytest rewrites, which ends .pyo under -O.
+BYTECODE = re.compile(r"(.+)\.(?:cpython-|pypy|graalpy)\d[^.]*(?:-pytest-.+?)?(?:\.opt-\w+)?\.py[co]")
 
 
 def clear_pycache(root: Path) -> list[str]:
-    """Delete root's old bytecode, and return what could not be deleted."""
-    stuck: list[str] = []
-
-    def keep(error: OSError) -> None:
-        if not isinstance(error, FileNotFoundError):
-            stuck.append(str(error.filename))
-            print(f"WARNING: cannot delete old bytecode, so a survivor may be fake: {error}", flush=True)
-
+    """Delete root's old bytecode, and return any of a mutated file's that is still there."""
     for cache in root.rglob("__pycache__"):
         if ".venv" in cache.parts or ".git" in cache.parts:
             continue
-        try:
-            shutil.rmtree(cache)
-        except OSError as e:
-            keep(e)
-    if _prefixed is None:
-        return stuck
-    # A prefix of / makes this folder root itself. So a file goes only when Python can write it again:
-    # it has a bytecode file's name, and root holds a source of that name at the matching place.
-    for folder, subs, names in os.walk(_prefixed, onerror=keep):
-        subs[:] = [d for d in subs if d not in (".venv", ".git")]
-        cached = [(name, m[1]) for name in names if (m := BYTECODE.fullmatch(name))]
-        if not cached:
-            continue
-        try:
-            beside = os.listdir(root / os.path.relpath(folder, _prefixed))
-        except OSError:
-            continue
-        sources = {os.path.splitext(n)[0] for n in beside if not n.endswith(".pyc")}
-        for name, stem in cached:
-            if stem in sources:
-                try:
-                    os.unlink(os.path.join(folder, name))
-                except OSError as e:
-                    keep(e)
-    return stuck
+        shutil.rmtree(cache, ignore_errors=True)
+    if _prefixed is not None:
+        # A prefix of / makes this folder root itself. So a file goes only when Python can write it
+        # again: it has a bytecode file's name, and root holds its .py file at the matching place.
+        for folder, subs, names in os.walk(_prefixed):
+            subs[:] = [d for d in subs if d != ".venv"]
+            here = root / os.path.relpath(folder, _prefixed)
+            for name in names:
+                if (m := BYTECODE.fullmatch(name)) and (here / f"{m[1]}.py").is_file():
+                    try:
+                        os.unlink(os.path.join(folder, name))
+                    except OSError:
+                        pass  # The check below reports it when it is a mutated file's.
+    # Only a mutated file's bytecode can fake a survivor. __pycache__ counts under a prefix too, because
+    # a child process started with -I ignores PYTHONPYCACHEPREFIX.
+    left = []
+    for f in sorted(_mutated):
+        for folder in (root / f.parent / "__pycache__", _prefixed and _prefixed / f.parent):
+            try:
+                names = os.listdir(folder) if folder else []
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                left.append(str(folder))
+                continue
+            left += [str(folder / n) for n in names if (m := BYTECODE.fullmatch(n)) and m[1] == f.stem]
+    for path in left:
+        print(f"WARNING: old bytecode is still at {path}, so a survivor may be fake.", flush=True)
+    return left
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -868,9 +870,10 @@ def main() -> int:
     (out / "results.txt").unlink(missing_ok=True)
     global _prefixed
     _prefixed = prefixed_bytecode(spec, root)
+    _mutated.update(p for f in files for p in (Path(f), (root / f).resolve().relative_to(root)))
     if clear_pycache(root):
-        print("the tests could run that old bytecode instead of a mutant. Make it deletable, then run"
-              " again. Stopping.", flush=True)
+        print("the tests could run that old bytecode instead of a mutant. Delete it, then run again."
+              " Stopping.", flush=True)
         return 5
     base = run_tests(spec, root, spec["baseline"],
                      timeout=spec.get("escalate_timeout", 2 * spec.get("timeout", 300))

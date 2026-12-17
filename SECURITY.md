@@ -118,7 +118,7 @@ exact access). Reports of particular interest:
   spec lists, and restores each file from a byte copy. It also writes its
   backups and results into its `--out` folder, and probes the spec's
   interpreter. Where that interpreter keeps bytecode under a
-  `sys.pycache_prefix`, it deletes the bytecode of the worktree's files there.
+  `sys.pycache_prefix`, it deletes the bytecode of the worktree's `.py` files there.
   In scope is any way it leaves a file mutated after an exit it could catch,
   writes outside that worktree and its `--out` folder, deletes any other file
   outside them, or runs a program other than the spec's interpreter. Each command inherits the

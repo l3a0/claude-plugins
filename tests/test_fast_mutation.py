@@ -120,8 +120,10 @@ with tempfile.TemporaryDirectory() as root:
     os.symlink(repo, os.path.join(root, 'link'))
     os.makedirs(os.path.join(repo, '.venv'))
     os.makedirs(os.path.join(root, 'sibling'))
-    for name in ('tool.cgi', '.venv/dep.py', 'bare.pyc', '../sibling/mod.py'):
+    for name in ('data.json', '.venv/dep.py', 'bare.pyc', '../sibling/mod.py'):
         open(os.path.join(repo, name), 'w').close()
+    with open(os.path.join(repo, 'tool.cgi'), 'w') as f:
+        f.write('X = 1\n')
     real = os.path.realpath(repo)
     bare = {k: v for k, v in os.environ.items() if k not in ('PYTHONDONTWRITEBYTECODE', 'PYTHONPYCACHEPREFIX')}
     for label, prefix, base, where, seeded in (
@@ -137,14 +139,17 @@ with tempfile.TemporaryDirectory() as root:
         if seeded:
             subprocess.run([sys.executable, *command], cwd=repo, env=env, check=True)
             check(f'the test run by hand writes the bytecode {label}', glob.glob(os.path.join(home, 'mod.*.pyc')) != [])
-            # Two files have no source, two lack a bytecode file's name, one is another folder's, one a virtualenv's
-            # and one another repository's.
+            # Four files have no source, though two of them sit by a data file or a folder of that name. Two lack a
+            # bytecode file's name, one is another folder's, one a virtualenv's and one another repository's.
             keep = [os.path.join(home, name) for name in (
                 'shipped.cpython-314.pyc', 'bare.cpython-314.pyc', 'mod.pyc', 'mod.v1.pyc', 'a/mod.cpython-314.pyc',
-                '.venv/dep.cpython-314.pyc', '../sibling/mod.cpython-314.pyc')]
-            # Python names these for a file run with -O, an unmutated file, and a file loaded under another extension.
+                '.venv/dep.cpython-314.pyc', '../sibling/mod.cpython-314.pyc', 'data.cpython-314.pyc',
+                'tests.cpython-314.pyc')]
+            # Python names these for a file run with -O, an unmutated file, PyPy and GraalPy, and pytest the last two.
             gone = [os.path.join(home, name) for name in (
-                'mod.cpython-314.opt-1.pyc', 'tests/near.cpython-314.pyc', 'tool.cpython-314.pyc')]
+                'mod.cpython-314.opt-1.pyc', 'tests/near.cpython-314.pyc', 'mod.pypy310-pp73.pyc',
+                'mod.graalpy242-312.pyc', 'tests/near.cpython-314-pytest-9.1.1.pyc',
+                'tests/near.cpython-314-pytest-9.1.1.pyo')]
             for path in [*keep, *gone]:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 open(path, 'w').close()
@@ -152,7 +157,8 @@ with tempfile.TemporaryDirectory() as root:
                               '--no-escalate', '--no-setup', env=env)
         check(f'catches a same-size mutant despite the bytecode {label}', code == 0 and rows[1]['status'] == 'red'
               and rows[1]['failed'] == ['FAIL add'])
-        check(f'no bytecode is left of what {label}', set(glob.glob(os.path.join(base, '**', 'mod.*.pyc'), recursive=True)) <= set(map(os.path.normpath, keep)))
+        left = glob.glob(os.path.join(base, '**', 'mod.*.pyc'), recursive=True)
+        check(f'no bytecode is left of what {label}', set(left) <= set(map(os.path.normpath, keep)))
         if seeded:
             check(f'deletes every file Python can write again of what {label}', not any(os.path.exists(path) for path in gone))
             check(f'deletes nothing else of what {label}', all(os.path.exists(path) for path in keep))
@@ -162,7 +168,18 @@ with tempfile.TemporaryDirectory() as root:
     def seed(prefix):
         env = dict(bare, PYTHONPYCACHEPREFIX=prefix)
         subprocess.run([sys.executable, 'tests/pinned.py', real], cwd=repo, env=env, check=True)
+        check(f'the test run by hand writes bytecode under {os.path.basename(prefix)}',
+              glob.glob(os.path.join(repo, prefix) + real + '/mod.*.pyc') != [])
         return env
+
+    # A test's child process that drops the setting writes bytecode during the baseline, after the first deletion.
+    with open(os.path.join(repo, 'tests', 'child.py'), 'w') as f:
+        f.write("import os, subprocess, sys\nos.environ.pop('PYTHONDONTWRITEBYTECODE')\n"
+                "sys.exit(subprocess.run([sys.executable, 'tests/pinned.py', sys.argv[1]]).returncode)\n")
+    child = dict(one, baseline=['tests/child.py', real], select=['tests/child.py', real])
+    code, out, rows = run(child, *quick, env=dict(bare, PYTHONPYCACHEPREFIX=os.path.join(root, 'p9')))
+    check('catches a same-size mutant despite the bytecode a child process wrote in the baseline', code == 0
+          and rows[1]['status'] == 'red' and rows[1]['failed'] == ['FAIL add'])
 
     # An interpreter with no prefix reads bytecode from __pycache__.
     cached = os.path.join(repo, '__pycache__', f'mod.{sys.implementation.cache_tag}.pyc')
@@ -173,19 +190,47 @@ with tempfile.TemporaryDirectory() as root:
           and not os.path.exists(cached))
 
     # Bytecode that cannot be deleted, or listed, stops the run. Root can do both, so root skips this.
-    env = seed(os.path.join(root, 'p5'))
-    folders = [('in a read-only folder', os.path.join(root, 'p5') + real, 0o555, env),
-               ('in a folder that cannot be listed', os.path.join(root, 'p5') + real, 0o111, env),
-               ('in a read-only __pycache__', os.path.dirname(cached), 0o555, bare)]
-    for label, folder, mode, env in folders if os.geteuid() else []:
+    held = seed(os.path.join(root, 'p5'))
+    under = os.path.join(root, 'p5') + real
+    # A file mutated through a link is found where the link leads, here to the folder that holds it.
+    os.symlink('.', os.path.join(repo, 'alias'))
+    through = dict(one, mutants=[dict(one['mutants'][0], file='alias/mod.py')])
+    os.makedirs(os.path.join(under, 'alias'))
+    folders = [('in a read-only folder', one, under, 0o555, held),
+               ('in a folder that cannot be listed', one, under, 0o111, held),
+               ('of a file mutated through a link', through, under, 0o555, held),
+               ('of a file imported through a link', through, os.path.join(under, 'alias'), 0o555, held),
+               ('in a read-only __pycache__', one, os.path.dirname(cached), 0o555, bare),
+               ('in a read-only __pycache__ under a prefix', one, os.path.dirname(cached), 0o555, held)]
+    if not os.geteuid():
+        print('skip the checks on bytecode that cannot be deleted, because root can delete it')
+        folders = []
+    for label, what, folder, mode, env in folders:
         if folder == os.path.dirname(cached):
             py_compile.compile(os.path.join(repo, 'mod.py'), cfile=cached, doraise=True)
+        if folder == os.path.join(under, 'alias'):
+            open(os.path.join(folder, 'mod.cpython-314.pyc'), 'w').close()
         os.chmod(folder, mode)
-        code, out, rows = run(one, *quick, env=env)
+        code, out, rows = run(what, *quick, env=env)
         os.chmod(folder, 0o755)
-        check(f'stops before the baseline on old bytecode {label}', code == 5 and 'cannot delete old bytecode' in out
+        check(f'stops before the baseline on old bytecode {label}', code == 5 and 'old bytecode is still at' in out
               and 'BASE' not in out and rows == [])
+    os.remove(os.path.join(repo, 'alias'))
+    # Bytecode with no .py file stays, because Python may not be able to write it again. A mutated file's stops the run.
+    script = dict(one, mutants=[{'name': 'cgi', 'file': 'tool.cgi', 'edits': [['X = 1', 'X = 2']]}])
+    tool = os.path.join(under, 'tool.cpython-314.pyc')
+    open(tool, 'w').close()
+    code, out, rows = run(script, *quick, env=held)
+    check('stops on the old bytecode of a mutated file that is not a .py file', code == 5 and os.path.exists(tool))
+    # An unmutated file's bytecode cannot fake a survivor, so it stops nothing.
     shutil.rmtree(os.path.dirname(cached), ignore_errors=True)
+    os.makedirs(os.path.dirname(cached))
+    open(os.path.join(os.path.dirname(cached), 'vendor.cpython-314.pyc'), 'w').close()
+    os.chmod(os.path.dirname(cached), 0o555)
+    code, out, rows = run(one, *quick, env=bare)
+    check('goes on past an unmutated file\'s bytecode it cannot delete', code == 0 and rows[1]['status'] == 'red')
+    os.chmod(os.path.dirname(cached), 0o755)
+    shutil.rmtree(os.path.dirname(cached))
 
     def program(name, body):
         path = os.path.join(root, name)
@@ -202,9 +247,9 @@ with tempfile.TemporaryDirectory() as root:
     code, out, rows = run(dict(one, python=garbled), *quick, env=bare)
     check('says so when the answer is not text', code == 0 and 'did not say where it keeps bytecode' in out)
     wrapped = program('run-tests', f'exec "{sys.executable}" "$@"')
-    code, out, rows = run(dict(one, python=wrapped), *quick, env=seed(os.path.join(root, 'p7')))
+    code, out, rows = run(dict(one, python=wrapped), *quick, env=seed('p7'))
     check('uses PYTHONPYCACHEPREFIX for a wrapper it does not ask', code == 0 and rows[1]['status'] == 'red')
-    mute = program('python-mute', f'[ "$1" = -c ] && exit 0; exec "{sys.executable}" "$@"')
+    mute = program('PyPy3-mute', f'[ "$1" = -c ] && exit 0; exec "{sys.executable}" "$@"')
     code, out, rows = run(dict(one, python=mute), *quick, env=bare)
     check('says when the interpreter does not name its prefix, and goes on', code == 0 and rows[1]['status'] == 'red'
           and 'did not say where it keeps bytecode' in out)
@@ -1268,7 +1313,8 @@ try:
 except SystemExit as stop:
     print('mid save', stop.code, all(signal.getsignal(s) == signal.SIG_IGN for s in names))
 def hang(*args, **kwargs):
-    raise mutate.subprocess.TimeoutExpired('python', 60)
+    if kwargs['timeout'] and kwargs['stdin'] == mutate.subprocess.DEVNULL:
+        raise mutate.subprocess.TimeoutExpired('python', 60)
 mutate.subprocess.run = hang
 print('a hung question', mutate.prefixed_bytecode({'python': '/x/python3'}, mutate.Path('/')))
 '''
