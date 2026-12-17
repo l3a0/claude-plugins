@@ -26,8 +26,9 @@ def write_text(path, text):
     output the user may not write to is refused, as open() refuses it, and a pipe is written directly, because it
     cannot be replaced.
 
-    The price is that the output's folder must allow new files, and that a hard link to the earlier output keeps the
-    earlier text.
+    The output becomes a new file, which has four prices. Its folder must allow new files. A hard link to the earlier
+    output keeps the earlier text. Finder tags and other extended attributes are lost. On macOS, /dev/stdout redirected
+    to a file fails, so name the file instead.
     """
     if os.path.exists(path) and not os.path.isfile(path):
         with open(path, 'w', encoding='utf-8') as f:

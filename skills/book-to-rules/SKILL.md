@@ -106,7 +106,7 @@ python3 -I "$SKILL/scripts/split_parts.py" "$RUN/book_pages.txt" "$RUN/parts" \
 python3 -I "$SKILL/scripts/hlmap.py" "$RUN/book_pages.txt" "$RUN/<ASIN>_highlights.json" "$RUN/highlights_pages.json"
 ```
 
-`split_parts.py` refuses starts out of book order, two parts with one name, and a part that would replace the book's text, and reports the front-matter blocks it left out, so give the preface a start of its own when it carries the book's argument. Read the word counts it prints, and split a part much larger than the rest.
+`split_parts.py` refuses starts out of book order, two parts that share a file, and a part that would replace the book's text, and reports the front-matter blocks it left out, so give the preface a start of its own when it carries the book's argument. Read the word counts it prints, and split a part much larger than the rest.
 
 Both scripts stop when an output already exists, because a reader may be working from a part and the run's notes may cite the pages an earlier output gave. Add `--force` to the same command to replace it on a rerun.
 

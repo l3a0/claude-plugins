@@ -193,17 +193,24 @@ with tempfile.TemporaryDirectory() as d:
     check('split refuses the book text through a folder that does not exist yet', code != 0 and 'refusing to write' in err
           and open(book, encoding='utf-8').read() == PAGES)
     shutil.copy(pages, book)
-    for names in (('ch', 'ch'), ('ch', 'CH'), ('./ch', 'ch'), ('caf\u00e9', 'cafe\u0301')):
+    for names in (('ch', 'ch'), ('ch', 'CH'), ('./ch', 'ch'), ('caf\u00e9', 'cafe\u0301'),
+                  ('stra\u00dfe', 'STRASSE'), ('ch', os.path.join(os.path.realpath(home), 'twice', 'ch'))):
         code, out, err = run('split_parts.py', book, os.path.join(home, 'twice'), names[0] + '=1', names[1] + '=4')
-        check(f'split refuses two parts named {" and ".join(names)}', code != 0 and 'share a name' in err
+        check(f'split refuses two parts named {" and ".join(names)}', code != 0 and 'share a file' in err
               and not os.path.exists(os.path.join(home, 'twice')))
     stitched = os.path.join(home, 'book.txt')
     with open(stitched, 'w') as f:
         f.write('another capture')
-    code, out, err = run('split_parts.py', book, home, '1-first=1', 'book=4')
-    check('split refuses an existing part file without --force, before it writes any part', code != 0
-          and 'pass --force' in err and open(stitched).read() == 'another capture'
-          and not os.path.exists(os.path.join(home, '1-first.txt')))
+    os.unlink(other)
+    shutil.copy(pages, other)
+    for folder in (home, os.path.join(home, 'new', '..')):
+        code, out, err = run('split_parts.py', book, folder, '1-first=1', 'second_name=3', 'book=4')
+        check('split names every existing part file without --force, before it writes any part', code != 0
+              and 'Pass --force' in err and 'second_name.txt' in err and 'book.txt' in err
+              and open(stitched).read() == 'another capture' and not os.path.exists(os.path.join(home, '1-first.txt')))
+        shutil.rmtree(os.path.join(home, 'new'), ignore_errors=True)
+    os.unlink(other)
+    os.link(book, other)
     code, out, err = run('split_parts.py', book, home, 'book=4', '--force')
     check('split replaces an existing part file with --force', code == 0 and open(stitched).read() != 'another capture')
     for part, kind in (('book_pages', 'its own name'), ('second_name', 'a hard link'), ('BOOK_PAGES', 'a change of case')):
@@ -249,7 +256,6 @@ with tempfile.TemporaryDirectory() as d:
     code, out, err = run('hlmap.py', pages, hl, out_json, '--force')
     with open(out_json, 'rb') as f:
         check('hlmap replaces an existing output with --force', code == 0 and f.read() == earlier)
-    code, out, err = run('hlmap.py', pages, hl, hl, '--force')
     code, out, _ = run('hlmap.py', pages, hl, os.path.join(d, 'nope', '..', 'hl_pages.json'))
     with open(out_json, 'rb') as f:
         check('hlmap writes nothing through a folder that does not exist', code != 0 and f.read() == earlier)

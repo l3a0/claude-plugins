@@ -7,7 +7,7 @@ Each NAME=KEY starts a part at the block KEY names (a printed page, front2 or lo
 next start. The last part runs to the end of the text. Blocks before the first start are left out and counted, so
 front matter a reader should see needs a start of its own. Each part keeps its block headers, so a reader cites
 from them. The word count per part is printed to balance the readers' loads. Before it writes any part, it
-refuses one whose file is the book's text, two whose names differ by at most their case or the spelling of an accent,
+refuses one whose file is the book's text, two that share a file, such as two names that differ by at most their case,
 and one whose file exists unless --force is given.
 """
 import os
@@ -32,15 +32,16 @@ def main(argv, force=False):
         starts.append((span[0], name))
     if [i for i, _ in starts] != sorted(i for i, _ in starts) or len({i for i, _ in starts}) < len(starts):
         sys.exit('part starts must be in book order with no repeats')
-    if len({unicodedata.normalize('NFC', os.path.normpath(name)).casefold() for _, name in starts}) < len(starts):
-        sys.exit('two parts share a name, so one would replace the other')
-    os.makedirs(out, exist_ok=True)  # before the checks, so that a path such as new/../parts resolves
     paths = [os.path.join(out, f'{name}.txt') for _, name in starts]
+    if len({unicodedata.normalize('NFC', os.path.realpath(path)).casefold() for path in paths}) < len(paths):
+        sys.exit('two parts share a file, so one would replace the other')
+    os.makedirs(out, exist_ok=True)  # before the checks, so that a path such as new/../parts resolves
     for path in paths:
         if same_file(path, argv[0]):
             sys.exit(f'refusing to write {path} over the book text it is split from')
-        if os.path.exists(path) and not force:
-            sys.exit(f'{path} exists: pass --force to replace it, or name another folder')
+    taken = [path for path in paths if os.path.exists(path)]
+    if taken and not force:
+        sys.exit(f'already there: {", ".join(taken)}. Pass --force to replace every one, or name another folder')
     if starts[0][0]:
         print(f'left out {starts[0][0]} blocks before {starts[0][1]}')
     for n, (i, name) in enumerate(starts):

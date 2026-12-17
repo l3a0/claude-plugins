@@ -780,19 +780,19 @@ with tempfile.TemporaryDirectory() as root:
     code, out = run('page', repo, page)
     check('page refuses a folder that holds anything else', code == 2 and 'holds other files' in out)
     os.remove(os.path.join(folder, 'brief.md'))
-    # A file alone in its folder passes the check above. The first is one git tracks, the second one it ignores.
+    # A file alone in its folder passes the check above. Git ignores the Markdown file, so no list of tracked files names
+    # it, and the HTML file opens as the page does for its first 37 characters.
     os.mkdir(os.path.join(repo, 'alone'))
-    block = '```mermaid\nflowchart TD\n    a --> b\n```\n'
-    for name, ignored in (('tracked', ''), ('ignored', 'alone/\n')):
-        with open(os.path.join(repo, '.gitignore'), 'w') as f:
-            f.write(ignored)
-        lone = os.path.join(repo, 'alone', 'd.md')
+    with open(os.path.join(repo, '.gitignore'), 'w') as f:
+        f.write('alone/\n')
+    for name, text in (('a Markdown file', '```mermaid\nflowchart TD\n    a --> b\n```\n'),
+                       ('another HTML page', '<!doctype html><meta charset=utf-8>\n<title>typed by hand</title>\n')):
+        lone = os.path.join(repo, 'alone', 'd.html')
         with open(lone, 'w') as f:
-            f.write(block)
+            f.write(text)
         code, out = run('page', repo, lone)
         with open(lone) as f:
-            check(f'page refuses to write over a Markdown file that is {name}', code == 2
-                  and 'refusing to write' in out and f.read() == block)
+            check(f'page refuses to write over {name}', code == 2 and 'refusing to write' in out and f.read() == text)
     shutil.rmtree(os.path.join(repo, 'alone'))
     os.remove(os.path.join(repo, '.gitignore'))
     open(page, 'w').close()

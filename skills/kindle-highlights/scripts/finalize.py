@@ -3,7 +3,7 @@
 
 Run from the RUN DIRECTORY:
 
-    python3 finalize.py <out.md> [--highlights pages/<asin>_highlights.json] [--edition "2nd ed."] [--publisher Wiley] [--year 2013] [--strict]
+    python3 finalize.py <out.md> [--highlights pages/<asin>_highlights.json] [--edition "2nd ed."] [--publisher Wiley] [--year 2013] [--strict] [--force]
 
 Optional run-directory files:
   loc_fixes.json   {"<loc>": [["<regex>", "<repl>"], ...]}   corrections for ONE highlight, verified against its crop
@@ -12,9 +12,9 @@ Optional run-directory files:
 A WARN line means a loc_fixes.json pattern no longer matches the assembler's current output. Treat it as a stop:
 re-key the pattern or drop it. --strict turns those warnings into a non-zero exit before anything is written.
 
-It refuses to write over any file that does not open with the heading of a notes file, such as one it reads. The notes
-are built and tagged in a temporary folder and replace <out.md> once, so a run that stops before then leaves the earlier
-notes.
+It needs --force to replace earlier notes, because anything typed into them is lost. Even with --force it refuses to
+write over a file that does not open with the heading of a notes file, such as one it reads. The notes are built and
+tagged in a temporary folder and replace <out.md> once, so a run that stops before then leaves the earlier notes.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +27,7 @@ ap.add_argument('out')
 ap.add_argument('--highlights', default=None, help='scrape JSON from extract_highlights.js (default pages/<asin>_highlights.json)')
 ap.add_argument('--edition', default=''); ap.add_argument('--publisher', default=''); ap.add_argument('--year', default='')
 ap.add_argument('--strict', action='store_true', help='exit non-zero when a loc_fixes.json pattern matched nothing')
+ap.add_argument('--force', action='store_true', help='replace earlier notes, and lose anything typed into them')
 opts = ap.parse_args()
 C = json.load(open(os.path.join(RUN_DIR, 'completions.json')))
 LOCFIX = json.load(open(os.path.join(RUN_DIR, 'loc_fixes.json'))) if os.path.exists(os.path.join(RUN_DIR, 'loc_fixes.json')) else {}
@@ -36,9 +37,11 @@ H = {str(h['loc']): h for h in A['highlights']}
 HL_JSON = opts.highlights or os.path.join(RUN_DIR, 'pages', f"{A['book']['asin']}_highlights.json")
 FINAL = os.path.join(RUN_DIR, 'completions_final.json')
 INPUTS = [os.path.join(RUN_DIR, n) for n in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json')] + [HL_JSON]
-check_output(opts.out)
+check_output(opts.out, opts.force)
 if same_file(opts.out, FINAL):
     sys.exit(f'refusing to write {opts.out}, where the final completions go')
+if os.path.islink(FINAL):  # a link could lead to a file typed by hand, such as overrides.json
+    sys.exit(f'refusing to write through {FINAL}, which is a link')
 for path in INPUTS:
     if same_file(FINAL, path):
         sys.exit(f'refusing to write {FINAL} over {path}, which this script reads')

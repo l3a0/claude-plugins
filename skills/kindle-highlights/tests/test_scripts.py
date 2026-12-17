@@ -228,19 +228,26 @@ def refused(d, script, out, name, *args):
 def test_build_notes(d):
     (d / 'hl.json').write_text(json.dumps(SCRAPE))
     (d / 'completions.json').write_text(json.dumps(RECOVERED))
-    for _ in range(2):
-        r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'completions.json', cwd=d)
-        check('build_notes writes the notes, and again over its own output', r.returncode == 0
+    for force in ([], ['--force']):
+        r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'completions.json', *force, cwd=d)
+        check('build_notes writes the notes, and again over its own output with --force', r.returncode == 0
               and 'recovered=2 pending=0' in r.stdout, r.stderr)
     notes = (d / 'out' / 'notes.md').read_text(encoding='utf-8')
     check('build_notes joins a recovered ending and fills a hidden highlight',
           '> The opening of one that was cut.\n' in notes and '> A hidden highlight — recovered.\n' in notes, notes)
+    for typed in (notes, notes + 'typed by hand\n'):
+        (d / 'out' / 'notes.md').write_text(typed, encoding='utf-8')
+        r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'completions.json', cwd=d)
+        check('build_notes keeps earlier notes without --force', r.returncode != 0 and 'pass --force' in r.stderr
+              and (d / 'out' / 'notes.md').read_text(encoding='utf-8') == typed, r.stderr or r.stdout)
+    (d / 'out' / 'notes.md').write_text(notes, encoding='utf-8')
     os.link(d / 'hl.json', d / 'second_name')
     for out, name in (('hl.json', 'hl.json'), ('second_name', 'hl.json'), ('completions.json', 'completions.json')):
-        refused(d, 'build_notes.py', out, name, 'hl.json', out, 'completions.json')
+        refused(d, 'build_notes.py', out, name, 'hl.json', out, 'completions.json', '--force')
     # With <out.md> left out, the completions file sits in its place and is no longer named as an input.
-    refused(d, 'build_notes.py', 'completions.json with no <out.md>', 'completions.json', 'hl.json', 'completions.json')
-    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'missing.json', cwd=d)
+    refused(d, 'build_notes.py', 'completions.json with no <out.md>', 'completions.json', 'hl.json', 'completions.json',
+            '--force')
+    r = run(SCRIPTS / 'build_notes.py', 'hl.json', 'out/notes.md', 'missing.json', '--force', cwd=d)
     check('build_notes stops on a completions file that is missing, and keeps the earlier notes', r.returncode != 0
           and 'missing.json' in r.stderr and (d / 'out' / 'notes.md').read_text(encoding='utf-8') == notes, r.stdout)
     (d / 'empty.md').touch()
@@ -248,15 +255,17 @@ def test_build_notes(d):
     check('build_notes writes over an empty file', r.returncode == 0, r.stderr)
     (d / 'odd.json').write_text(json.dumps(dict(SCRAPE, book={'title': 'A title\nover two lines'})))
     for _ in range(2):
-        r = run(SCRIPTS / 'build_notes.py', 'odd.json', 'odd.md', cwd=d)
+        r = run(SCRIPTS / 'build_notes.py', 'odd.json', 'odd.md', '--force', cwd=d)
     check('build_notes knows its own notes under a title with a line break', r.returncode == 0, r.stderr)
     (d / 'vault.md').write_text('# My vault\n\ntyped by hand\n\n# A title — Kindle Highlights\n', encoding='utf-8')
-    refused(d, 'build_notes.py', 'a file that holds the heading further down', 'vault.md', 'hl.json', 'vault.md')
+    refused(d, 'build_notes.py', 'a file that holds the heading further down', 'vault.md', 'hl.json', 'vault.md', '--force')
+    (d / 'vault.md').write_text('# A title — Kindle Highlights, my own thoughts\n', encoding='utf-8')
+    refused(d, 'build_notes.py', 'a file with more words in the heading', 'vault.md', 'hl.json', 'vault.md', '--force')
     if (d / 'HL.JSON').exists():
-        refused(d, 'build_notes.py', 'HL.JSON', 'hl.json', 'hl.json', 'HL.JSON')
+        refused(d, 'build_notes.py', 'HL.JSON', 'hl.json', 'hl.json', 'HL.JSON', '--force')
     else:
         print('skip build_notes.py on a change of case: this filesystem respects case')
-    check_failed_write('build_notes.py', d, ['hl.json', 'notes.md', 'completions.json'], 'notes.md')
+    check_failed_write('build_notes.py', d, ['hl.json', 'notes.md', 'completions.json', '--force'], 'notes.md')
 
 
 def test_finalize(d):
@@ -269,52 +278,65 @@ def test_finalize(d):
     (d / 'aligned.json').write_text(json.dumps({'book': SCRAPE['book'], 'highlights': [
         dict(h, start=0, end=len(full) - 1) for h, full in zip(SCRAPE['highlights'][1:], (
             'The opening of one that was cut off.', RECOVERED['30']))]}))
-    for _ in range(2):
-        r = run(SCRIPTS / 'finalize.py', 'notes.md', '--strict', cwd=d)
-        check('finalize writes the notes, and again over its own output', r.returncode == 0
+    for out, force in (('new/notes.md', []), ('notes.md', []), ('notes.md', ['--force'])):
+        r = run(SCRIPTS / 'finalize.py', out, '--strict', *force, cwd=d)
+        check(f'finalize writes {" ".join([out, *force])}', r.returncode == 0
               and 'sections 3 unique 3' in r.stdout and '  QA ' not in r.stdout, r.stderr or r.stdout)
     notes = (d / 'notes.md').read_text(encoding='utf-8')
     check('finalize applies a location fix and tags an approximate span', 'that was cut off.' in notes
           and '### Location 30 · blue · ↻ recovered · ≈ approximate' in notes, notes)
+    (d / 'notes.md').write_text(notes + 'typed by hand\n', encoding='utf-8')
+    r = run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
+    check('finalize keeps earlier notes without --force', r.returncode != 0 and 'pass --force' in r.stderr
+          and (d / 'notes.md').read_text(encoding='utf-8') == notes + 'typed by hand\n', r.stderr or r.stdout)
     (d / 'overrides.json').write_text('{"20": "typed by hand"}')
     for name in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json', 'completions_final.json',
                  'pages/B000TEST02_highlights.json', 'overrides.json'):
-        refused(d, 'finalize.py', name, name, name)
+        refused(d, 'finalize.py', name, name, name, '--force')
     if (d / 'COMPLETIONS.json').exists():
-        refused(d, 'finalize.py', 'COMPLETIONS.json', 'completions.json', 'COMPLETIONS.json')
+        refused(d, 'finalize.py', 'COMPLETIONS.json', 'completions.json', 'COMPLETIONS.json', '--force')
     else:
         print('skip finalize.py on a change of case: this filesystem respects case')
     (d / 'hl2.json').write_bytes(scrape.read_bytes())
-    refused(d, 'finalize.py', 'the file --highlights names', 'hl2.json', 'hl2.json', '--highlights', 'hl2.json')
+    refused(d, 'finalize.py', 'the file --highlights names', 'hl2.json', 'hl2.json', '--highlights', 'hl2.json',
+            '--force')
+    (d / 'completions_final.json').unlink()
+    (d / 'completions_final.json').symlink_to('overrides.json')
+    refused(d, 'finalize.py', 'a completions_final.json that links to overrides.json', 'overrides.json', 'notes.md', '--force')
     (d / 'completions_final.json').unlink()
     os.link(d / 'completions.json', d / 'completions_final.json')
-    refused(d, 'finalize.py', 'a completions_final.json linked to completions.json', 'completions.json', 'notes.md')
+    refused(d, 'finalize.py', 'a completions_final.json linked to completions.json', 'completions.json', 'notes.md', '--force')
+    (d / 'completions_final.json').unlink()
+    (d / 'completions_final.json').write_bytes(scrape.read_bytes())
+    refused(d, 'finalize.py', 'a completions_final.json that --highlights names', 'completions_final.json', 'notes.md',
+            '--force', '--highlights', 'completions_final.json')
     (d / 'completions_final.json').unlink()
     r = run(SCRIPTS / 'finalize.py', 'completions_final.json', cwd=d)
     check('finalize refuses completions_final.json as its output when no run has written it yet', r.returncode != 0
           and 'refusing to write' in r.stderr and not (d / 'completions_final.json').exists(), r.stderr or r.stdout)
-    run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
-    check_failed_write('finalize.py', d, ['notes.md'], 'notes.md')
-    check_failed_write('finalize.py', d, ['notes.md'], 'completions_final.json', limit=50)
+    run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
+    check_failed_write('finalize.py', d, ['notes.md', '--force'], 'notes.md')
+    check_failed_write('finalize.py', d, ['notes.md', '--force'], 'completions_final.json', limit=50)
     (d / 'notes.md').write_text(notes, encoding='utf-8')
     kept = lambda: (d / 'notes.md').read_text(encoding='utf-8') == notes
     for name, text, args in (('approx.json', '[30, 10]', []), ('loc_fixes.json', '{"20": [["no such", "x"]]}', ['--strict'])):
-        good = (d / name).read_text()
+        good, final = (d / name).read_text(), (d / 'completions_final.json').read_bytes()
         (d / name).write_text(text)
-        r = run(SCRIPTS / 'finalize.py', 'notes.md', *args, cwd=d)
+        r = run(SCRIPTS / 'finalize.py', 'notes.md', '--force', *args, cwd=d)
         check(f'finalize keeps the earlier notes when it stops on {name}', r.returncode != 0 and kept()
               and name in r.stderr, r.stderr or r.stdout)
+        check('finalize writes nothing when --strict stops it', not args or (d / 'completions_final.json').read_bytes() == final)
         (d / name).write_text(good)
     # The approximate tags make finalize's own write longer than build_notes' write, so this limit fails only the second.
-    run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
+    run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
     run(SCRIPTS / 'build_notes.py', scrape, 'untagged.md', 'completions_final.json', cwd=d)
     size = (d / 'untagged.md').stat().st_size
-    r = run('-c', SMALL_FILES, size, SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
+    r = run('-c', SMALL_FILES, size, SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
     check('finalize exits non-zero when only its own write fails, and keeps the earlier notes',
           r.returncode != 0 and 'File too large' in r.stderr and 'build_notes.py failed' not in r.stderr
           and kept(), r.stderr or r.stdout)
     scrape.unlink()
-    r = run(SCRIPTS / 'finalize.py', 'notes.md', cwd=d)
+    r = run(SCRIPTS / 'finalize.py', 'notes.md', '--force', cwd=d)
     check('finalize stops when build_notes fails rather than check the earlier notes', r.returncode != 0
           and 'build_notes.py failed' in r.stderr and '--- QA' not in r.stdout
           and (d / 'notes.md').read_text(encoding='utf-8') == notes, r.stdout)
