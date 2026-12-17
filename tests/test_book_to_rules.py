@@ -198,6 +198,14 @@ with tempfile.TemporaryDirectory() as d:
         code, out, err = run('split_parts.py', book, os.path.join(home, 'twice'), names[0] + '=1', names[1] + '=4')
         check(f'split refuses two parts named {" and ".join(names)}', code != 0 and 'share a file' in err
               and not os.path.exists(os.path.join(home, 'twice')))
+    linked = os.path.join(d, 'linked_parts')
+    os.mkdir(linked)
+    with open(os.path.join(linked, 'b.txt'), 'w') as f:
+        f.write('an earlier part')
+    os.symlink('b.txt', os.path.join(linked, 'a.txt'))
+    code, out, err = run('split_parts.py', book, linked, 'a=1', 'b=4', '--force')
+    check('split refuses two parts where one is a link to the other', code != 0 and 'share a file' in err
+          and open(os.path.join(linked, 'b.txt')).read() == 'an earlier part')
     stitched = os.path.join(home, 'book.txt')
     with open(stitched, 'w') as f:
         f.write('another capture')

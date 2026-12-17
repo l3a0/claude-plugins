@@ -203,7 +203,8 @@ recovered completion get a `⚠ truncated` flag; hidden ones get `⚠ hidden` pl
 `completions.json`, a truncated loc's value is the **completion** (text after the `…`) and a hidden
 loc's value is the **full text**. Recovered entries get a `↻ recovered` tag. Re-run any time — it's
 deterministic. A rerun needs `--force` to replace the earlier notes, because anything typed into
-them is lost. The script never replaces a file that does not open with the heading of a notes
+them is lost. Before adding it, make sure nothing typed into the file needs keeping, and ask the person
+when that is unclear. The script never replaces a file that does not open with the heading of a notes
 file, such as one of its inputs.
 
 ## Step 4 — get exact extents from the Mac Kindle app (do this before any recovery)
@@ -420,9 +421,9 @@ file, without the captures.
    A `WARN` line from `finalize.py` means one of those patterns no longer matches. Treat it as a stop, not
    as noise: on the fifth run 16 stale patterns scrolled past and the garbled text they targeted shipped.
    `--strict` turns those warnings into a non-zero exit, before the earlier notes are replaced. `finalize.py`
-   takes `--force` under the same rule as `build_notes.py`, so add it when `<out>.md` already holds notes, such as the
-   ones Step 3 built. It never replaces a file that does not open with the heading of a notes file, such as
-   `overrides.json`.
+   needs `--force` to replace earlier notes, such as the ones Step 3 built, under Step 3's rule on typed text.
+   It refuses to replace any other file, such as `overrides.json`, even with `--force`. Every run
+   rebuilds `completions_final.json`, so a correction goes in `loc_fixes.json`, never there.
 4. **Finalize and QA.**
 
    ```

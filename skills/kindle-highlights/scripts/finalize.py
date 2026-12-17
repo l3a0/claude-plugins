@@ -15,6 +15,7 @@ re-key the pattern or drop it. --strict turns those warnings into a non-zero exi
 It needs --force to replace earlier notes, because anything typed into them is lost. Even with --force it refuses to
 write over a file that does not open with the heading of a notes file, such as one it reads. The notes are built and
 tagged in a temporary folder and replace <out.md> once, so a run that stops before then leaves the earlier notes.
+Every run rebuilds completions_final.json, so a correction goes in loc_fixes.json.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
@@ -38,7 +39,7 @@ HL_JSON = opts.highlights or os.path.join(RUN_DIR, 'pages', f"{A['book']['asin']
 FINAL = os.path.join(RUN_DIR, 'completions_final.json')
 INPUTS = [os.path.join(RUN_DIR, n) for n in ('completions.json', 'loc_fixes.json', 'approx.json', 'aligned.json')] + [HL_JSON]
 check_output(opts.out, opts.force)
-if same_file(opts.out, FINAL):
+if os.path.realpath(opts.out).casefold() == os.path.realpath(FINAL).casefold():  # macOS ignores case in a name
     sys.exit(f'refusing to write {opts.out}, where the final completions go')
 if os.path.islink(FINAL):  # a link could lead to a file typed by hand, such as overrides.json
     sys.exit(f'refusing to write through {FINAL}, which is a link')
