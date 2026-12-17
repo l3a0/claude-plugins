@@ -262,7 +262,7 @@ check("SKILL.md names the prompt template", "and the prompts for a round's lense
 
 IMAGE = (ROOT / "skills/ask-team/scan-branch-image.md").read_text()
 check("SKILL.md's description and step 4, and review-round.md's step 1, point at scan-branch-image.md", "scan-branch-image.md" in SKILL.split("---")[1] and "`scan-branch-image.md`" in SKILL.split("### 4. Verify")[1].split("### 5. ")[0] and "(scan-branch-image.md)" in ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0])
-fences = [(lang, textwrap.dedent(body)) for lang, body in re.findall(r"^ *```(\w+)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
+fences = [(lang.strip(), textwrap.dedent(body)) for lang, body in re.findall(r"^ *```([^\n]*)\n(.*?)^ *```$", IMAGE, re.S | re.M)]
 workflow, fault = [body for lang, body in fences if lang == "yaml"]
 COMMANDS = [
     "git diff --no-renames --name-only origin/<pull request branch> HEAD",
