@@ -233,9 +233,10 @@ with tempfile.TemporaryDirectory() as tmp:
     # Where the disk respects case, ALL.txt and all.txt are two files, so a stand-in for same_file calls them one.
     (parts / names[0]).rename(parts / 'all.txt')
     same_file, booktext.same_file = booktext.same_file, lambda a, b: a.name.lower() == b.name.lower()
-    run(stitch.main, args + ['--part', 'ALL:1-2'])
+    code, _ = run(stitch.main, args + ['--part', 'ALL:1-2'])
     booktext.same_file = same_file
-    check('a rerun keeps an earlier part that same_file says it has just written', (parts / 'all.txt').exists())
+    check('a rerun keeps an earlier part that same_file says it has just written',
+          code == 0 and (parts / 'all.txt').exists())
 
     (tmp / 'run' / 'book.txt').write_text('the whole text')
     (parts / 'notes.md').write_text('typed by hand')
@@ -253,14 +254,15 @@ with tempfile.TemporaryDirectory() as tmp:
     (parts / 'b.txt').symlink_to('a.txt')
     (parts / 'stale.txt').symlink_to('b.txt')
     (parts / 'loop.txt').symlink_to('loop.txt')
-    code, _ = run(stitch.main, args + ['--part', 'a:1-1', '--part', 'b:2-2'])
+    (parts / 'c.txt').symlink_to(tmp / 'missing.txt')
+    code, _ = run(stitch.main, args + ['--part', 'a:1-1', '--part', 'b:2-2', '--part', 'c:1-2'])
     check('a rerun writes nothing through a part that is a symlink', code == 0
-          and (tmp / 'mine.txt').read_text() == 'typed by hand')
+          and (tmp / 'mine.txt').read_text() == 'typed by hand' and not (tmp / 'missing.txt').exists())
     check('a part that was a symlink to another part holds its own pages',
           'page 1' in (parts / 'a.txt').read_text() and 'page 2' in (parts / 'b.txt').read_text()
           and 'page 2' not in (parts / 'a.txt').read_text())
     check('a rerun removes a symlink it did not write, even one to a part it wrote or to itself',
-          sorted(p.name for p in parts.glob('*.txt')) == ['a.txt', 'b.txt'])
+          sorted(p.name for p in parts.glob('*.txt')) == ['a.txt', 'b.txt', 'c.txt'])
     if shutil.which('pdftotext'):
         write_pdf(tmp / 'book.pdf', [['1', 'Invented text. ' * 5]])
         (tmp / 'run' / 'book.txt').write_text('an earlier run ' * 20)

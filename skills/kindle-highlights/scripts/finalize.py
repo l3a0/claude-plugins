@@ -22,6 +22,7 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, SCRIPTS)
 from build_notes import check_output  # noqa: E402
 from safe_output import same_file, write_text  # noqa: E402
+sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape rather than stopping the run
 RUN_DIR = os.getcwd()
 ap = argparse.ArgumentParser()
 ap.add_argument('out')

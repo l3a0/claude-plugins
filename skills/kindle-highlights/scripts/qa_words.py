@@ -21,9 +21,10 @@ Set KINDLE_DICT to use a word list other than /usr/share/dict/words.
 """
 import collections, json, os, re, sys
 
+sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape rather than stopping the run
 RUN_DIR = os.getcwd()
 DICT = os.environ.get('KINDLE_DICT', '/usr/share/dict/words')
-WORDS = set(w.strip().lower() for w in open(DICT)) if os.path.exists(DICT) else set()
+WORDS = set(w.strip().lower() for w in open(DICT, encoding='utf-8')) if os.path.exists(DICT) else set()
 C = json.load(open(sys.argv[1] if len(sys.argv) > 1 else os.path.join(RUN_DIR, 'completions_final.json'),
                    encoding='utf-8'))
 A = json.load(open(os.path.join(RUN_DIR, 'aligned.json'), encoding='utf-8'))

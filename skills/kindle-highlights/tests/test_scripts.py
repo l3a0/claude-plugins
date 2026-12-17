@@ -63,17 +63,19 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 """
 
 
-# Runs a script as a Latin-1 locale would, with latin-1 as the encoding of every open() and every program's output that
-# is read as text and names none. A locale of that kind need not be installed, so the defaults are changed here instead.
-LATIN1 = """import builtins, os, runpy, subprocess, sys
+# Runs a script with ASCII as the encoding of what it prints, and of every open() and every program's output that is read
+# as text and names none. It stands in for every locale that is not UTF-8, because ASCII stops on any character such a
+# locale would garble. The defaults are changed here, because a locale of that kind need not be installed.
+ASCII_LOCALE = """import builtins, os, runpy, subprocess, sys
 real = open
-def latin1(file, mode='r', buffering=-1, encoding=None, *args, **kwargs):
-    return real(file, mode, buffering, encoding or (None if 'b' in mode else 'latin-1'), *args, **kwargs)
-builtins.open = latin1
+def ascii_open(file, mode='r', buffering=-1, encoding=None, *args, **kwargs):
+    return real(file, mode, buffering, encoding or (None if 'b' in mode else 'ascii'), *args, **kwargs)
+builtins.open = ascii_open
 class Popen(subprocess.Popen):
     def __init__(self, *args, text=None, encoding=None, **kwargs):
-        super().__init__(*args, encoding=encoding or ('latin-1' if text else None), **kwargs)
+        super().__init__(*args, encoding=encoding or ('ascii' if text else None), **kwargs)
 subprocess.Popen = Popen
+sys.stdout.reconfigure(encoding='ascii', errors='strict')
 sys.argv = sys.argv[1:]
 sys.path.insert(0, os.path.dirname(sys.argv[0]))
 runpy.run_path(sys.argv[0], run_name='__main__')
@@ -444,7 +446,7 @@ def test_align_extents(d):
     check_cut_short('align_extents.py', d, ['B000TEST03', '--highlights', 'hl.json', '--db', 'app.db'], 'aligned.json')
 
 
-WORDS = 'invent\u00e9d words'  # what the stand-in OCR program reads, with a letter outside ASCII
+WORDS = 'invent\u00e9\u2019s word'  # what the stand-in OCR program reads, with two characters outside ASCII
 
 
 def fake_vision(d):
@@ -507,11 +509,13 @@ def test_stitch(d):
     check_cut_short('stitch.py', d, [], 'book.txt')
 
 
-def test_latin1_locale(d):
-    """Every output is UTF-8, so a script that took what it reads in the locale's encoding would garble it."""
+def test_ascii_locale(d):
+    """Every output is UTF-8, so a script that took what it reads in the locale's encoding would garble it or stop."""
     fake_vision(d)
     utf8 = lambda name, value: (d / name).write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
-    latin = lambda script, *args: run('-c', LATIN1, d / script if script == 'one.py' else SCRIPTS / script, *args, cwd=d)
+    in_ascii = lambda script, *args: run('-c', ASCII_LOCALE, d / script if script == 'one.py' else SCRIPTS / script,
+                                         *args, cwd=d)
+    printed = ascii(WORDS)[1:-1]  # how a script prints the words where the terminal holds only ASCII
     book = {'title': f'A title of {WORDS}', 'asin': 'B000TEST04'}
     row = {'color': 'yellow', 'note': None, 'truncated': False}
     highlights = [dict(row, loc=5, text='', hidden=True), dict(row, loc=6, text=WORDS, hidden=False),
@@ -519,7 +523,7 @@ def test_latin1_locale(d):
     utf8('pages/B000TEST04_highlights.json', {'book': book, 'highlights': highlights})
     utf8('overrides.json', {'7': f'typed {WORDS}'})
     utf8('fixes.json', [['no such text', WORDS]])
-    utf8('loc_fixes.json', {'7': [['typed', f'fixed {WORDS}']]})
+    utf8('loc_fixes.json', {'7': [['typed', f'fixed {WORDS}'], [f'no such {WORDS}', 'x']]})
     utf8('pages/s000.json', dict(json.loads((d / 'pages' / 's000.json').read_text()), label=f'Page {WORDS}'))
     db = sqlite3.connect(d / 'app.db')
     db.execute('create table server_view (annotation_id, serialized_payload, dataset_id)')
@@ -533,40 +537,48 @@ def test_latin1_locale(d):
     def holds_words(name, r, *outs):
         for out in outs:
             text = (d / out).read_text(encoding='utf-8') if (d / out).exists() else ''
-            check(f'{name} writes the same {out} under a Latin-1 locale', r.returncode == 0 and WORDS in text
-                  and '\u00c3' not in text, r.stderr or text)
+            check(f'{name} writes the same {out} under an ASCII locale', r.returncode == 0 and WORDS in text,
+                  r.stderr or text)
 
     def one(code):
         (d / 'one.py').write_text(f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\n{code}')
-        return latin('one.py')
+        return in_ascii('one.py')
 
-    holds_words('align_extents.py', latin('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
+    (d / 'words').write_text('caf\u00e9\n', encoding='utf-8')
+    os.environ['KINDLE_DICT'] = str(d / 'words')  # the word list assemble and qa_words read
+    holds_words('align_extents.py', in_ascii('align_extents.py', 'B000TEST04', '--db', 'app.db'), 'aligned.json')
     again = one("import cutter\nfor _ in range(2):\n    print(ascii(cutter.recut('s000', '10/23')['lines']))\n")
     holds_words('cutter.recut', again, 'pages/recut_s000_10-23.json')
     check('cutter.recut reads its saved rows as UTF-8', again.stdout == f'{ascii([WORDS])}\n' * 2, again.stdout)
-    holds_words('cutter.py', latin('cutter.py', 's000'), 'pages/s000.cut.json')
-    holds_words('stitch.py', latin('stitch.py'), 'text/s000.txt', 'book.txt')
+    holds_words('cutter.py', in_ascii('cutter.py', 's000'), 'pages/s000.cut.json')
+    holds_words('stitch.py', in_ascii('stitch.py'), 'text/s000.txt', 'book.txt')
     check('stitch.py writes the page label as UTF-8', f'Page {WORDS}' in (d / 'book.txt').read_text(encoding='utf-8'))
-    holds_words('assemble.py', latin('assemble.py', '--write'), 'completions.json')
-    holds_words('finalize.py', latin('finalize.py', 'notes.md'), 'completions_final.json')
+    holds_words('assemble.py', in_ascii('assemble.py', '--write'), 'completions.json')
+    r = in_ascii('finalize.py', 'notes.md')
+    holds_words('finalize.py', r, 'completions_final.json')
+    check('finalize prints the text of a fix that matched nothing', f'no such {printed}' in r.stdout, r.stdout)
+    r = in_ascii('inspect_highlight.py', '-v', '5')
+    check('inspect_highlight prints the page label and the OCR lines', r.returncode == 0
+          and f'label=Page {printed}' in r.stdout and f'| {printed}' in r.stdout, r.stderr or r.stdout)
     # finalize runs build_notes as a process of its own, which takes no changed default from here.
-    r = latin('build_notes.py', 'pages/B000TEST04_highlights.json', 'notes2.md', 'completions_final.json')
+    r = in_ascii('build_notes.py', 'pages/B000TEST04_highlights.json', 'notes2.md', 'completions_final.json')
     holds_words('build_notes.py', r, 'notes2.md')
-    r = latin('qa_words.py')
-    check('qa_words reads the recovered text as UTF-8', r.returncode == 0 and WORDS in r.stdout
-          and '\u00c3' not in r.stdout, r.stderr or r.stdout)
+    r = in_ascii('qa_words.py')
+    check('qa_words reads the recovered text as UTF-8', r.returncode == 0 and printed in r.stdout,
+          r.stderr or r.stdout)
     for name, args, values in (('assemble', [], ('A', 'OVERRIDES', 'FIXES')), ('qa_words', [], ('A',)),
                                ('finalize', ['notes.md', '--force'], ('A', 'LOCFIX'))):
         each = ', '.join(f'{name}.{v}' for v in values)
         r = one(f'sys.argv = {["x", *args]!r}\nimport {name}\nprint("read:", ascii([{each}]))\n')
         read = r.stdout.partition('read:')[2]
-        check(f'{name} reads {", ".join(values)} as UTF-8', r.returncode == 0 and 'xc3' not in read
-              and read.count(ascii(WORDS)[1:-1]) >= len(values), r.stderr or r.stdout)
+        check(f'{name} reads {", ".join(values)} as UTF-8', r.returncode == 0
+              and read.count(printed) >= len(values), r.stderr or r.stdout)
     aligned = json.loads((d / 'aligned.json').read_text(encoding='utf-8'))
     aligned['highlights'][0].update(text=WORDS, hidden=False)  # validate compares the cut with the exported text
     utf8('aligned.json', aligned)
-    r = latin('validate.py', 's000')
+    r = in_ascii('validate.py', 's000')
     check('validate reads the exported text as UTF-8', r.returncode == 0 and '1/1' in r.stdout, r.stderr or r.stdout)
+    del os.environ['KINDLE_DICT']
 
 
 MOCK = r"""
@@ -847,7 +859,7 @@ with tempfile.TemporaryDirectory() as t:
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
                      ('finalize', test_finalize), ('write_text', test_write_text),
                      ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
-                     ('stitch', test_stitch), ('latin1_locale', test_latin1_locale)):
+                     ('stitch', test_stitch), ('ascii_locale', test_ascii_locale)):
         (t / name).mkdir()
         fn(t / name)
     if os.path.exists(JSC):
