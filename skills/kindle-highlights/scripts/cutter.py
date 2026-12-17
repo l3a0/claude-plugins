@@ -7,7 +7,7 @@ Run from the RUN DIRECTORY (the folder holding pages/ with the reader_capture.js
     python3 cutter.py s000 s001 ...      # prints per-token lines; caches OCR in pages/<name>.ocr.jsonl
 
 Needs `swiftc` (Xcode Command Line Tools). Each capture's OCR runs once (ocr_words.swift, per-word boxes),
-cached in pages/<name>.ocr.jsonl. cut() returns, per highlight token
+cached in pages/<name>.ocr.jsonl, and again only when the capture is newer than that cache. cut() returns, per highlight token
 "<start>/<end>", the OCR lines whose words fall inside that token's rects, ordered left column first,
 then top to bottom. recut() re-OCRs one token's own band at 2x magnification (crop.swift) -- Vision
 drops whole body-text lines at page scale and reads shaded Example boxes badly; the magnified band
@@ -47,9 +47,15 @@ def ensure_bin(name):
 OCR = ensure_bin('ocr_words')
 CROP = ensure_bin('crop')
 
+def cached(cache, *sources):
+    """Whether cache exists and no source it was read from is newer, so a recaptured screen is read again."""
+    return os.path.exists(cache) and not any(
+        os.path.exists(s) and os.path.getmtime(s) > os.path.getmtime(cache) for s in sources)
+
+
 def ocr(name):
     out = os.path.join(PAGES, name + '.ocr.jsonl')
-    if not os.path.exists(out):
+    if not cached(out, os.path.join(PAGES, name + '.png')):
         # The OCR program exits 0 even when its own write fails, so its rows come through a pipe and Python writes them.
         write_text(out, subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=subprocess.PIPE,
                                        encoding='utf-8', check=True).stdout)
@@ -138,9 +144,9 @@ def cut(name, verbose=False):
 
 def recut(name, tok, scale=2.0):
     """Re-OCR just this token's band(s) at `scale`x magnification (per column) and re-assign.
-    Returns the same shape as cut()[tok]. Cached in pages/recut_<name>_<tok>.json."""
+    Returns the same shape as cut()[tok]. Cached in pages/recut_<name>_<tok>.json until the capture is newer."""
     cache = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}.json')
-    if os.path.exists(cache):
+    if cached(cache, os.path.join(PAGES, name + '.png'), os.path.join(PAGES, name + '.json')):
         return json.load(open(cache, encoding='utf-8'))
     r = _recut(name, tok, scale)
     write_text(cache, json.dumps(r, ensure_ascii=False))

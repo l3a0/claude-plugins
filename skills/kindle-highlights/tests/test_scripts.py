@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Check hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
-align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails.
+"""Check receiver.py, hlmap.py, locmap.py, build_notes.py, finalize.py, safe_output.py, the skill's JavaScript, and what
+align_extents.py, assemble.py, cutter.py and stitch.py do when a write fails, and that cutter.py reads a newer capture.
 
-The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard and the reader sweep.
+The JavaScript is notebook_pages.js, extract_highlights.js, cjs.sh's in-page guard, and the reader's capture and sweep.
 
 Every input is made up here, so no book text enters the repository. The JavaScript checks run the scripts
 against a small DOM mock under JavaScriptCore's shell, `jsc`. They use macOS's built-in `jsc` unless the `JSC`
@@ -18,6 +18,8 @@ import json
 import os
 import pathlib
 import re
+import select
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -493,6 +495,165 @@ def test_cutter(d):
           and 'CalledProcessError' in r.stderr and not (d / 'pages' / 's000.ocr.jsonl').exists(), r.stderr)
 
 
+def test_cutter_recapture(d):
+    """A capture newer than its cached OCR is read again, and one that is not newer is not."""
+    fake_vision(d)
+    pages = d / 'pages'
+    (d / 'one.py').write_text(f'import sys\nsys.path.insert(0, {str(SCRIPTS)!r})\nimport cutter\n'
+                              "print(cutter.ocr('s000')[0]['text'], '|', cutter.recut('s000', '10/23')['lines'])\n")
+
+    def read(word, png, meta, cache=2000):
+        """Make the stand-in OCR read word, age the files to the given times, and return what the cutter reports."""
+        program = d / 'bin' / 'ocr_words'
+        program.write_text(re.sub(r'(invent|second|third|fourth)', word, program.read_text(encoding='utf-8')), encoding='utf-8')
+        for f in [*pages.glob('*.ocr.jsonl'), *pages.glob('recut_*.json')]:
+            os.utime(f, (cache, cache))
+        for name, when in (('s000.png', png), ('s000.json', meta)):
+            if (pages / name).exists():
+                os.utime(pages / name, (when, when))
+        r = run(d / 'one.py', cwd=d)
+        return r.stdout if r.returncode == 0 else r.stderr
+
+    first = read('invent', 1000, 1000)
+    check('cutter reads a new capture', first.count('invent') == 2, first)
+    for when in (1000, 2000):  # the cache is dated 2000, so a capture as old as its cache is not newer
+        out = read('second', when, when)
+        check(f'cutter reuses the cached OCR of a capture dated {when}', out.count('invent') == 2, out)
+    out = read('second', 3000, 1000)
+    check('cutter.ocr and recut read a recaptured screen again', out.count('second') == 2 and 'invent' not in out, out)
+    out = read('third', 1000, 3000)
+    check('recut reads the band again when only the rects are newer', out.count('second') == 1 and out.count('third') == 1, out)
+    (pages / 's000.png').unlink()
+    out = read('fourth', 1000, 1000)
+    check('cutter still reads the cache when the capture is gone', out.count('second') == 1 and out.count('third') == 1, out)
+
+
+# Runs receiver.py on a free port, whichever server class it uses, so the test never meets a real receiver on 8931. It
+# prints the host the script asked for and the port it got, once the server listens. A second argument limits every file
+# it writes to that many bytes, so a longer write fails.
+RECEIVER = """import resource, runpy, socketserver, sys
+server = socketserver.TCPServer
+real_bind, real_activate = server.server_bind, server.server_activate
+def bind(self):
+    self.server_address = (self.server_address[0], 0)
+    real_bind(self)
+def activate(self):
+    real_activate(self)
+    print(*self.server_address, flush=True)
+server.server_bind, server.server_activate = bind, activate
+if len(sys.argv) > 2:
+    resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[2]),) * 2)
+runpy.run_path(sys.argv[1], run_name='__main__')
+"""
+READER = 'https://read.amazon.com'
+
+
+def test_receiver(d):
+    pages = d / 'pages'
+
+    def start(*limit):
+        p = subprocess.Popen([sys.executable, '-I', '-c', RECEIVER, str(SCRIPTS / 'receiver.py'), *map(str, limit)],
+                             cwd=d, stdout=subprocess.PIPE, stderr=open(d / 'stderr', 'w'), text=True)
+        if not select.select([p.stdout], [], [], 20)[0]:
+            p.kill()
+            sys.exit('receiver.py did not start within 20 seconds')
+        host, port = p.stdout.readline().split()
+        return p, host, int(port)
+
+    printed_before = [0]  # how many lines the receiver had printed when the last request was sent
+
+    def post(path, body, origin=READER, length=None, method='POST'):
+        """Send one request, saying the body is length bytes long. Return the status, the reply's text and its headers.
+
+        A status of 0 is a connection dropped with no answer.
+        """
+        printed_before[0] = len((d / 'stderr').read_text().splitlines())
+        head = f'{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n' + (f'Origin: {origin}\r\n' if origin else '')
+        try:
+            with socket.create_connection(('127.0.0.1', port), timeout=20) as s:
+                s.sendall(f'{head}Content-Length: {len(body) if length is None else length}\r\n\r\n'.encode() + body)
+                s.shutdown(socket.SHUT_WR)
+                reply = b''.join(iter(lambda: s.recv(65536), b'')).decode()
+        except OSError as e:
+            return 0, str(e), ''
+        headers, _, text = reply.partition('\r\n\r\n')
+        return int(headers.split()[1]) if headers else 0, text, headers
+
+    def held():
+        return {f.name: f.read_bytes() for f in pages.iterdir()}
+
+    def readable(r, name):
+        """Whether the page may read the answer r, and the receiver printed it since the request was sent."""
+        new = (d / 'stderr').read_text().splitlines()[printed_before[0]:]
+        return f'Access-Control-Allow-Origin: {READER}' in r[2] and any(x.startswith(f'answered {r[0]}: {name} ') for x in new)
+
+    p, host, port = start()
+    try:
+        check('receiver binds 127.0.0.1', host == '127.0.0.1', host)
+        r = post('/page?name=b100.png', b'first')
+        check('receiver saves a capture', r[:2] == (200, 'saved b100.png 5') and held() == {'b100.png': b'first'}, (r, held()))
+        # A real capture is far larger than one read from the socket, and an answer sent before the whole body is read
+        # reaches the page as a dropped connection.
+        for name, body in (('b100.png', b'second, longer'), ('b100', b'x' * 5_000_000)):
+            r = post('/page?name=' + name, body)
+            check(f'receiver answers 409 to a second POST of {len(body)} bytes to {name} and keeps the first capture',
+                  r[0] == 409 and 'b100.png already exists' in r[1] and held() == {'b100.png': b'first'}, (r, held()))
+            check(f'the page can read the 409 to {name}, and the receiver prints it', readable(r, 'b100.png'), r)
+        r = post('/json?name=b100', b'{}')
+        check('receiver saves the JSON beside a PNG of the same name', r[0] == 200 and held().get('b100.json') == b'{}', r)
+        r = post('/json?name=b100', b'{"a": 1}')
+        check('receiver answers 409 to a second JSON', r[0] == 409 and held()['b100.json'] == b'{}', r)
+        before = held()
+        for what, body, length in (('a cut-short', b'part', 100), ('an empty', b'', 0)):
+            r = post('/page?name=b101', body, length=length)
+            check(f'receiver answers 400 to {what} body and saves nothing', r[0] == 400 and held() == before
+                  and readable(r, 'b101.png'), (r, held()))
+        (pages / 'b101.png.part').write_bytes(b'left by a receiver killed part way')
+        r = post('/page?name=b101', b'whole')
+        check('the same name can be posted again after a capture that failed',
+              r[0] == 200 and held() == {**before, 'b101.png': b'whole'}, (r, held()))
+        before = held()
+        for origin in ('https://evil.example', READER + '.evil.example', None):
+            r = post('/page?name=b102', b'x', origin=origin)
+            check(f'receiver refuses Origin {origin}', r[0] == 403 and held() == before, r)
+        check('receiver answers the preflight from the reader', post('/page', b'', method='OPTIONS')[0] == 204)
+        r = post('/page?name=../../b103', b'x')
+        check('receiver keeps a name with a path in it inside pages/', r[0] == 200 and (pages / 'b103.png').exists()
+              and not list(d.glob('b103*')) and not list(d.parent.glob('b103*')), r)
+        (pages / 'b104.png').symlink_to(d / 'outside.png')
+        r = post('/page?name=b104', b'x')
+        check('receiver refuses a name that links outside pages/', r[0] == 400 and not (d / 'outside.png').exists(), r)
+        (pages / 'b104.png').unlink()
+        (d / 'outside.png').write_bytes(b'not a capture')
+        (pages / 'b104.png.part').symlink_to(d / 'outside.png')
+        r = post('/page?name=b104', b'x')
+        check('receiver writes through no link left under the .part name', r[0] == 200 and not (pages / 'b104.png').is_symlink()
+              and (d / 'outside.png').read_bytes() == b'not a capture' and held()['b104.png'] == b'x', r)
+        (pages / 'b105.png.part').mkdir()
+        r = post('/page?name=b105', b'x')
+        check('receiver answers 500 when it cannot clear the .part name', r[0] == 500 and readable(r, 'b105.png'), r)
+        (pages / 'b105.png.part').rmdir()
+        for _ in range(2):
+            r = post('/page?name=%1b[31m%0d%07', b'x')
+        printed = r[1] + (d / 'stderr').read_text()
+        check('a name with control characters reaches neither the reply nor the terminal as sent', r[0] == 409
+              and not re.search(r'[\x00-\x09\x0b-\x1f]', printed), repr(printed))
+    finally:
+        p.kill()
+        p.wait()
+    before = held()
+    p, host, port = start(1000)
+    try:
+        r = post('/page?name=b105', b'x' * 2000)
+        check('receiver answers 500 to a write that fails and leaves no file', r[0] == 500 and 'b105.png not saved' in r[1]
+              and held() == before and readable(r, 'b105.png'), (r, sorted(held())))
+        r = post('/page?name=b105', b'x' * 10)
+        check('the same name can be posted again after a write that failed', r[0] == 200 and held()['b105.png'] == b'x' * 10, r)
+    finally:
+        p.kill()
+        p.wait()
+
+
 def test_assemble(d):
     fake_vision(d)
     (d / 'aligned.json').write_text(json.dumps({'highlights': [
@@ -720,7 +881,7 @@ function fetch(url, o) {
   posted.push(url); bodies.push(o.body);
   if (SCEN === 'postfail') return settle(function (res, rej) { rej(new Error('receiver down')); });
   var reply = 'saved ' + url.split('name=')[1] + ' ' + o.body.length;
-  return settle(function (res) { res({ text: function () { return settle(function (r2) { r2(reply); }); } }); });
+  return settle(function (res) { res({ ok: SCEN !== 'logclash', status: SCEN === 'logclash' ? 409 : 200, text: function () { return settle(function (r2) { r2(reply); }); } }); });
 }
 load(arguments[0]);
 var K = window.__kh;
@@ -745,7 +906,7 @@ K.capture = function (name) {
   captured++;
   if ((SCEN === 'stopped' || SCEN === 'twice') && captured === 2) K.stopSweep();
   if (SCEN === 'hidden' && captured === 2) document.visibilityState = 'hidden';
-  if (SCEN === 'err' && captured === 2) return Promise.reject(new Error('canvas failed'));
+  if (SCEN === 'err' && (captured === 2 || captured === 4) || SCEN === 'twice' && captured === 1) return Promise.reject(new Error('canvas failed'));
   return Promise.resolve({ label: K.label() });
 };
 function report(r) {
@@ -771,6 +932,90 @@ run.then(function (r) {
 });
 """
 
+CAPTURE_MOCK = r"""
+// Runs reader_capture.js's own capture() on a mocked page, against a receiver whose answers STATUS gives in order.
+// A status of 0 is a post that never gets an answer. PRINT the capture's result, or the sweep's log and end.
+var STATUS = arguments[1].split(',').map(Number), HOW = arguments[2], posted = [], during = [], now = 0;
+Date.now = function () { return now; };
+var window = this, devicePixelRatio = 1, innerWidth = 800, innerHeight = 600;
+var box = { left: 0, top: 0, right: 400, bottom: 500, width: 400, height: 500 };
+var img = { src: 'blob:1', complete: true, naturalWidth: 800, naturalHeight: 1000, getBoundingClientRect: function () { return box; } };
+var word = { classList: ['10/23'], getBoundingClientRect: function () { return { left: 10, top: 10, width: 40, height: 20 }; } };
+var document = {
+  visibilityState: 'visible',
+  querySelector: function (s) { return s === '.footer-label.position' ? { innerText: 'Location 7' } : null; },
+  querySelectorAll: function (s) { return s === 'img' ? (HOW === 'nopage' ? [] : [img]) : s === '.kg-client-highlight' ? [word] : []; },
+  createElement: function () {
+    return { getContext: function () { return { fillRect: function () {}, drawImage: function () {} }; },
+             toBlob: function (done) { if (HOW === 'throws') throw new Error('canvas failed'); done('png bytes'); } };
+  }
+};
+var localStorage = { getItem: function () { return '{}'; }, setItem: function () {} };
+function fetch(url) {
+  var status = STATUS[posted.length];
+  posted.push(url.split('8931')[1]); during.push(window.__kh.last);
+  if (!status) return Promise.reject(new TypeError('Failed to fetch'));
+  return Promise.resolve({ ok: status === 200, status: status, text: function () {
+    return Promise.resolve(status === 200 ? 'saved it' : 'b100.png already exists'); } });
+}
+load(arguments[0]);
+var K = window.__kh;
+K.sleep = function (ms) { now += ms; return Promise.resolve(); };
+K.next = function () {};
+K.last = { r1: 'an earlier reply' };
+var run = HOW === 'sweep' ? K.sweep(26, 1, 's') : K.capture('b100');
+during.push(K.last);
+run.then(
+  function (r) { print(JSON.stringify({ result: r, posted: posted, log: K.sweepLog, during: during, last: K.last })); },
+  function (e) { print(JSON.stringify({ threw: String(e), posted: posted })); });
+"""
+
+
+def test_capture(d):
+    (d / 'capture.js').write_text(CAPTURE_MOCK)
+
+    def run(status, how='capture'):
+        r = subprocess.run([JSC, str(d / 'capture.js'), '--', str(SCRIPTS / 'reader_capture.js'), status, how],
+                           capture_output=True, text=True, timeout=60)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            return {'error': r.stdout + r.stderr}
+
+    png, meta = '/page?name=b100.png', '/json?name=b100.json'
+    r = run('200,200')
+    c = r.get('result') or {}
+    check('capture posts the PNG and the JSON and returns both replies', r.get('posted') == [png, meta] and c == {
+        'r1': 'saved it', 'r2': 'saved it', 'nRects': 1, 'toks': ['10/23'], 'label': 'Location 7'}, r)
+    r = run('409,200')
+    c = r.get('result') or {}
+    check('capture returns a 409 as err with the label, and posts no JSON for a PNG that was refused', r.get('posted') == [png]
+          and c.get('err') == 'Error: 409 b100.png already exists' and c.get('label') == 'Location 7' and 'r1' not in c, r)
+    r = run('200,200')
+    # Read as the capture starts and at each of its two posts.
+    check('__kh.last is null while a capture runs, then holds its result', r.get('during') == [None] * 3
+          and r.get('last') == r.get('result') and r['last'].get('r2') == 'saved it', r)
+    r = run('200,200', 'throws')
+    check('a capture that throws returns its error and leaves it in __kh.last', 'canvas failed' in (r.get('last') or {}).get('err', '')
+          and r.get('result') == r['last'], r)
+    r = run('200,200', 'nopage')
+    check('a capture with no page on screen returns an err and posts nothing', (r.get('result') or {}).get('err') == 'no page img'
+          and r.get('posted') == [], r)
+    r = run('200,500')
+    check('capture returns a failed JSON post as err', (r.get('result') or {}).get('err', '').startswith('Error: 500'), r)
+    r = run('0')
+    check('capture returns a post with no answer as err', 'Failed to fetch' in (r.get('result') or {}).get('err', ''), r)
+    r = run('409,200', 'sweep')
+    log = (r.get('log') or [{}])[0]
+    check('a refused name shows in sweepLog with its err and label', log.get('name') == 's026' and log.get('label') == 'Location 7'
+          and log.get('err') == 'Error: 409 b100.png already exists', r)
+    check('sweepEnd names the captures that were not saved', (r.get('result') or {}).get('failed') == ['s026'], r)
+    check('a batch posts its log under its first capture\'s name', r.get('posted') == [
+        '/page?name=s026.png', '/json?name=s026-sweeplog.json'], r)
+    r = run('200,200,200', 'sweep')
+    check('sweepEnd names no capture when every one was saved', (r.get('result') or {}).get('failed') == [], r)
+
+
 SWEEP_FIXTURE = pathlib.Path(__file__).parent / 'fixtures' / 'sweeplog-2026-11-08.json'
 
 
@@ -787,11 +1032,11 @@ def test_sweep(d):
         except (IndexError, ValueError):
             return {'error': r.stdout + r.stderr}
     settled = [{'inflight': 0, 'hasReply': True}]
-    def ended(r, why, logged, last, prefix='b'):
+    def ended(r, why, logged, last, first='b001'):
         e = r.get('end') or {}
-        log = 'http://127.0.0.1:8931/json?name=%s-sweeplog.json' % prefix
+        log = 'http://127.0.0.1:8931/json?name=%s-sweeplog.json' % first
         return (e.get('why') == why and r.get('logged') == logged and e.get('last') == last
-                and r.get('posted') == [log] and e.get('saved') == 'saved %s-sweeplog.json %d' % (prefix, r.get('bodyBytes', -1))
+                and r.get('posted') == [log] and e.get('saved') == 'saved %s-sweeplog.json %d' % (first, r.get('bodyBytes', -1))
                 and r.get('publishes') == settled
                 and r.get('published') is True and r.get('sweeping') is False
                 and r.get('atPost') == [{'endNull': True, 'sweeping': True}] * 2
@@ -815,6 +1060,10 @@ def test_sweep(d):
     check('a log post that fails is reported and the sweep still ends', e.get('why') == 'end' and 'receiver down' in (e.get('saveErr') or '')
           and 'saved' not in e and r.get('sweeping') is False and r.get('published') is True
           and r.get('atPost') == [{'endNull': True, 'sweeping': True}] and r.get('publishes') == settled, r)
+    r = run('logclash')
+    e = r.get('end') or {}
+    check('a log the receiver refuses is reported as saveErr, not saved', e.get('why') == 'end' and 'saved' not in e
+          and (e.get('saveErr') or '').startswith('Error: 409') and r.get('publishes') == settled, r)
     r = run('stall')
     # The second flip renders nothing, then the book carries on: one unchanged flip mid-book does not end it.
     check('one unchanged flip mid-book resets once the page changes', ended(r, 'end', 9, 'b009') and r['page'] == 5, r)
@@ -825,18 +1074,21 @@ def test_sweep(d):
     r = run('hidden')
     check('sweep stops when the tab goes hidden and posts its log', ended(r, 'hidden', 2, 'b002'), r)
     r = run('err')
-    check('a capture that fails is logged with its error and the sweep goes on', ended(r, 'end', 8, 'b008') and r['errs'] == ['b002'], r)
+    check('a capture that fails is logged with its error and the sweep goes on', ended(r, 'end', 8, 'b008') and r['errs'] == ['b002', 'b004'], r)
+    check('sweepEnd lists every capture that failed, whatever the error', (r.get('end') or {}).get('failed') == ['b002', 'b004'], r)
     r = run('twice')
     check('sweepEnd is null while a sweep runs', r.get('endNullWhileRunning') is True, r)
     check('a second sweep starts with sweepEnd cleared', r.get('endNullAtSecondStart') is True, r)
     check('a stop from the first sweep does not stop the second', (r.get('first') or {}).get('end', {}).get('why') == 'stopped'
           and (r.get('second') or {}).get('end', {}).get('why') == 'end', r)
+    check('a second sweep lists only its own failed captures', (r.get('first') or {}).get('end', {}).get('failed') == ['b001']
+          and (r.get('second') or {}).get('end', {}).get('failed') == [], r)
     # The first sweep logs two screens before its stop. The second picks up at screen 2 and adds screens 3 to 5 and three
     # unchanged flips, so its log holds eight entries, and six if each sweep started a fresh log.
     f, g = r.get('first') or {}, r.get('second') or {}
     check('the log stays cumulative across sweeps in one page load', f.get('logged') == 2 and g.get('logged') == 8 and g.get('bodyLen') == 8, r)
     check('each of two sweeps in one page load posts its own log before publishing', ended(f, 'stopped', 2, 'b002')
-          and ended(g, 'end', 8, 'c105', prefix='c'), r)
+          and ended(g, 'end', 8, 'c105', first='c100'), r)
     plan = json.loads(SWEEP_FIXTURE.read_text())
     tail = next(k for k, x in enumerate(plan) if not x['changed'])
     r = run('replay', SWEEP_FIXTURE)
@@ -863,12 +1115,13 @@ with tempfile.TemporaryDirectory() as t:
     t = pathlib.Path(t)
     for name, fn in (('hlmap', test_hlmap), ('locmap', test_locmap), ('build_notes', test_build_notes),
                      ('finalize', test_finalize), ('write_text', test_write_text),
-                     ('align_extents', test_align_extents), ('cutter', test_cutter), ('assemble', test_assemble),
+                     ('align_extents', test_align_extents), ('cutter', test_cutter),
+                     ('recapture', test_cutter_recapture), ('receiver', test_receiver), ('assemble', test_assemble),
                      ('stitch', test_stitch), ('ascii_locale', test_ascii_locale)):
         (t / name).mkdir()
         fn(t / name)
     if os.path.exists(JSC):
-        for name, fn in (('notebook', test_notebook), ('cjs', test_cjs_guard), ('sweep', test_sweep)):
+        for name, fn in (('notebook', test_notebook), ('cjs', test_cjs_guard), ('sweep', test_sweep), ('capture', test_capture)):
             (t / name).mkdir()
             fn(t / name)
     elif os.environ.get('REQUIRE_JSC') == '1' or os.environ.get('JSC'):
