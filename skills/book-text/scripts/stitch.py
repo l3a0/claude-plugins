@@ -61,12 +61,12 @@ def main(argv=None):
     if uncropped:
         sys.exit(f'{crops} has no body crop for {"any page" if len(uncropped) == len(pages) else f"PDF pages {uncropped}"}, so it cannot show which pages have a margin. '
                  'Pass --crops with the folder prep.py wrote, or rerun prep.py')
+    # One remedy for both stops below. Reading only some crops again, or naming another folder, can mix two cuts.
+    again = f'Empty {crops} and {ocr}, then rerun prep.py and ocr_pages.py'
     other = [n for n, s in pages.items()
              if (ocr / f'{s}_margin.ocr.tsv').exists() and not (crops / f'{s}_margin.png').exists()]
     if other:
-        sys.exit(f'{crops} has no margin crop for PDF pages {other}, but {ocr} holds OCR of one. If that OCR read '
-                 'another folder, pass --crops with it. Otherwise empty both folders, then rerun prep.py '
-                 'and ocr_pages.py')
+        sys.exit(f'{crops} has no margin crop for PDF pages {other}, but {ocr} holds OCR of one. {again}')
 
     def unread(crop, text):
         # A .tsv older than its crop read an earlier cut. ocr_pages.py makes the same comparison.
@@ -76,8 +76,7 @@ def main(argv=None):
               for name in ('body', 'margin')}
     if any(failed.values()):
         sys.exit(' and '.join(f'no {name} OCR for PDF pages {ns}' for name, ns in failed.items() if ns)
-                 + f', or it is older than the crop in {crops}. If the last OCR into {ocr} read another folder, pass '
-                 '--crops with that folder. Otherwise rerun ocr_pages.py on these crops')
+                 + f', or it is older than the crop in {crops}. {again}')
 
     offset = a.offset
     if offset is None:
