@@ -12,11 +12,13 @@
  *   __kh.jump(299484)                           // annotations panel: open → click #notebook-grouped-item-<pos> → close
  *   __kh.capture('s000').then(r => __kh.last = r)   // capture the current screen; poll __kh.last
  *   __kh.sweep(1, 25, 's')                      // 25 × (next page → wait for the new render → capture 's001'..'s025')
+ *                                               // The next batch is __kh.sweep(26, 25, 's'): a name is never reused
  *   JSON.stringify(__kh.sweepLog.slice(-5))     // poll progress: [i, changed, label, tokens] per screen
  *   JSON.stringify(__kh.sweepEnd)               // null while sweeping; then {why: 'end'|'hidden'|'stopped'|'count', ...}
  *   __kh.stopSweep()                            // ask a running sweep to stop after the screen it is on
  *
- * Each capture POSTs two files to the localhost receiver (scripts/receiver.py):
+ * Each capture POSTs two files to the localhost receiver (scripts/receiver.py), which keeps an existing file and answers
+ * 409. A refused or failed post comes back as `err`, from capture() and in the sweepLog entry:
  *   pages/<name>.png   the page render(s) drawn into a canvas with a 64 px white border (Vision clips glyphs at the
  *                      image edge without it), at the render's native resolution (≤ 2048 px wide),
  *   pages/<name>.json  every .kg-client-highlight WORD rect, normalized to that PNG: {tok: "<start>/<end>", x, y, w, h,
@@ -47,6 +49,13 @@
     }
     return out;
   };
+  // POST to the receiver and return its reply. Any answer but 2xx throws, since fetch() itself resolves on a 409 or a 500.
+  K.post = async (path, name, body) => {
+    const r = await fetch(K.RX + path + '?name=' + name, { method: 'POST', body });
+    const text = await r.text();
+    if (!r.ok) throw new Error(r.status + ' ' + text);
+    return text;
+  };
   K.capture = async (name) => {
     const imgs = K.pageImgs();
     if (!imgs.length) return { err: 'no page img' };
@@ -64,9 +73,12 @@
     const rects = K.rects().map(r => ({ tok: r.tok, x: (P + (r.x - ux) * scale) / c.width, y: (P + (r.y - uy) * scale) / c.height, w: r.w * scale / c.width, h: r.h * scale / c.height, hcss: r.h }));
     const meta = { name, label: K.label(), union: { x: ux, y: uy, w: ux2 - ux, h: uy2 - uy }, pad: P, scale, nImgs: imgs.length, natural: imgs.map(i => [i.naturalWidth, i.naturalHeight]), canvas: [c.width, c.height], dpr: devicePixelRatio, inner: [innerWidth, innerHeight], rects, vis: document.visibilityState, settings: localStorage.getItem('KWR_Display_Settings') };
     const blob = await new Promise(res => c.toBlob(res, 'image/png'));
-    const r1 = await fetch(K.RX + '/page?name=' + name + '.png', { method: 'POST', body: blob }).then(r => r.text());
-    const r2 = await fetch(K.RX + '/json?name=' + name + '.json', { method: 'POST', body: JSON.stringify(meta) }).then(r => r.text());
-    return { r1, r2, nRects: rects.length, toks: [...new Set(rects.map(r => r.tok))], label: meta.label };
+    const seen = { nRects: rects.length, toks: [...new Set(rects.map(r => r.tok))], label: meta.label };
+    try {
+      const r1 = await K.post('/page', name + '.png', blob);
+      const r2 = await K.post('/json', name + '.json', JSON.stringify(meta));
+      return { r1, r2, ...seen };
+    } catch (e) { return { err: String(e), ...seen }; }
   };
   // Page flip: mousedown + mouseup at the centre of the chevron — exactly one viewport per pair. (.click() is inert,
   // synthetic ArrowRight dies after any Aa-panel interaction, and the full 5-event pointer sequence double-fires.)
@@ -107,11 +119,13 @@
   // Flip → wait until the page <img> blob URL changes (new render) → settle → capture. The loop ends on its own in
   // four cases, and K.sweepEnd.why names which: 'end' after K.END_AFTER flips in a row leave the page unchanged,
   // which is the end of the book; 'hidden' when the tab goes hidden; 'stopped' after __kh.stopSweep(); and
-  // 'count' after n screens. Whichever it is, the loop posts K.sweepLog to the receiver as <prefix>-sweeplog.json
-  // before it returns, so nothing needs a reload to stop it or to keep the log.
+  // 'count' after n screens. Whichever it is, the loop posts K.sweepLog to the receiver before it
+  // returns, so nothing needs a reload to stop it or to keep the log. The file is <first capture>-sweeplog.json, such as
+  // s026-sweeplog.json for sweep(26, 25, 's'), so each batch's log has a name of its own.
   K.END_AFTER = 3;
   K.FLIP_WAIT_MS = 6000;
   K.stopSweep = () => { K.stopRequested = true; return 'stopping after the current screen'; };
+  K.capName = (prefix, i) => (prefix || 's') + String(i).padStart(3, '0');
   K.sweep = async (from, n, prefix) => {
     K.sweeping = true; K.stopRequested = false; K.sweepEnd = null; K.sweepLog = K.sweepLog || [];
     let still = 0, why = 'count';
@@ -122,7 +136,7 @@
       const t0 = Date.now();
       while (K.imgSrc() === before && Date.now() - t0 < K.FLIP_WAIT_MS) await K.sleep(150);
       await K.sleep(1300);
-      const name = (prefix || 's') + String(i).padStart(3, '0');
+      const name = K.capName(prefix, i);
       let r; try { r = await K.capture(name); } catch (e) { r = { err: String(e) }; }
       const changed = K.imgSrc() !== before;
       K.sweepLog.push({ i, name, changed, waited: Date.now() - t0, fromLabel: lb, label: r.label, toks: r.toks, nRects: r.nRects, err: r.err, vis: document.visibilityState });
@@ -135,8 +149,7 @@
     const last = K.sweepLog[K.sweepLog.length - 1];
     const end = { why, last: last ? last.name : null, label: last ? last.label : null };
     try {
-      const r = await fetch(K.RX + '/json?name=' + (prefix || 's') + '-sweeplog.json', { method: 'POST', body: JSON.stringify(K.sweepLog) });
-      end.saved = await r.text();
+      end.saved = await K.post('/json', K.capName(prefix, from) + '-sweeplog.json', JSON.stringify(K.sweepLog));
     } catch (e) { end.saveErr = String(e); }
     K.sweepEnd = end;
     K.sweeping = false;
