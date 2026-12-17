@@ -13,6 +13,9 @@ import collections, pathlib, re, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from safe_output import same_file, write_text  # noqa: E402
 
+if sys.stdout:  # it is None where a caller closed it. Every script here imports this file, so each prints this way.
+    sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
+
 HEADER = re.compile(r'^===== pdf (\d+) \| (p\. (\d+)|front \d+) =====$', re.M)
 PAGE_NUMBER = re.compile(r'\d{1,4}')
 
@@ -72,7 +75,7 @@ def run_dir(path):
         probe = probe.parent
     try:
         inside = subprocess.run(['git', '-C', str(probe), 'rev-parse', '--show-toplevel'],
-                                capture_output=True, text=True).returncode == 0
+                                capture_output=True).returncode == 0
     except FileNotFoundError:  # no git, so no repository to leak into
         inside = False
     if inside:

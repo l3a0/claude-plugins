@@ -164,7 +164,7 @@ def _recut(name, tok, scale=2.0):
             continue
         bx = (min(r['x'] for r in rs), min(r['y'] for r in rs), max(r['x'] + r['w'] for r in rs), max(r['y'] + r['h'] for r in rs))
         out_png = os.path.join(PAGES, f'recut_{name}_{tok.replace("/", "-")}_c{col}.png')
-        g = json.loads(subprocess.run([CROP, os.path.join(PAGES, name + '.png'), *[str(v) for v in bx], out_png, str(scale), '40'], capture_output=True, text=True, check=True).stdout)  # 40 px pad: less clips the first glyph of each line
+        g = json.loads(subprocess.run([CROP, os.path.join(PAGES, name + '.png'), *[str(v) for v in bx], out_png, str(scale), '40'], capture_output=True, encoding='utf-8', check=True).stdout)  # 40 px pad: less clips the first glyph of each line
         res = subprocess.run([OCR, out_png], capture_output=True, encoding='utf-8', check=True).stdout
         W, Hh = g['W'], g['H']
         for l in res.splitlines():

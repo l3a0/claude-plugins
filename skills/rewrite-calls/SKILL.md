@@ -29,7 +29,7 @@ Run the steps in this order, from the root of the repository being changed. `<th
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm --list src/app/*.py
    ```
 
-2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing, then run again without it. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was.
+2. **Rewrite them.** Run with `--check` first, which prints a diff and writes nothing. Copy the files themselves, not links to them, with their folders, to a place outside the repository, then run again without `--check`. The script works out every file's new text before writing any, so a refusal in one file leaves every file as it was. If a write itself fails, such as on a full disk or a read-only file, or a file changed after the script read it, the script exits non-zero. The files before that one stay rewritten. After any run that did not finish, fix the cause and run the same command on only the files that still match their copies, because a second run can change a rewritten file again. Where a file differs from its copy, read the difference. It was either rewritten or edited since, and a file that was only edited still needs the command.
 
    ```bash
    uv run --no-project --python '>=3.12' python <this skill>/scripts/rewrite_calls.py self._alerts.alarm '{func}(Alarm({args}))' src/app/*.py --check
@@ -95,6 +95,17 @@ Before keeping a change, the script parses the file with it and compares the par
 By default the script rewraps only a run that holds a line past the length. `--ragged` also rewraps every run of two or more lines, and `--changed-since REF` limits both to runs that touch a line changed since that commit. A run between `# fmt: off` and `# fmt: on`, and a line marked `# fmt: skip` or `noqa`, are left alone, as ruff leaves them.
 
 The line length comes from `--line-length`, or else from the config file ruff itself would pick. That is the nearest folder holding `.ruff.toml`, `ruff.toml`, or a `pyproject.toml` with a `[tool.ruff]` table, checked in that order. Its `line-length` is used, or 88, ruff's default, when it sets none. An `extend` setting is not followed, so a repository that keeps its length in an extended file passes `--line-length`. A tab counts as four columns, ruff's default indent width.
+
+## How a source file is written
+
+`rewrite_calls.py` and `reflow_strings.py` write the new text to a temporary file beside the source file, which then replaces it in one step. So a write that fails part way leaves the source file whole, with any edits not yet committed. The file keeps its mode and its line endings, and a symlink still points to the same file. A read-only file stops the run when its turn comes. Just before each write the script reads the file again, and stops if it changed since the first read, so an edit saved meanwhile is not lost. An edit saved in the instant between that read and the swap still is. One file given twice, or also through a symlink, is rewritten once.
+
+Replacing a file has four prices.
+
+1. The folder must allow new files.
+2. Another hard link to the file keeps the old text.
+3. Finder tags, other extended attributes and an access control list on the file are lost, and its owner and group become those of a new file.
+4. A run killed part way can leave a file named `<file>.<process id>.tmp` beside the source. It is safe to delete.
 
 ## What the scripts do not handle
 

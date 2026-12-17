@@ -419,7 +419,8 @@ file, without the captures.
    The extent decides whether the line stays.
 3. **Read the report, then look.** `assemble.py` lists every highlight outside ±2.
    `python3 "$SKILL/scripts/inspect_highlight.py" <loc>` prints the assembled text and writes a crop of
-   the highlight's page region per column to `pages/crop_<loc>_*.png`. Read the crop. The
+   the highlight's page region per column to `pages/crop_<loc>_*.png`. When a crop fails, the script stops and
+   names the image, because an older crop may still sit under that name. Read the crop. The
    residuals cluster into a few causes, each with a rule the assembler already tries as a
    variant: a display-equation body inside the span, a boxed-sidebar code listing, list
    markers, a dropped or duplicated line. What the variants cannot fix goes into one of three files, each saved as UTF-8:

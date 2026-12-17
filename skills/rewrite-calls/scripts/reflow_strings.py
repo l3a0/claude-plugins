@@ -27,7 +27,9 @@ Every change is checked before it is kept. The script parses the file with the
 change and compares its `ast` dump with the original's, which fails when the
 joined text of any string differs, when a split would turn one statement into
 two, or when the file stops parsing. A run that fails the check is left as it
-was and reported. So a run inside a docstring is never touched.
+was and reported. So a run inside a docstring is never touched. Each file is replaced
+in one step, so a write that fails leaves that file as it was. A file that changed
+after the script read it stops the run before that file is written.
 
 The line length comes from --line-length, or else from ruff's own choice of
 config: the nearest folder holding `.ruff.toml`, `ruff.toml`, or a
@@ -52,6 +54,12 @@ import pathlib
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
 
 LITERAL = re.compile(
     r"^(?P<ind>[ \t]*)(?P<pre>[fF]?)(?P<q>[\"'])(?P<body>(?:\\.|(?!(?P=q))[^\\\n])*)(?P=q)(?P<rest>.*)$")
@@ -187,11 +195,35 @@ def run_end(lines, i):
             return j
 
 
+def read(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def report(line):
+    """Print a line at once, so a run that is killed has named each file it wrote, except perhaps the last.
+
+    Where standard output fails, such as a closed pipe or a log on a full disk, this line and the ones after it go to
+    standard error, and nowhere when that fails too. Neither stops the run part way through the files.
+    """
+    try:
+        print(line, flush=True)
+    except OSError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, 1)
+        sys.stdout.flush()  # drops what is left of the line in the buffer, so the next print sends it whole
+        try:
+            os.dup2(2, 1)
+            print(line, flush=True)
+        except OSError:
+            os.dup2(nowhere, 1)
+
+
 def changed_lines(path, ref):
     """Return the 1-based numbers of the lines in the file on disk that differ from REF."""
     folder, name = os.path.split(os.path.abspath(path))
     done = subprocess.run(["git", "-C", folder, "diff", "-U0", "--no-color", "--end-of-options", ref, "--", name],
-                          capture_output=True, text=True)
+                          capture_output=True, encoding="utf-8", errors="replace")
     if done.returncode:
         raise ValueError(f"git diff against {ref} failed: {done.stderr.strip()}")
     numbers = set()
@@ -269,8 +301,7 @@ def main(argv=None):
             length, origin = args.line_length, "--line-length"
         else:
             length, origin = line_length_for(path)
-        with open(path, encoding="utf-8", newline="") as f:
-            text = f.read()
+        text = read(path)
         try:
             changed = changed_lines(path, args.changed_since) if args.changed_since else None
             new, skipped = reflow(text, length, args.ragged, changed)
@@ -294,9 +325,16 @@ def main(argv=None):
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
-            print(f"{path}: reflowed at {length} columns, from {origin}")
+            now = read(path)
+            if now == new:
+                report(f"{path}: already holds the new text, so it was not written again")
+                continue
+            if now != text:
+                print(f"{path}: changed after the script read it, so it and the files after it were left as they were",
+                      file=sys.stderr)
+                return 2
+            write_text(path, new)
+            report(f"{path}: reflowed at {length} columns, from {origin}")
     return 1 if args.check and any_change else 0
 
 

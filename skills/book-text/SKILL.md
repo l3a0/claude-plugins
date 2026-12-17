@@ -93,7 +93,7 @@ mkdir -p $RUN/pages && pdfimages -p -png BOOK.pdf $RUN/pages/p
 python3 $SKILL/ocr_pages.py $RUN/pages $RUN/text --jobs 8
 ```
 
-`ocr_pages.py` runs Vision on each image, several at a time, and writes `<stem>.ocr.tsv`, one recognized line per row as `y`, `x` and the text, where `y` and `x` are the line's top and left edges as fractions of the page. It compiles the Vision program that `kindle-highlights` ships, `skills/kindle-highlights/scripts/ocr.swift`, into `$RUN/bin/ocr` on first use. The script points at that file rather than copying it, so the two skills share one recognizer, and it relies on that program's output staying `y`, `x`, text. A rerun skips an image whose `.tsv` is newer than the image, so a stopped run resumes and a remade crop is read again. A `.tsv` appears only once its OCR has finished. An image whose OCR fails gets no `.tsv`, and the script exits 1. A `.tsv` whose image has gone from the folder is removed.
+`ocr_pages.py` runs Vision on each image, several at a time, and writes `<stem>.ocr.tsv`, one recognized line per row as `y`, `x` and the text, where `y` and `x` are the line's top and left edges as fractions of the page. It compiles the Vision program that `kindle-highlights` ships, `skills/kindle-highlights/scripts/ocr.swift`, into `$RUN/bin/ocr` on first use. The script points at that file rather than copying it, so the two skills share one recognizer, and it relies on that program's output staying `y`, `x`, text. A rerun skips an image whose `.tsv` is newer than the image, so a stopped run resumes and a remade crop is read again. A `.tsv` appears only once its OCR has finished. An image whose OCR or write fails gets no `.tsv`, and the script exits 1. A `.tsv` whose image has gone from the folder is removed.
 
 ### B3. Whiten the shading and split the columns
 
@@ -106,6 +106,8 @@ uv run -q --with 'pillow>=10' python $SKILL/prep.py $RUN/pages $RUN/text $RUN/cl
 1. **Whitening.** Every pixel at or above gray level 185 turns white, and darker pixels stretch to fill the range, so the shading vanishes while the text stays dark. `--threshold` sets the level. Text printed in a gray lighter than the threshold vanishes with the shading, so lower the threshold if that happens.
 2. **Splitting.** The page splits into a body crop and a margin crop, 2% of the page width left of the body column (`--gap`). The body column's left edge is the 10th percentile, by lower rank, of the x of the first pass's lines longer than 45 characters (`--percentile`, `--min-chars`), since only body text runs that long. A page with no such line keeps one whole-page body crop, and the script lists those pages. `--split FRACTION` cuts every page at one fixed fraction instead.
 3. **Padding and scaling.** Each crop gets a 64-pixel white border and is scaled up 2 times (`--border`, `--scale`). The border keeps text off the crop's edge, where the cut runs, and the scaling enlarges small type such as the margin notes.
+
+If `prep.py` exits non-zero, rerun it before the second pass, because the crops it did not reach can be from an earlier run.
 
 The hand run cut at the median x minus 3%, and a review of it on 2026-11-03 found two faults, measured on 590 pages with an ordinary layout. A page's body edge was found from its pixels and compared with each rule's cut.
 

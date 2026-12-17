@@ -6,15 +6,16 @@
 Writes OUT_DIR/<image stem>.ocr.tsv for each image, one recognized line per row as `y<TAB>x<TAB>text`. y and x are
 the line's top and left edges as fractions of the page, sorted top to bottom. An image whose .tsv exists and is
 newer than the image is skipped, so a stopped run resumes and a remade image is read again. A .tsv appears only
-once its OCR has finished, and an image whose OCR fails gets none. A .tsv whose image is no longer in IMAGE_DIR is
+once its OCR has finished, and an image whose OCR or write fails gets none. A .tsv whose image is no longer in IMAGE_DIR is
 removed, so stitch.py cannot read OCR of a crop that prep.py stopped writing. Without --ocr, the script compiles the Vision
 program the kindle-highlights skill ships, skills/kindle-highlights/scripts/ocr.swift, into OUT_DIR/../bin/ocr on
 first use. OUT_DIR must sit outside every git repository.
 """
-import argparse, concurrent.futures, os, pathlib, subprocess, sys
+import argparse, concurrent.futures, pathlib, subprocess, sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import booktext  # noqa: E402
+from safe_output import write_text  # noqa: E402
 
 OCR_SWIFT = pathlib.Path(__file__).resolve().parents[2] / 'kindle-highlights' / 'scripts' / 'ocr.swift'
 
@@ -32,13 +33,11 @@ def ocr_binary(out_dir, given):
 
 
 def run_one(binary, image, out):
-    r = subprocess.run([str(binary), str(image)], capture_output=True, text=True)
+    out.unlink(missing_ok=True)  # it is older than its image, so it must not stand in for one whose OCR or write fails
+    r = subprocess.run([str(binary), str(image)], capture_output=True, encoding='utf-8')
     if r.returncode:
-        out.unlink(missing_ok=True)  # so an older .tsv cannot stand in for the image that failed
         return f'{image.name}: {r.stderr.strip()}'
-    part = out.with_name(out.name + '.part')
-    part.write_text(r.stdout, encoding='utf-8')
-    os.replace(part, out)
+    write_text(out, r.stdout)
     return None
 
 

@@ -18,5 +18,5 @@ ctx.draw(sub, in: CGRect(x: 0, y: 0, width: ow, height: oh))
 guard let out = ctx.makeImage() else { exit(5) }
 let outRep = NSBitmapImageRep(cgImage: out)
 guard let data = outRep.representation(using: .png, properties: [:]) else { exit(3) }
-try! data.write(to: URL(fileURLWithPath: a[6]))
+try! data.write(to: URL(fileURLWithPath: a[6]), options: .atomic)  // a write that fails leaves an earlier crop whole
 print("{\"x0\":\(Int(x0)),\"y0\":\(Int(y0)),\"w\":\(Int(x1 - x0)),\"h\":\(Int(y1 - y0)),\"scale\":\(scale),\"W\":\(Int(W)),\"H\":\(Int(H))}")

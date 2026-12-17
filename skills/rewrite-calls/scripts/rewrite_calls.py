@@ -38,7 +38,10 @@ from.
 calls it rewrote in each file.
 
 The script works out every file's new text before it writes any file, and a
-refusal in one file writes none. It refuses these cases and names the call:
+refusal in one file writes none. Each file is replaced in one step, so a write that
+fails leaves that file as it was. A file that changed after the script read it stops
+the run before that file is written, and the files before it stay rewritten.
+The script refuses these cases and names the call:
 
 1. A field the call lacks, such as `{severity}` for a call with no `severity=`.
 2. A spec whose count differs from the file's matching calls.
@@ -61,10 +64,17 @@ import ast
 import difflib
 import io
 import json
+import os
 import re
 import string
 import sys
 import tokenize
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
+if sys.stdout:  # it is None where a caller closed it
+    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
 
 RESERVED = ("call", "func", "args")
 
@@ -208,6 +218,25 @@ def read(path):
         return f.read()
 
 
+def report(line):
+    """Print a line at once, so a run that is killed has named each file it wrote, except perhaps the last.
+
+    Where standard output fails, such as a closed pipe or a log on a full disk, this line and the ones after it go to
+    standard error, and nowhere when that fails too. Neither stops the run part way through the files.
+    """
+    try:
+        print(line, flush=True)
+    except OSError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, 1)
+        sys.stdout.flush()  # drops what is left of the line in the buffer, so the next print sends it whole
+        try:
+            os.dup2(2, 1)
+            print(line, flush=True)
+        except OSError:
+            os.dup2(nowhere, 1)
+
+
 def parse_failure(err):
     return (f"does not parse under Python {sys.version_info.major}.{sys.version_info.minor}: "
             f"{err.msg} on line {err.lineno}")
@@ -271,16 +300,23 @@ def main(argv=None):
     for path, text, new, changed in results:
         if new == text:
             if not args.check:
-                print(f"{path}: no calls rewritten")
+                report(f"{path}: no calls rewritten")
             continue
         any_change = True
         if args.check:
             sys.stdout.writelines(difflib.unified_diff(
                 text.splitlines(keepends=True), new.splitlines(keepends=True), path, path))
         else:
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(new)
-            print(f"{path}: {changed} calls rewritten")
+            now = read(path)
+            if now == new:
+                report(f"{path}: already holds the new text, so it was not written again")
+                continue
+            if now != text:
+                print(f"{path}: changed after the script read it, so it and the files after it were left as they were",
+                      file=sys.stderr)
+                return 2
+            write_text(path, new)
+            report(f"{path}: {changed} calls rewritten")
     return 1 if args.check and any_change else 0
 
 

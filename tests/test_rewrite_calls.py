@@ -6,7 +6,7 @@
 Each check runs a script as the skill tells a session to, then reads the file it left. The scripts need
 Python 3.12 or later, so on an older interpreter run it with `uv run --no-project --python '>=3.12' python`.
 """
-import ast, os, subprocess, sys, tempfile, textwrap
+import ast, os, stat, subprocess, sys, tempfile, textwrap
 
 if sys.version_info < (3, 12):
     print('FAIL the rewrite-calls scripts need Python 3.12 or later, and this is '
@@ -28,6 +28,49 @@ def check(name, cond):
 def run(script, *args, cwd=None):
     return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True,
                           cwd=cwd)
+
+
+# Runs a script with a limit in bytes on every file it writes, so a longer write fails part way, as on a full disk.
+# Python ignores the signal the limit sends, so the write raises OSError instead.
+SMALL_FILES = """import os, resource, runpy, sys
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+sys.argv = sys.argv[2:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+# Runs a script over two files. An edit is saved to the second file right after the first one's swap, and a kill comes
+# right before the second one's swap.
+# It also stops when another user could have read a temporary file that already holds its text.
+SECOND_SWAP = """import os, runpy, shutil, sys
+os.umask(0o022)  # so a file made without care can be read by other users, whatever this machine's own setting
+when, files, swap, swaps, copymode = sys.argv[1], sys.argv[2:4], os.replace, [], shutil.copymode
+def private(a, b):
+    if os.stat(b).st_mode & 0o077:
+        sys.exit('another user could read the text')
+    copymode(a, b)
+shutil.copymode = private
+def replace(a, b):
+    swaps.append(b)
+    if when == 'kill' and len(swaps) == 2:
+        DOES
+    swap(a, b)
+    if when == 'edit' and len(swaps) == 1:
+        DOES
+os.replace = replace
+sys.argv = sys.argv[4:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+# Makes ASCII the encoding Python prints in and reads other programs' output in. It stands in for every locale that is
+# not UTF-8, such as Latin-1, because the C locale is on every machine and stops on any character Latin-1 would garble.
+ASCII_LOCALE = dict(os.environ, LC_ALL='C', PYTHONCOERCECLOCALE='0', PYTHONUTF8='0')
+
+
+def run_in_ascii(script, *args):
+    return subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *args], capture_output=True, text=True,
+                          env=ASCII_LOCALE)
 
 
 def write(path, text):
@@ -414,6 +457,165 @@ with tempfile.TemporaryDirectory() as root:
     done = run('reflow_strings.py', deep_file, '--check')
     check('the closest config wins even when it sets no length, as in ruff', done.returncode == 0)
     os.remove(os.path.join(root, 'ruff.toml'))
+
+    # writing over the source file
+    CALLS = ''.join(f'log.warn("invented message number {n}", {n})\n' for n in range(40))
+    LONG = ''.join(f'f(\n    "invented message number {n} that runs past the length"\n)\n' for n in range(40))
+    for script, before, after, source, changed in (
+            ('rewrite_calls.py', ['log.warn', 'log.warning({args})'], [], CALLS, b'log.warning("invented message number 39"'),
+            ('reflow_strings.py', [], ['--line-length', '40'], LONG, b'    "runs past the length"')):
+        folder = os.path.join(root, script.removesuffix('.py'))
+        os.makedirs(folder)
+        file, link = os.path.join(folder, 'm.py'), os.path.join(folder, 'link.py')
+        write(file, source)
+        done = subprocess.run([sys.executable, '-c', SMALL_FILES, '300', os.path.join(SCRIPTS, script), *before, file,
+                               *after], capture_output=True, text=True)
+        check(f'{script} exits non-zero when its write fails part way', done.returncode != 0
+              and 'File too large' in done.stderr)
+        check(f'{script} keeps the source file when its write fails part way', read(file) == source)
+        check(f'{script} leaves no temporary file when its write fails', os.listdir(folder) == ['m.py'])
+
+        with open(file, 'wb') as f:
+            f.write(source.replace('\n', '\r\n').encode())
+        os.chmod(file, 0o750)
+        os.symlink('m.py', link)
+        done = run(script, *before, link, *after)
+        with open(file, 'rb') as f:
+            new = f.read()
+        check(f'{script} rewrites the file a symlink names and keeps the symlink', done.returncode == 0
+              and os.path.islink(link) and changed in new)
+        check(f"{script} keeps the source file's mode", stat.S_IMODE(os.stat(file).st_mode) == 0o750)
+        check(f"{script} keeps the source file's line endings", new.count(b'\r\n') == new.count(b'\n') >= 40)
+        os.remove(file)
+        write(file, source)
+        done = subprocess.run(['/bin/sh', '-c', 'exec "$@" >&-', 'sh', sys.executable, os.path.join(SCRIPTS, script),
+                               *before, file, *after], capture_output=True, text=True)
+        check(f'{script} rewrites a file with its standard output closed', done.returncode == 0
+              and changed in read(file).encode())
+
+        # The run stops at the second swap, once by an edit saved after the script read the file and once by a kill.
+        write(link := os.path.join(folder, 'n.py'), source)
+        for name, does in (('edit', "open(files[1], 'a').write('saved = 1\\n')"), ('kill', 'os.kill(os.getpid(), 9)')):
+            write(file, source)
+            write(link, source)
+            os.chmod(link, 0o600)
+            done = subprocess.run([sys.executable, '-c', SECOND_SWAP.replace('DOES', does), name, file, link,
+                                   os.path.join(SCRIPTS, script), *before, file, link, *after],
+                                  capture_output=True, text=True)
+            check(f'{script} lets no other user read the copy it is writing before the {name}',
+                  'another user could read' not in done.stderr)
+            check(f'{script} has printed each file it wrote before the {name}', changed in read(file).encode()
+                  and done.stdout.startswith(f'{file}: ') and link not in done.stdout)
+            if name == 'edit':
+                check(f'{script} stops on a file that changed after it was read, and keeps the change',
+                      done.returncode == 2 and read(link) == source + 'saved = 1\n' and f'{link}: changed' in done.stderr)
+            else:
+                left = [n for n in os.listdir(folder) if n.endswith('.tmp')]
+                check(f'{script} killed before a swap leaves the source whole, and a copy no other user can read',
+                      done.returncode == -9 and read(link) == source and len(left) == 1
+                      and stat.S_IMODE(os.stat(os.path.join(folder, left[0])).st_mode) == 0o600)
+                for n in left:
+                    os.remove(os.path.join(folder, n))
+        os.remove(link)
+
+        # A reader that stops reading, and one file named twice.
+        many = [os.path.join(folder, f'm{n}.py') for n in range(12)]
+        for unbuffered in ('', '1'):  # an empty value leaves Python's output buffered
+            for name in many:
+                write(name, source)
+            reader, writer = os.pipe()
+            os.close(reader)
+            done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many, *after], stdout=writer,
+                                  stderr=subprocess.PIPE, text=True, env=dict(os.environ, PYTHONUNBUFFERED=unbuffered))
+            os.close(writer)
+            check(f'{script} rewrites every file when nothing reads what it prints, and names each on standard error'
+                  + (', unbuffered' if unbuffered else ''), done.returncode == 0
+                  and all(changed in read(name).encode() for name in many)
+                  and [line.split(': ')[0] for line in done.stderr.splitlines()] == many)
+        once = read(many[0])
+        for name in many[:2]:
+            write(name, source)
+        os.symlink('m0.py', link)
+        done = run(script, *before, many[0], link, many[0], many[1], *after)
+        check(f'{script} rewrites a file named twice once, and the files after it', done.returncode == 0
+              and read(many[0]) == read(many[1]) == once and done.stdout.count('already holds the new text') == 2)
+        for name in many[:3]:
+            write(name, source)
+        log = os.path.join(folder, 'log')
+        write(log, 'x' * 100_000)
+        with open(log, 'r+') as f:
+            f.seek(0, os.SEEK_END)
+            done = subprocess.run([sys.executable, '-c', SMALL_FILES, '100000', os.path.join(SCRIPTS, script), *before,
+                                   *many[:3], *after], stdout=f, stderr=subprocess.PIPE, text=True)
+        check(f'{script} rewrites every file when its log cannot grow, and names each on standard error',
+              done.returncode == 0 and all(read(name) == once for name in many[:3])
+              and [line.split(': ')[0] for line in done.stderr.splitlines()] == many[:3])
+        for name in many[:3]:
+            write(name, source)
+        reader, writer = os.pipe()
+        os.close(reader)
+        done = subprocess.run([sys.executable, os.path.join(SCRIPTS, script), *before, *many[:3], *after], stdout=writer,
+                              stderr=writer)
+        os.close(writer)
+        check(f'{script} rewrites every file when nothing reads its errors either', done.returncode == 0
+              and all(read(name) == once for name in many[:3]))
+        os.remove(file)
+        write(file, source)
+        os.chmod(file, 0o440)
+        if os.access(file, os.W_OK):
+            print(f'skip {script} on a read-only file: this user may write to any file')
+        else:
+            done = run(script, *before, file, *after)
+            check(f'{script} refuses a read-only source file', done.returncode != 0 and read(file) == source)
+
+    idle = os.path.join(root, 'idle.py')
+    write(idle, 'x = 1\n')
+    write(path, 'f(1)\n')
+    reader, writer = os.pipe()
+    os.close(reader)
+    done = subprocess.run([sys.executable, os.path.join(SCRIPTS, 'rewrite_calls.py'), 'f', 'g({args})', idle, path],
+                          stdout=writer, stderr=subprocess.DEVNULL, env=dict(os.environ, PYTHONUNBUFFERED='1'))
+    os.close(writer)
+    check('a file with no call does not stop a run that nothing reads', done.returncode == 0 and read(path) == 'g(1)\n')
+
+    # a machine whose text encoding is not UTF-8
+    write(path, 'f("caf\u00e9 \u2019 one two three four five six")\n')
+    done = run_in_ascii('rewrite_calls.py', 'f', '--list', path)
+    check('--list prints a character the terminal lacks as an escape', done.returncode == 0
+          and 'caf\\xe9 \\u2019' in done.stdout)
+    done = run_in_ascii('rewrite_calls.py', 'f', 'g({args})', path, '--check')
+    check('rewrite --check prints a character the terminal lacks as an escape', done.returncode == 1
+          and '+g("caf\\xe9 \\u2019' in done.stdout)
+    write(path, 'f(\n    "caf\u00e9 \u2019 one two three four five six seven"\n)\n')
+    done = run_in_ascii('reflow_strings.py', path, '--line-length', '40', '--check')
+    check('reflow --check prints a character the terminal lacks as an escape', done.returncode == 1
+          and '+    "caf\\xe9 \\u2019' in done.stdout)
+    repo = os.path.join(root, 'utf8')
+    os.makedirs(repo)
+    git = lambda *args: subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args],
+                                       check=True, capture_output=True)
+    git('init', '-q')
+    file = os.path.join(repo, 'm.py')
+    write(file, 'f("caf\u00e9 \u2019")\n')
+    git('add', '.')
+    git('commit', '-qm', 'x')
+    done = run_in_ascii('check_strings.py', file)
+    check("check_strings reads git's copy as UTF-8", done.returncode == 0 and 'every string unchanged' in done.stdout)
+    write(file, 'f("na\u00efve \u2019")\n')
+    done = run_in_ascii('check_strings.py', file)
+    check('check_strings prints a character the terminal lacks as an escape', done.returncode == 1
+          and 'caf\\xe9' in done.stdout and 'na\\xefve' in done.stdout)
+    write(file, 'f(\n    "caf\u00e9 one two three four five six seven"\n)\n')
+    done = run_in_ascii('reflow_strings.py', file, '--line-length', '40', '--changed-since', 'HEAD')
+    check('--changed-since reads a diff that holds a character outside ASCII', done.returncode == 0
+          and 'reflowed' in done.stdout)
+    with open(file, 'wb') as f:
+        f.write('f("caf\u00e9")\n'.encode('latin-1'))
+    git('commit', '-qam', 'y')
+    write(file, 'f(\n    "caf\u00e9 one two three four five six seven"\n)\n')
+    done = run('reflow_strings.py', file, '--line-length', '40', '--changed-since', 'HEAD')
+    check('--changed-since reads a diff whose older lines are not UTF-8', done.returncode == 0
+          and 'reflowed' in done.stdout)
 
     write(path, 'f(\n')
     done = run('reflow_strings.py', path)
