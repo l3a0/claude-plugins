@@ -411,7 +411,7 @@ file, without the captures.
    the highlight's page region per column to `pages/crop_<loc>_*.png`. Read the crop. The
    residuals cluster into a few causes, each with a rule the assembler already tries as a
    variant: a display-equation body inside the span, a boxed-sidebar code listing, list
-   markers, a dropped or duplicated line. What the variants cannot fix goes into one of three files:
+   markers, a dropped or duplicated line. What the variants cannot fix goes into one of three files, each saved as UTF-8:
 
    - `fixes.json` holds a systematic slip such as `Eigure` → `Figure`, verified on a crop.
    - `loc_fixes.json` holds regex fixes that apply to one location.
