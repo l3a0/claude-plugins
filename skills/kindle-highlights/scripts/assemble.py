@@ -18,7 +18,10 @@ non-dictionary words. For a TRUNCATED highlight the notebook prefix is aligned (
 garbled drop-cap opener costs nothing) and only the completion after it is emitted.
 """
 import glob, itertools, json, os, re, sys, difflib
-from cutter import cut, recut, PAGES
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cutter import cut, recut, PAGES  # noqa: E402
+from safe_output import write_text  # noqa: E402
 
 RUN_DIR = os.getcwd()
 A = json.load(open(os.path.join(RUN_DIR, 'aligned.json')))
@@ -261,7 +264,7 @@ def main(write=False):
         completions[str(h['loc'])] = text
         report.append((h['loc'], tok, 'hidden' if h['hidden'] else 'trunc', resid, len(parts), text[:60]))
     if write:
-        json.dump(completions, open(os.path.join(RUN_DIR, 'completions.json'), 'w'), indent=1, ensure_ascii=False)
+        write_text(os.path.join(RUN_DIR, 'completions.json'), json.dumps(completions, indent=1, ensure_ascii=False))
     n_ok = sum(1 for r in report if r[3] is not None and abs(r[3]) <= 2)
     n_bad = [r for r in report if r[3] is None or abs(r[3]) > 2]
     print(f"captures={len(names)} blocked={len(report)} within±2={n_ok} needs-attention={len(n_bad)}")

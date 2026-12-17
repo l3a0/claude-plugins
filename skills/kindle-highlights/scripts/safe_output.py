@@ -1,7 +1,7 @@
 """Write an output file without losing an input or an earlier output.
 
-The `kindle-highlights` and `book-to-rules` skills each keep a copy of this file, because a skill's scripts run from
-its own folder. `tests/test_book_to_rules.py` fails when the two copies differ.
+Each skill whose scripts import this file keeps a copy of it, because a skill's scripts run from its own folder.
+`tests/test_book_to_rules.py` fails when two copies differ.
 """
 import errno
 import os

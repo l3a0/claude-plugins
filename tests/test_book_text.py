@@ -173,6 +173,69 @@ with tempfile.TemporaryDirectory() as tmp:
         check('text_layer stops when no page carries a number', code not in (0, None))
 
 
+# --- a write that fails --------------------------------------------------------------------------------------------
+
+# Runs a script with a limit in bytes on every file it writes, so a longer write fails part way. Python ignores the
+# signal the limit sends, so the write raises OSError instead. The word "part" sets the limit at the first part, which
+# is never larger than book_pages.txt, so no limit on the whole run fails a part alone.
+SMALL_FILES = f"""import resource, runpy, sys
+sys.path.insert(0, {str(SCRIPTS)!r})
+import booktext
+limit, when = int(sys.argv[1]), sys.argv[2]
+set_limit = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+printed_page = booktext.printed_page
+def at_the_first_part(block):
+    set_limit()
+    return printed_page(block)
+if when == 'part':
+    booktext.printed_page = at_the_first_part
+else:
+    set_limit()
+sys.argv = sys.argv[3:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+def check_failed_write(script, args, run_dir, changed, limit, when='run'):
+    """Run script over earlier outputs with a write that fails part way. Only the outputs in changed may differ."""
+    files = lambda: {p.relative_to(run_dir).as_posix(): p.read_bytes() for p in run_dir.rglob('*') if p.is_file()}
+    before = files()
+    r = subprocess.run([sys.executable, '-I', '-c', SMALL_FILES, str(limit), when, str(SCRIPTS / script),
+                        *map(str, args)], capture_output=True, text=True)
+    after = files()
+    what = 'a part' if when == 'part' else 'the first output'
+    check(f'{script} exits non-zero when the write of {what} fails part way',
+          r.returncode != 0 and 'File too large' in r.stderr)
+    check(f'{script} keeps every earlier output that write had not replaced, and leaves no temporary file',
+          after.keys() == before.keys() and {k for k in before if after[k] != before[k]} == changed)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = pathlib.Path(tmp)
+    (tmp / 'pages').mkdir()
+    (tmp / 'ocr').mkdir()
+    for n in (1, 2):
+        (tmp / 'pages' / f'p-{n:03d}-000.png').write_bytes(b'')
+        (tmp / 'ocr' / f'p-{n:03d}-000_body.ocr.tsv').write_text(f'0.1\t0.3\tInvented text of page {n}.\n')
+    args = [str(tmp / 'pages'), str(tmp / 'ocr'), str(tmp / 'run'), '--offset', '0']
+    code, _ = run(stitch.main, args + ['--part', 'all:1-2', '--part', 'old:1-1'])
+    check('stitch writes the outputs the next checks try to replace', code == 0)
+    for name in ('book_pages.txt', 'parts/all.txt', 'parts/old.txt'):
+        (tmp / 'run' / name).write_text('an earlier run ' * 20)
+    check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', set(), 50)
+    check_failed_write('stitch.py', args + ['--part', 'all:1-2'], tmp / 'run', {'book_pages.txt'}, 50, 'part')
+    code, _ = run(stitch.main, args + ['--part', 'ALL:1-2'])
+    names = [p.name for p in (tmp / 'run' / 'parts').iterdir()]
+    check('a rerun keeps a part whose name changed only in case, and removes the rest', code == 0
+          and [n.lower() for n in names] == ['all.txt'] and 'page 2' in (tmp / 'run' / 'parts' / names[0]).read_text())
+    if shutil.which('pdftotext'):
+        write_pdf(tmp / 'book.pdf', [['1', 'Invented text. ' * 5]])
+        (tmp / 'run' / 'book.txt').write_text('an earlier run ' * 20)
+        check_failed_write('text_layer.py', [tmp / 'book.pdf', tmp / 'run'], tmp / 'run', set(), 50)
+    else:
+        skip('a failed write of book.txt', 'pdftotext is not installed')
+
+
 # --- the citation checker ------------------------------------------------------------------------------------------
 
 with tempfile.TemporaryDirectory() as tmp:

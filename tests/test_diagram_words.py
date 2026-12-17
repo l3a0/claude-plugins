@@ -797,6 +797,17 @@ with tempfile.TemporaryDirectory() as root:
     os.remove(os.path.join(repo, '.gitignore'))
     open(page, 'w').close()
     check('page writes over an empty file', run('page', repo, page)[0] == 0)
+    # A limit on every file the script writes makes the write fail part way, as a full disk would. Python ignores the
+    # signal the limit sends, so the write raises OSError instead.
+    small = ("import resource, runpy, sys\nresource.setrlimit(resource.RLIMIT_FSIZE, (300, 300))\n"
+             "sys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n")
+    with open(page) as f:
+        earlier = f.read()
+    failed = subprocess.run([sys.executable, '-I', '-c', small, SCRIPT, 'page', repo, page], capture_output=True, text=True)
+    check('page exits non-zero when its write fails', failed.returncode != 0 and 'File too large' in failed.stderr)
+    with open(page) as f:
+        check('page keeps the earlier page when its write fails', f.read() == earlier)
+    check('page leaves no temporary file when its write fails', os.listdir(folder) == [os.path.basename(page)])
     code, out = run('page', setup(root, 'empty', 'no diagrams\n'), page)
     check('page with no block stops', code == 2 and 'no Mermaid block' in out)
 

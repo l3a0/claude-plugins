@@ -15,6 +15,9 @@ recovers both. Both binaries are compiled on first use from the .swift sources n
 """
 import json, os, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 RUN_DIR = os.getcwd()
 PAGES = os.path.join(RUN_DIR, 'pages')
@@ -45,10 +48,9 @@ CROP = ensure_bin('crop')
 def ocr(name):
     out = os.path.join(PAGES, name + '.ocr.jsonl')
     if not os.path.exists(out):
-        tmp = out + '.tmp'
-        with open(tmp, 'w') as f:
-            subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=f, check=True)
-        os.replace(tmp, out)
+        # The OCR program exits 0 even when its own write fails, so its rows come through a pipe and Python writes them.
+        write_text(out, subprocess.run([OCR, os.path.join(PAGES, name + '.png')], stdout=subprocess.PIPE,
+                                       encoding='utf-8', check=True).stdout)
     return [json.loads(l) for l in open(out) if l.strip()]
 
 def assign(lines, rects):
@@ -124,7 +126,7 @@ def cut(name, verbose=False):
     lines = ocr(name)
     rects = [r for r in meta['rects'] if r['hcss'] <= MAX_RECT_H_CSS]
     out = assign(lines, rects)
-    json.dump(out, open(os.path.join(PAGES, name + '.cut.json'), 'w'), indent=1, ensure_ascii=False)
+    write_text(os.path.join(PAGES, name + '.cut.json'), json.dumps(out, indent=1, ensure_ascii=False))
     if verbose:
         for tok, v in sorted(out.items(), key=lambda kv: int(kv[0].split('/')[0])):
             print(tok, 'rects', v['nrects'], 'words', v['nwords'], 'lines', len(v['lines']))
@@ -139,7 +141,7 @@ def recut(name, tok, scale=2.0):
     if os.path.exists(cache):
         return json.load(open(cache))
     r = _recut(name, tok, scale)
-    json.dump(r, open(cache, 'w'), ensure_ascii=False)
+    write_text(cache, json.dumps(r, ensure_ascii=False))
     return r
 
 def _recut(name, tok, scale=2.0):

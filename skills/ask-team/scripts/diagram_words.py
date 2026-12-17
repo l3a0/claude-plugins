@@ -97,6 +97,9 @@ import secrets
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from safe_output import write_text  # noqa: E402
+
 MERMAID = "12.2.0"
 MERMAID_SHA384 = "sha384-8xUhuLNMjW/cI2Dacg3DR4WliYznvIg0LVG1stctThKD/YVrJFI9TNCFxft5NYgp"
 CDN = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID}/dist/mermaid.min.js"
@@ -640,16 +643,13 @@ def page(args):
     if not blocks:
         print("no Mermaid block in those files", file=sys.stderr)
         return 2
-    with open(args.out, "w", encoding="utf-8") as handle:
-        handle.write(
-            PAGE
-            % {
-                "nonce": secrets.token_hex(16),
-                "url": CDN,
-                "integrity": MERMAID_SHA384,
-                "blocks": json.dumps(blocks).replace("<", "\\u003c"),
-            }
-        )
+    values = {
+        "nonce": secrets.token_hex(16),
+        "url": CDN,
+        "integrity": MERMAID_SHA384,
+        "blocks": json.dumps(blocks).replace("<", "\\u003c"),
+    }
+    write_text(args.out, PAGE % values)
     print(f"wrote {len(blocks)} blocks to {args.out}, for Mermaid {MERMAID}")
     print("faults:", *(found or ["none"]), sep="\n  ")
     return 0
