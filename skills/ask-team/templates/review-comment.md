@@ -37,7 +37,7 @@ Round <N>, of `<anchor sha>`<, run together with the review of <companion links>
 
 ### Checks
 
-<CI's checks on the head the comment names, `<head sha>`, which is the fix commit unless a merge of the base sits on top of it, with each one's conclusion, as `gh pr checks` names them, such as "`test` and `scan` passed", counting each one that runs on both `push` and `pull_request` twice, and the cause its log gives for any that failed. Then the checks CI cannot see that the session ran before pushing, and what each printed: the tests the fix added or edited, the head whose settled CI result the session read before the push, with that result, and where the fix changed a file step 5's item 4 names, each test file that item names, `removed_text.py`, `removed_tests.py`, and for a merge, the read of its diff against each parent.>
+<CI's checks on the head the comment names, `<head sha>`, which is the fix commit unless a merge of the base sits on top of it, with each one's conclusion, as `gh pr checks` names them, such as "`test` and `scan` passed", counting each one that runs on both `push` and `pull_request` twice, and the cause its log gives for any that failed. Then the checks CI cannot see that the session ran before pushing, and what each printed: the tests the fix added or edited, the head whose settled CI result the session read before the push, with that result, and where the fix changed any file outside the tests it adds or edits, each test file the search in step 5's item 4 lists and each test file that imports a helper it lists, `removed_text.py`, `removed_tests.py`, and for a merge, the read of its diff against each parent.>
 
 ### Yield per lens
 
