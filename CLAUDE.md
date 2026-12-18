@@ -252,6 +252,12 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. Step B5 of `skills/book-text/SKILL.md`, in the paragraph that starts "Each page block holds the body lines". It tells the reader to delete the old crops and `.tsv` files before cutting the pages into another folder, so it changes with the recovery step.
 
   `tests/test_book_text.py` holds each of these stops and the wording of the shared recovery step. No test holds the three places together, so that check is by hand.
+- **The rule that a review round reads CI's settled result before every push, and runs no local suite,** is stated in three places. So a change to which checks a session still runs before a push, to which head's result it reads, to what it does when that result is red, or to what the round's comment records about it is checked against all three. The owner ruled "just use ci" on 2026-11-30, [PR #212](https://github.com/l3a0/claude-plugins/pull/212) wrote the rule, and the owner asked for this entry on 2026-12-18.
+  1. Item 4 of step 5 in `skills/ask-team/review-round.md`, the paragraph that starts "Run only what CI cannot see".
+  2. The push step, item 4 of `## A round after a merge of the base` in the same file, which points at item 4 of step 5.
+  3. The `### Checks` placeholder in `skills/ask-team/templates/review-comment.md`, which names the head whose settled CI result the session read before the push.
+
+  No test holds the three together, so the check is by hand. `skills/ask-team/SKILL.md`, [README.md](README.md) and `skills/ask-team/templates/review-brief.md` say nothing about reading CI before a push, so a change to the rule leaves them alone.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
