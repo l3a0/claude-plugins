@@ -6,8 +6,9 @@
 The transcripts are invented, so the test needs no session history and runs on
 the Linux CI runner. Prices are written out here rather than read from the
 script, so a typo in its PRICES table fails a test. They are the list prices
-per million tokens that the script cites, from the claude-api skill's model
-table cached 2026-10-06. Change both together when a price changes.
+per million tokens that the script cites, from
+https://platform.claude.com/docs/en/about-claude/pricing as read on 2026-12-23.
+Change both together when a price changes.
 """
 
 import json
@@ -346,21 +347,52 @@ class AgentCost(unittest.TestCase):
     def test_every_listed_price(self):
         # input, 5-minute write, 1-hour write, cache read, output
         prices = {
+            "claude-opus-5-6": (4.00, 5.00, 8.00, 0.20, 20.00),
             "claude-opus-5-5": (4.00, 5.00, 8.00, 0.20, 20.00),
-            "claude-sonnet-5-5": (2.00, 2.50, 4.00, 0.20, 10.00),
+            "claude-sonnet-5-6": (2.00, 2.50, 4.00, 0.10, 10.00),
+            "claude-sonnet-5-5": (2.00, 2.50, 4.00, 0.10, 10.00),
+            "claude-fable-5-2": (8.00, 10.00, 16.00, 0.20, 40.00),
             "claude-fable-5-1": (10.00, 12.50, 20.00, 0.25, 50.00),
+            # Each message below is one long prompt, so these are the rates over 100,000 tokens.
+            "claude-haiku-5-5": (0.50, 0.625, 1.00, 0.05, 2.50),
         }
-        usage = {"input_tokens": MILLION, "cache_read_input_tokens": MILLION,
-                 "output_tokens": MILLION, "cache_creation": {
-                     "ephemeral_5m_input_tokens": MILLION,
-                     "ephemeral_1h_input_tokens": MILLION}}
-        out = self.price_one([record(f"m-{model}", usage, model=model)
-                              for model in prices])
+        # One kind of token at a time, so two swapped rates fail rather than cancel out in a sum.
+        kinds = [{"input_tokens": 100 * MILLION},
+                 {"cache_creation": {"ephemeral_5m_input_tokens": 100 * MILLION}},
+                 {"cache_creation": {"ephemeral_1h_input_tokens": 100 * MILLION}},
+                 {"cache_read_input_tokens": 100 * MILLION}]
         for model, rates in prices.items():
-            self.assertTrue(self.model_line(out, model).endswith(
-                f", ${sum(rates):,.2f}"), model)
-        self.assertEqual(self.totals(out),
-                         [f"${sum(sum(r) for r in prices.values()):,.2f}"])
+            for kind, rate in zip(kinds, rates):
+                out = self.price_one([record("m", kind, model=model)])
+                self.assertEqual(self.totals(out), [f"${100 * rate:,.2f}"], (model, kind))
+                self.assertNotIn("unpriced", out)
+            # Output rides on a prompt of 100,001 input tokens, which Haiku 5.5 needs to charge its long rates.
+            out = self.price_one([record("m", {"input_tokens": 100_001, "output_tokens": 100 * MILLION},
+                                         model=model)])
+            self.assertEqual(self.totals(out), [f"${100 * rates[4] + rates[0] * 0.100001:,.2f}"], model)
+
+    def test_haiku_prices_each_request_by_its_own_prompt(self):
+        # A thousand requests make a short prompt's price large enough to read in cents.
+        def total(usage):
+            return self.totals(self.price_one([record(f"m{i}", usage, model="claude-haiku-5-5")
+                                               for i in range(1000)]))
+
+        def prompt(tokens, output=0):
+            return {"input_tokens": tokens - 90_000, "cache_read_input_tokens": 50_000, "output_tokens": output,
+                    "cache_creation": {"ephemeral_5m_input_tokens": 20_000, "ephemeral_1h_input_tokens": 20_000}}
+        # At 100,000 tokens: 10M input at 0.10, 20M writes at 0.125, 20M at 0.20, 50M reads at 0.01.
+        self.assertEqual(total(prompt(100_000)), ["$8.00"])
+        # One token more, and every rate is five times that.
+        self.assertEqual(total(prompt(100_001)), ["$40.00"])
+        # Output does not count toward the prompt, and follows the prompt's rate: 200M at 0.50, then 2.50.
+        self.assertEqual(total(prompt(100_000, 200_000)), ["$108.00"])
+        self.assertEqual(total(prompt(100_001, 200_000)), ["$540.00"])
+
+    def test_haiku_mixes_short_and_long_prompts_in_one_transcript(self):
+        out = self.price_one([record("long", {"input_tokens": 2 * MILLION}, model="claude-haiku-5-5")]
+                             + [record(f"s{i}", {"input_tokens": 100_000}, model="claude-haiku-5-5")
+                                for i in range(100)])
+        self.assertEqual(self.totals(out), ["$2.00"])  # 2M at 0.50 and 10M at 0.10
 
     def test_unpriced_model_is_flagged_not_dropped(self):
         out = self.price_one([message("m", MILLION),

@@ -270,10 +270,34 @@ Write amounts as "5.29 US dollars" here. Reports to the owner are not affected.
 
 ## Keep the prices current
 
-`PRICES` in `scripts/agent-cost.py` holds Anthropic's first-party list prices from the
-`claude-api` skill's model table, cached 2026-10-06. A model the table lacks is
-reported in tokens and flagged as unpriced, so the total never silently drops
-it. When that flag appears, or a new model ships, load the `claude-api` skill.
-Never take prices from memory. Add the row with its cache-write and cache-read
-rates, because the cache-read ratio differs by model: 0.05 times input on Opus
-5.5, 0.1 on Sonnet 5.5, and 0.025 on Fable 5.1.
+`PRICES` in `scripts/agent-cost.py` holds Anthropic's first-party list prices from
+[the published pricing page](https://platform.claude.com/docs/en/about-claude/pricing),
+read on 2026-12-23. A model the table lacks is reported in tokens and flagged as
+unpriced. The total then counts its tokens, leaves its dollars out and names it,
+so that total is too low until the model has a row.
+
+When that flag appears, or a new model ships, never take a price from memory.
+
+1. Load the `claude-api` skill, and read the pricing page it links. The skill's
+   own table is a cached copy, and on 2026-12-23 it lacked Opus 5.6 and Sonnet
+   5.6. Where the two differ, the page wins.
+2. Add the row with all five rates: input, 5-minute cache write, 1-hour cache
+   write, cache read and output. The cache-read ratio differs by model, as the
+   table below shows, so never work a rate out from another model's.
+3. Check whether the page prices the model by prompt length. Haiku 5.5 charges
+   five times as much for every kind of token in a request whose prompt, cache
+   reads and writes included, is over 100,000 tokens. `LONG_PROMPT_PRICES` holds
+   that limit and those rates, and the script prices each request by its own
+   prompt.
+4. Check the rows already there against the page. On 2026-12-23 Sonnet 5.5's
+   cache read stood at twice the published rate.
+5. Change the same prices in `tests/test_agent_cost.py`, which writes them out
+   again so that a typo in the script fails.
+
+**Table:** What a cache read costs, as a share of the input price.
+
+| Models | Cache read |
+| --- | --- |
+| Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5 | 0.05 times input |
+| Fable 5.2, Fable 5.1 | 0.025 times input |
+| Haiku 5.5 | 0.1 times input |

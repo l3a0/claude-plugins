@@ -55,10 +55,15 @@ The figure an Agent completion notice reports as subagent_tokens is the size
 of the agent's context at its last turn, not its spend. Do not quote it as a
 cost.
 
-Prices are Anthropic first-party list prices per million tokens, from the
-claude-api skill's model table cached 2026-10-06. They are list prices: on a
-subscription plan the bill does not change per token, and the figure measures
-usage instead. A model missing from PRICES is reported in tokens and flagged.
+Prices are Anthropic first-party list prices per million tokens, from
+https://platform.claude.com/docs/en/about-claude/pricing as read on 2026-12-23.
+They are list prices: on a subscription plan the bill does not change per
+token, and the figure measures usage instead. A cache read costs 0.05 times
+input on Opus 5.6, Opus 5.5, Sonnet 5.6 and Sonnet 5.5, 0.025 on Fable 5.2 and
+Fable 5.1, and 0.1 on Haiku 5.5. Haiku 5.5 charges five times as much for every
+kind of token in a request whose prompt, cache reads and writes included, is
+over 100,000 tokens, so each of its messages is priced by its own prompt. A
+model missing from PRICES is reported in tokens and flagged.
 """
 
 import argparse
@@ -74,9 +79,18 @@ if sys.stdout:  # it is None where a caller closed it
 
 # input, 5-minute cache write, 1-hour cache write, cache read, output
 PRICES = {
+    "claude-opus-5-6": (4.00, 5.00, 8.00, 0.20, 20.00),
     "claude-opus-5-5": (4.00, 5.00, 8.00, 0.20, 20.00),
-    "claude-sonnet-5-5": (2.00, 2.50, 4.00, 0.20, 10.00),
+    "claude-sonnet-5-6": (2.00, 2.50, 4.00, 0.10, 10.00),
+    "claude-sonnet-5-5": (2.00, 2.50, 4.00, 0.10, 10.00),
+    "claude-fable-5-2": (8.00, 10.00, 16.00, 0.20, 40.00),
     "claude-fable-5-1": (10.00, 12.50, 20.00, 0.25, 50.00),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50),
+}
+# A model that charges more for a long prompt: the most prompt tokens a request
+# holds at the prices above, and the prices of a request that holds more.
+LONG_PROMPT_PRICES = {
+    "claude-haiku-5-5": (100_000, (0.50, 0.625, 1.00, 0.05, 2.50)),
 }
 FIELDS = ("input", "write_5m", "write_1h", "read", "output")
 
@@ -132,6 +146,17 @@ def split(u, visible_output):
         u.get("cache_read_input_tokens") or 0,
         max(u.get("output_tokens") or 0, visible_output),
     )
+
+
+def message_dollars(model, counts):
+    """What one message cost, or None when its model has no price."""
+    price = PRICES.get(model)
+    if price is None:
+        return None
+    limit, long_price = LONG_PROMPT_PRICES.get(model, (None, None))
+    if limit is not None and sum(counts[:-1]) > limit:  # every kind but output
+        price = long_price
+    return sum(n * p for n, p in zip(counts, price)) / 1e6
 
 
 def fail(message):
@@ -263,22 +288,23 @@ def report(paths):
     """Print one line per model and a total; return (tokens, dollars, unpriced)."""
     totals = defaultdict(lambda: [0] * len(FIELDS))
     turns = defaultdict(int)
+    spent = defaultdict(float)
     for model, u, visible_output in last_usage_per_message(paths).values():
         turns[model] += 1
-        for i, n in enumerate(split(u, visible_output)):
+        message_counts = split(u, visible_output)
+        for i, n in enumerate(message_counts):
             totals[model][i] += n
+        spent[model] += message_dollars(model, message_counts) or 0
 
     grand_tokens, grand_dollars, unpriced = 0, 0.0, []
     for model, counts in sorted(totals.items(), key=lambda kv: str(kv[0])):
         tokens = sum(counts)
         grand_tokens += tokens
-        price = PRICES.get(model)
         line = f"{model}: {turns[model]} turns, {tokens:,} tokens"
         line += " (" + ", ".join(f"{k} {n:,}" for k, n in zip(FIELDS, counts)) + ")"
-        if price:
-            dollars = sum(n * p for n, p in zip(counts, price)) / 1e6
-            grand_dollars += dollars
-            line += f", ${dollars:,.2f}"
+        if model in PRICES:
+            grand_dollars += spent[model]
+            line += f", ${spent[model]:,.2f}"
         else:
             unpriced.append(str(model))
             line += ", unpriced"
