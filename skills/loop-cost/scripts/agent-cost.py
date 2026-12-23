@@ -58,12 +58,9 @@ cost.
 Prices are Anthropic first-party list prices per million tokens, from
 https://platform.claude.com/docs/en/about-claude/pricing as read on 2026-12-23.
 They are list prices: on a subscription plan the bill does not change per
-token, and the figure measures usage instead. A cache read costs 0.05 times
-input on Opus 5.6, Opus 5.5, Sonnet 5.6 and Sonnet 5.5, 0.025 on Fable 5.2 and
-Fable 5.1, and 0.1 on Haiku 5.5. Haiku 5.5 charges five times as much for every
-kind of token in a request whose prompt, cache reads and writes included, is
-over 100,000 tokens, so each of its messages is priced by its own prompt. A
-model missing from PRICES is reported in tokens and flagged.
+token, and the figure measures usage instead. Haiku 5.5 charges more once a
+request's prompt is over 100,000 tokens, so each message is priced by its own
+prompt. A model missing from PRICES is reported in tokens and flagged.
 """
 
 import argparse

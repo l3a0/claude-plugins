@@ -250,7 +250,9 @@ given. Otherwise it stays a proposal for the owner.
    the visible content at four characters a token. Thinking the API omitted
    never reaches the transcript and is not counted. So say "at least".
 2. **Dollars are list prices, not a bill.** On a subscription plan nothing is
-   charged per token, and the figure measures usage instead.
+   charged per token, and the figure measures usage instead. The prices assume standard
+   speed and global routing. The pricing page charges twice as much for fast mode
+   and 1.1 times as much for US-only inference, and the script reads neither.
 3. **`subagent_tokens` in a completion notice is not a cost.** It is the size
    of the agent's context at its last turn. Never quote it as what the agent
    spent.
@@ -274,13 +276,15 @@ Write amounts as "5.29 US dollars" here. Reports to the owner are not affected.
 [the published pricing page](https://platform.claude.com/docs/en/about-claude/pricing),
 read on 2026-12-23. A model the table lacks is reported in tokens and flagged as
 unpriced. The total then counts its tokens, leaves its dollars out and names it,
-so that total is too low until the model has a row.
+so that total is too low until the model has a row. The name `<synthetic>` is the
+exception. It marks messages Claude Code writes itself, which cost nothing, so it
+needs no row and leaves the total right.
 
 When that flag appears, or a new model ships, never take a price from memory.
 
 1. Load the `claude-api` skill, and read the pricing page it links. The skill's
-   own table is a cached copy, and on 2026-12-23 it lacked Opus 5.6 and Sonnet
-   5.6. Where the two differ, the page wins.
+   own table is a cached copy, and the copy cached on 2026-11-03 lacked Opus 5.6
+   and Sonnet 5.6. Where the two differ, the page wins.
 2. Add the row with all five rates: input, 5-minute cache write, 1-hour cache
    write, cache read and output. The cache-read ratio differs by model, as the
    table below shows, so never work a rate out from another model's.
@@ -292,7 +296,9 @@ When that flag appears, or a new model ships, never take a price from memory.
 4. Check the rows already there against the page. On 2026-12-23 Sonnet 5.5's
    cache read stood at twice the published rate.
 5. Change the same prices in `tests/test_agent_cost.py`, which writes them out
-   again so that a typo in the script fails.
+   again so that a typo in the script fails. Then update the table below, and
+   the date the page was read, which this section, the script's docstring and
+   the test's docstring each give.
 
 **Table:** What a cache read costs, as a share of the input price.
 

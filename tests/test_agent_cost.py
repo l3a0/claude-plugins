@@ -371,6 +371,32 @@ class AgentCost(unittest.TestCase):
                                          model=model)])
             self.assertEqual(self.totals(out), [f"${100 * rates[4] + rates[0] * 0.100001:,.2f}"], model)
 
+    def test_total_adds_every_priced_model_and_names_every_unpriced_one(self):
+        out = self.price_one([record(f"m-{model}", {"input_tokens": MILLION}, model=model) for model in
+                              ("claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5", "claude-new-9")])
+        self.assertTrue(self.model_line(out, "claude-opus-5-6").endswith(", $4.00"), out)
+        self.assertTrue(self.model_line(out, "claude-sonnet-5-6").endswith(", $2.00"), out)
+        self.assertTrue(self.model_line(out, "claude-opus-5").endswith(", unpriced"), out)
+        self.assertTrue(self.model_line(out, "claude-new-9").endswith(", unpriced"), out)
+        self.assertEqual(self.totals(out), ["$6.00"])
+        self.assertIn("excludes unpriced: claude-new-9, claude-opus-5\n", out)
+
+    def test_output_counted_from_visible_content_is_priced(self):
+        # 400,000 characters of text is 100,000 tokens at four characters each, though the record says 1.
+        content = [{"type": "text", "text": "x" * 400_000}]
+        out = self.price_one([record("m", {"output_tokens": 1}, content=content)])
+        self.assertEqual(self.totals(out), ["$2.00"])
+
+    def test_haiku_charges_each_kind_of_token_its_short_rate(self):
+        # A thousand requests of 80,000 tokens, each prompt one kind of token.
+        for usage, dollars in (({"input_tokens": 80_000}, "$8.00"),
+                               ({"cache_creation": {"ephemeral_5m_input_tokens": 80_000}}, "$10.00"),
+                               ({"cache_creation": {"ephemeral_1h_input_tokens": 80_000}}, "$16.00"),
+                               ({"cache_read_input_tokens": 80_000}, "$0.80"),
+                               ({"output_tokens": 80_000}, "$40.00")):
+            out = self.price_one([record(f"m{i}", usage, model="claude-haiku-5-5") for i in range(1000)])
+            self.assertEqual(self.totals(out), [dollars], usage)
+
     def test_haiku_prices_each_request_by_its_own_prompt(self):
         # A thousand requests make a short prompt's price large enough to read in cents.
         def total(usage):
