@@ -64,6 +64,8 @@ jobs:
         run: python3 tests/test_compaction_diff.py
       - name: decompose-problem push_body tests
         run: python3 tests/test_push_body.py
+      - name: todo-to-reminders reader and planner tests
+        run: python3 tests/test_todo_to_reminders.py
       - name: Test the sync-prune-next worktree loop
         run: python3 tests/test_prune_loop.py
   removed-tests-on-python-3-9:

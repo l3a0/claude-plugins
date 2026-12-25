@@ -1,0 +1,198 @@
+// Creates the lists a plan names in Apple Reminders, and reads them back. It works through EventKit, Apple's library
+// for reminders, and it never deletes a list or a reminder.
+//
+//     swiftc -O reminders.swift -o <run folder>/reminders
+//     <run folder>/reminders check  <run folder>   is there access, does the account exist, are the names free
+//     <run folder>/reminders create <run folder>   saves each task and step as a flat, open entry, in order
+//     <run folder>/reminders finish <run folder>   sets dates, alerts and repeats, then ticks what was done
+//     <run folder>/reminders dump   <run folder>   writes back.json for plan.py compare
+//
+// Two steps sit between create and finish: nesting the steps and pasting the images, which EventKit cannot do. They
+// need every entry showing, and Reminders hides a completed task, so nothing is ticked until finish. Dates wait for
+// finish too, so a task that is long overdue sends no alert while the lists are being arranged.
+import EventKit
+
+struct Repeat: Codable { let unit: String; let interval: Int; let days: [String] }
+struct Step: Codable { let title: String; let done: Bool }
+struct Task: Codable {
+  let title: String, note: String, priority: Int, done: Bool, due: String?, time: String?, alarm: String?
+  let `repeat`: Repeat?, completed: String?, steps: [Step]
+}
+struct List: Codable { let name: String; let tasks: [Task] }
+struct Plan: Codable { let account: String; let lists: [List] }
+struct Made: Codable { let id: String; let steps: [String] }
+struct MadeList: Codable { let list: String; let tasks: [Made] }
+
+func stop(_ text: String) -> Never { print("stop:", text); exit(1) }
+
+let commands = ["check", "create", "finish", "dump"]
+guard CommandLine.arguments.count == 3, commands.contains(CommandLine.arguments[1]) else {
+  stop("usage: reminders \(commands.joined(separator: "|")) <run folder>")
+}
+let command = CommandLine.arguments[1]
+let folder = URL(fileURLWithPath: CommandLine.arguments[2])
+let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: folder.appendingPathComponent("plan.json")))
+let idsFile = folder.appendingPathComponent("ids.json")
+let store = EKEventStore()
+
+let asked = DispatchSemaphore(value: 0)
+var granted = false
+store.requestFullAccessToReminders { ok, _ in granted = ok; asked.signal() }
+if asked.wait(timeout: .now() + 45) == .timedOut { stop("macOS is still waiting for an answer to its Reminders prompt") }
+if !granted { stop("no access. Allow it in System Settings, Privacy & Security, Reminders") }
+
+func account() -> EKSource {
+  let named = store.sources.filter { $0.title == plan.account }
+  // Only an account that can hold reminders reports a reminder list of its own.
+  let usable = named.filter { s in store.calendars(for: .reminder).contains { $0.source.sourceIdentifier == s.sourceIdentifier } }
+  if usable.count == 1 { return usable[0] }
+  let all = Set(store.calendars(for: .reminder).map { $0.source.title }).sorted().joined(separator: ", ")
+  stop("\(usable.count) accounts named \(plan.account) hold reminders. The accounts that do: \(all)")
+}
+
+// source.calendars(for:) has returned every account's lists, so compare each list's own source instead.
+func taken(_ source: EKSource) -> [String] {
+  let names = store.calendars(for: .reminder).filter { $0.source.sourceIdentifier == source.sourceIdentifier }.map { $0.title }
+  return plan.lists.map { $0.name }.filter { names.contains($0) }
+}
+
+func load() throws -> [String: MadeList] {
+  guard FileManager.default.fileExists(atPath: idsFile.path) else { stop("no ids.json, so run create first") }
+  return try JSONDecoder().decode([String: MadeList].self, from: Data(contentsOf: idsFile))
+}
+
+func reminder(_ id: String, _ title: String) -> EKReminder {
+  guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { stop("\(title): no longer in Reminders") }
+  if r.title != title { stop("\(title): Reminders now has \(r.title ?? "no title") under its id") }
+  return r
+}
+
+let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+let units: [String: EKRecurrenceFrequency] = ["day": .daily, "week": .weekly, "month": .monthly, "year": .yearly]
+let clock = DateFormatter()
+clock.locale = Locale(identifier: "en_US_POSIX")
+clock.dateFormat = "yyyy-MM-dd HH:mm"
+
+func moment(_ day: String, _ time: String) -> Date {
+  guard let d = clock.date(from: "\(day) \(time)") else { stop("cannot read the date \(day) \(time)") }
+  return d
+}
+
+func check() {
+  let source = account()
+  let clash = taken(source)
+  if !clash.isEmpty { stop("\(plan.account) already has a list named \(clash.joined(separator: ", "))") }
+  print("ready: \(plan.account) is there, and no list has a planned name")
+}
+
+func create() throws {
+  if FileManager.default.fileExists(atPath: idsFile.path) { stop("ids.json exists, so this plan was already created") }
+  check()
+  let source = account()
+  var made: [String: MadeList] = [:]
+  for list in plan.lists {
+    let calendar = EKCalendar(for: .reminder, eventStore: store)
+    calendar.title = list.name
+    calendar.source = source
+    try store.saveCalendar(calendar, commit: true)
+    var tasks: [Made] = []
+    // Commit one at a time, because Reminders shows entries in the order they were committed.
+    func add(_ title: String, _ fill: (EKReminder) -> Void = { _ in }) throws -> String {
+      let r = EKReminder(eventStore: store)
+      r.title = title
+      r.calendar = calendar
+      fill(r)
+      try store.save(r, commit: true)
+      return r.calendarItemIdentifier
+    }
+    // Written even when a save fails part way, so the owner can see which list is unfinished.
+    defer {
+      made[list.name] = MadeList(list: calendar.calendarIdentifier, tasks: tasks)
+      if let data = try? JSONEncoder().encode(made) { try? data.write(to: idsFile) }
+    }
+    for task in list.tasks {
+      let id = try add(task.title) { r in
+        if !task.note.isEmpty { r.notes = task.note }
+        r.priority = task.priority
+      }
+      var steps: [String] = []
+      for step in task.steps { steps.append(try add(step.title)) }
+      tasks.append(Made(id: id, steps: steps))
+    }
+    print("\(list.name): \(tasks.reduce(0) { $0 + 1 + $1.steps.count }) entries")
+  }
+}
+
+func finish() throws {
+  let made = try load()
+  for list in plan.lists {
+    guard let ids = made[list.name], ids.tasks.count == list.tasks.count else { stop("\(list.name): create did not finish") }
+    for (task, entry) in zip(list.tasks, ids.tasks) {
+      let r = reminder(entry.id, task.title)
+      if let due = task.due {
+        let at = moment(due, task.time ?? "00:00")
+        r.dueDateComponents = Calendar.current.dateComponents(
+          task.time == nil ? [.year, .month, .day] : [.calendar, .timeZone, .year, .month, .day, .hour, .minute], from: at)
+      }
+      r.alarms = task.alarm.map { [EKAlarm(absoluteDate: moment(String($0.prefix(10)), String($0.suffix(5))))] }
+      if let again = task.repeat {
+        guard let unit = units[again.unit] else { stop("\(task.title): unknown repeat unit \(again.unit)") }
+        let on = again.days.compactMap { days.firstIndex(of: $0) }.compactMap { EKWeekday(rawValue: $0 + 1) }
+        r.recurrenceRules = [EKRecurrenceRule(
+          recurrenceWith: unit, interval: again.interval, daysOfTheWeek: on.isEmpty ? nil : on.map { EKRecurrenceDayOfWeek($0) },
+          daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)]
+      }
+      // To Do gives the day a task was completed and no time, so noon stands in, for its steps as well.
+      let when = task.completed.map { moment($0, "12:00") }
+      for (step, id) in zip(task.steps, entry.steps) where step.done {
+        let s = reminder(id, step.title)
+        s.completionDate = when ?? Date()
+        try store.save(s, commit: false)
+      }
+      if let when { r.completionDate = when }
+      try store.save(r, commit: true)
+    }
+    print("\(list.name): \(list.tasks.count) tasks finished")
+  }
+}
+
+func dump() throws {
+  var out: [String: Any] = [:]
+  for (name, ids) in try load() {
+    guard let calendar = store.calendar(withIdentifier: ids.list) else { stop("\(name): the list is gone") }
+    let read = DispatchSemaphore(value: 0)
+    var rows: [[String: Any]] = []
+    store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in
+      for r in found ?? [] {
+        let due = r.dueDateComponents
+        let rule = r.recurrenceRules?.first
+        let on = (rule?.daysOfTheWeek ?? []).map { days[$0.dayOfTheWeek.rawValue - 1] }
+        let week = Array(days[1...]) + [days[0]]
+        rows.append([
+          "id": r.calendarItemIdentifier, "title": r.title ?? "", "note": r.notes ?? "", "priority": r.priority,
+          "done": r.isCompleted,
+          "due": due.map { String(format: "%04d-%02d-%02d", $0.year ?? 0, $0.month ?? 0, $0.day ?? 0) } ?? NSNull(),
+          "time": due?.hour == nil ? NSNull() : String(format: "%02d:%02d", due!.hour!, due!.minute ?? 0),
+          "alarm": r.alarms?.first?.absoluteDate.map { clock.string(from: $0) } ?? NSNull(),
+          "completed": r.completionDate.map { String(clock.string(from: $0).prefix(10)) } ?? NSNull(),
+          "repeat": rule.map { rule -> Any in
+            ["unit": units.first { $0.value == rule.frequency }!.key, "interval": rule.interval,
+             "days": week.filter { on.contains($0) }]
+          } ?? NSNull(),
+        ] as [String: Any])
+      }
+      read.signal()
+    }
+    read.wait()
+    out[name] = ["account": calendar.source.title, "reminders": rows]
+    print("\(name): \(rows.count) entries read")
+  }
+  try JSONSerialization.data(withJSONObject: out).write(to: folder.appendingPathComponent("back.json"))
+}
+
+switch command {
+case "check": check()
+case "create": try create()
+case "finish": try finish()
+default: try dump()
+}
