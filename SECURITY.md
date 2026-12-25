@@ -174,10 +174,13 @@ exact access). Reports of particular interest:
 - `todo-to-reminders` reads the owner's tasks from the signed-in To Do page
   and writes them to a run folder and to Apple Reminders. `read_todo.js` opens
   tasks and unfolds the Completed section, sends nothing anywhere, and hands
-  the export over as a browser download. `plan.py` and `reminders.swift` read
-  and write only the run folder they are given and, for `reminders.swift`, the
-  Reminders lists named in the plan. None of the three makes a network call of
-  its own, though Reminders syncs an iCloud list to Apple. In scope is any way
+  the export over as a browser download. `plan.py` reads and writes only the
+  run folder it is given. `reminders.swift` also reads the name and account of
+  every Reminders list, to find a clash, and writes only to lists it created.
+  None of the three makes a network call of its own, though Reminders syncs an
+  iCloud list to Apple. Claude nests steps, pastes images and makes the group
+  by controlling the screen, where an instruction and a screenshot guard the
+  owner's other reminders and no code does. In scope is any way
   a task's text runs as code or steers Claude, any way a script changes To Do,
   changes or deletes a reminder it did not create, or writes outside the run
   folder, and any way `compare` reports no differences when a field it checks

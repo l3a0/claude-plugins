@@ -2,16 +2,18 @@
 """Turn a To Do export into a plan for Reminders, and check the finished copy against it.
 
 Usage:
-    python3 -I plan.py make <run folder> [--group NAME] [--account iCloud] [--completed keep|skip]
-                                         [--leftover-steps keep|tick]
-    python3 -I plan.py keys <run folder> <list name>
+    python3 -I plan.py make <run folder> [--account iCloud] [--completed keep|skip] [--leftover-steps keep|tick]
+    python3 -I plan.py keys <run folder> <list number>
     python3 -I plan.py compare <run folder>
 
 `make` reads export.json, which read_todo.js saved, and writes plan.json, which reminders.swift reads. To Do shows
-dates and repeats as English text, so each one is parsed here. A text this script does not know stops it, with every
-such text listed and no plan written, because a guess would put a wrong date in a list the owner relies on.
+dates and repeats as English text, so each one is parsed here. A text this script does not know stops it, with the first
+such text of each task listed and no plan written, because a guess would put a wrong date in a list the owner relies on.
+It also names a file under `files/` for each attachment, so no name from To Do reaches a command or a path.
 
-`keys` prints the key presses that nest a list's steps and paste its files, counted from the plan's own rows.
+`keys` prints the key presses that nest a list's steps and paste its images, counted from the plan's own rows. It takes
+the list's number, which `make` prints, for the same reason. Text from To Do prints in quotes with line breaks escaped,
+so a title cannot pass for a line of output.
 
 `compare` reads back.json, which `reminders.swift dump` wrote, and lists every way it differs from the plan. It exits 1
 if there is one. Reminders gives a script no way to read which task a step sits under or what images it carries, so
@@ -93,16 +95,21 @@ def read_repeat(text):
     return {'unit': unit, 'interval': interval, 'days': sorted(days, key=DAYS.index)}
 
 
-def read_items(items, read_on):
-    """The due day, the reminder's day and time, and the repeat, from a task's date labels."""
-    out = {'due': None, 'remind': None, 'repeat': None}
+def read_items(items, read_on, done=False):
+    """The due day, the reminder's day and time, the repeat and the assignee, from a task's labels. A completed task's
+    repeat is not read, because the copy does not carry it."""
+    out = {'due': None, 'remind': None, 'repeat': None, 'assigned': None}
     for item in items:
         if m := re.fullmatch(r'Remind me at (.+?) \| (.+)', item):
             key, value = 'remind', (read_day(m[2], read_on), read_time(m[1]))
         elif m := re.fullmatch(r'(?:Due|Overdue)[ ,|]+(.+)', item):
             key, value = 'due', read_day(m[1], read_on)
         elif item.startswith('Repeat'):
+            if done:
+                continue
             key, value = 'repeat', read_repeat(item)
+        elif re.match(r'Assigned to .', item):
+            key, value = 'assigned', item
         elif re.match(r'(Added to )?My Day', item):
             continue
         else:
@@ -113,25 +120,41 @@ def read_items(items, read_on):
     return out
 
 
-def plan_note(task, dropped):
-    """The task's note, with what Reminders has no field for written under it so nothing is lost silently."""
+def plan_note(task, assigned, kept):
+    """The task's note, with what Reminders has no field for written under it."""
+    shown = re.findall(r'https?://\S+', task['note'])
     parts = [task['note'].strip()] if task['note'].strip() else []
-    parts += [f'{link["text"] or "Link"}: {link["url"]}' for link in task['links'] if link['url'] not in task['note']]
+    parts += [f'{link["text"] or "Link"}: {link["url"]}' for link in task['links'] if link['url'] not in shown]
     if task['categories']:
         parts.append('Categories in To Do: ' + task['categories'].replace(' | ', ', '))
-    parts += [f'File kept outside Reminders: {name}' for name in dropped]
+    parts += [f'{assigned} in To Do'] if assigned else []
+    parts += [f'File kept outside Reminders: {f["name"]}, saved as {f["save"]}' for f in kept]
     return '\n\n'.join(parts)
 
 
-def plan_task(task, read_on, leftover, warn):
-    labels = read_items(task['items'], read_on)
+def plan_file(label, files):
+    """One attachment's name and size, and the file to save it as. A label reads as `PNG | name.png | 3.2MB  Image`. The
+    same name and size on two tasks is one file, and `files` holds those named so far."""
+    parts = [p.strip() for p in label.split(' | ')]
+    name, size = (parts[1], ' '.join(parts[2:]).split(' ')[0]) if len(parts) > 2 else (label, '')
+    if (name, size) not in files:
+        ending = re.search(r'\.[A-Za-z0-9]{1,5}$', name)
+        files[name, size] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
+    return files[name, size]
+
+
+def plan_task(task, read_on, leftover, warn, files):
+    labels = read_items(task['items'], read_on, task['done'])
     due, remind, repeat = labels['due'], labels['remind'], labels['repeat']
-    # A file reads as "PNG | name | 3.2MB  Image", so the name is the part that follows the type.
-    names = [f.split(' | ')[1] if ' | ' in f else f for f in task['files']]
+    if remind and not due and remind[0] < read_on and not task['done']:
+        # With nothing left to alert, the alert's day would only make the task look overdue.
+        warn(f'its only date is an alert set for {remind[0]}, which has passed, so it gets no date')
+        remind = None
+    attached = [plan_file(f, files) for f in task['files']]
     out = {'title': task['title'], 'priority': STARRED if task['important'] else 0, 'done': task['done'],
            'due': None, 'time': None, 'alarm': None, 'repeat': None, 'completed': None,
-           'images': [n for n in names if IMAGE.search(n)],
-           'note': plan_note(task, [n for n in names if not IMAGE.search(n)]),
+           'images': [f for f in attached if IMAGE.search(f['name'])],
+           'note': plan_note(task, labels['assigned'], [f for f in attached if not IMAGE.search(f['name'])]),
            'steps': [{'title': s['title'], 'done': s['done'] or (task['done'] and leftover == 'tick')}
                      for s in task['steps']]}
     if remind and due in (None, remind[0]):
@@ -139,7 +162,7 @@ def plan_task(task, read_on, leftover, warn):
     elif due:
         out['due'] = str(due)
     if task['done']:
-        m = re.fullmatch(r'Completed (?:by .+? )?(?:on )?(.+)', task['stamp'])
+        m = re.fullmatch(r'Completed (?:by .+ on |on )?(.+?)(?: by .+)?', task['stamp'])
         if not m:
             raise Unknown(f'completion date {task["stamp"]!r}')
         out['completed'] = str(read_day(m[1], read_on))
@@ -161,10 +184,10 @@ def plan_task(task, read_on, leftover, warn):
     return out
 
 
-def make(folder, group, account, completed, leftover):
+def make(folder, account, completed, leftover):
     export = json.loads((folder / 'export.json').read_text(encoding='utf-8'))
     read_on = dt.date.fromisoformat(export['readOn'])
-    problems, notices, lists = [], [], []
+    problems, notices, lists, files = [], [], [], {}
     if not export['lists']:
         problems.append('the export holds no list')
     for source in export['lists']:
@@ -172,9 +195,10 @@ def make(folder, group, account, completed, leftover):
         for n, task in enumerate(source['tasks'], 1):
             if task['done'] and completed == 'skip':
                 continue
-            where = f'{source["name"]}, task {n} ({task["title"][:50]})'
+            where = f'{source["name"]!r}, task {n} ({task["title"][:50]!r})'
             try:
-                tasks.append(plan_task(task, read_on, leftover, lambda text, where=where: notices.append(f'{where}: {text}')))
+                tasks.append(plan_task(task, read_on, leftover,
+                                       lambda text, where=where: notices.append(f'{where}: {text}'), files))
             except Unknown as e:
                 problems.append(f'{where}: cannot read {e}')
         lists.append({'name': source['name'], 'tasks': tasks})
@@ -187,13 +211,15 @@ def make(folder, group, account, completed, leftover):
             print('stop:', line)
         print(f'{len(problems)} problems, so no plan was written.')
         return 1
-    plan = {'account': account, 'group': group, 'lists': lists}
+    plan = {'account': account, 'lists': lists}
     (folder / 'plan.json').write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding='utf-8')
-    for s in lists:
+    for n, s in enumerate(lists, 1):
         done = sum(t['done'] for t in s['tasks'])
-        print(f'{s["name"]}: {len(s["tasks"]) - done} open and {done} completed tasks, '
+        print(f'list {n}, {s["name"]!r}: {len(s["tasks"]) - done} open and {done} completed tasks, '
               f'{sum(len(t["steps"]) for t in s["tasks"])} steps, {sum(len(t["images"]) for t in s["tasks"])} images, '
               f'{sum(t["repeat"] is not None for t in s["tasks"])} repeating')
+    for f in files.values():
+        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}')
     return 0
 
 
@@ -215,24 +241,25 @@ def paste_rows(tasks):
     """Each image with the row its task sits on, counting tasks and steps from 1, all of them showing."""
     out, row = [], 1
     for n, task in enumerate(tasks, 1):
-        out += [{'image': image, 'row': row, 'task': n, 'title': task['title']} for image in task['images']]
+        out += [{'image': image['save'], 'row': row, 'task': n, 'title': task['title']} for image in task['images']]
         row += 1 + len(task['steps'])
     return out
 
 
-def keys(folder, name):
-    plan = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
-    tasks = next((s['tasks'] for s in plan['lists'] if s['name'] == name), None)
-    if tasks is None:
-        print(f'stop: the plan has no list named {name!r}')
+def keys(folder, number):
+    lists = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))['lists']
+    if not 1 <= number <= len(lists):
+        print(f'stop: the plan has lists 1 to {len(lists)}')
         return 1
+    tasks = lists[number - 1]['tasks']
+    print(f'List {number}, {lists[number - 1]["name"]!r}')
     print('Nest, from the first row selected:')
     for k in nest_keys(tasks):
         extend = f', shift+Down x{k["extend"]}' if k['extend'] else ''
-        print(f'  Down x{k["down"]}{extend}, cmd+]    # task {k["task"]}: {k["title"][:50]}')
+        print(f'  Down x{k["down"]}{extend}, cmd+]    # task {k["task"]}: {k["title"][:50]!r}')
     print('Paste, by row from the top:')
-    for p in sorted(paste_rows(tasks), key=lambda p: p['image']):
-        print(f'  {p["image"]} on row {p["row"]}    # task {p["task"]}: {p["title"][:50]}')
+    for p in sorted(paste_rows(tasks), key=lambda p: (p['image'], p['row'])):
+        print(f'  files/{p["image"]} on row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
     return 0
 
 
@@ -240,13 +267,13 @@ def differences(plan, ids, back):
     """Every way the reminders read back differ from the plan, as one line each."""
     out = []
     for source in plan['lists']:
-        name = source['name']
-        if name not in ids or name not in back:
+        key, name = source['name'], repr(source['name'])
+        if key not in ids or key not in back:
             out.append(f'{name}: the list is missing')
             continue
-        if back[name]['account'] != plan['account']:
-            out.append(f'{name}: sits in {back[name]["account"]}, not {plan["account"]}')
-        found = {r['id']: r for r in back[name]['reminders']}
+        if back[key]['account'] != plan['account']:
+            out.append(f'{name}: sits in {back[key]["account"]}, not {plan["account"]}')
+        found = {r['id']: r for r in back[key]['reminders']}
         seen = set()
 
         def check(entry, want, where, name=name, found=found, seen=seen):
@@ -257,9 +284,9 @@ def differences(plan, ids, back):
                 return
             out.extend(f'{name}, {where}: {k} is {got[k]!r}, not {v!r}' for k, v in want.items() if got[k] != v)
 
-        if len(ids[name]['tasks']) != len(source['tasks']):
-            out.append(f'{name}: {len(ids[name]["tasks"])} tasks were created, not {len(source["tasks"])}')
-        for n, (task, made) in enumerate(zip(source['tasks'], ids[name]['tasks']), 1):
+        if len(ids[key]['tasks']) != len(source['tasks']):
+            out.append(f'{name}: {len(ids[key]["tasks"])} tasks were created, not {len(source["tasks"])}')
+        for n, (task, made) in enumerate(zip(source['tasks'], ids[key]['tasks']), 1):
             want = {k: task[k] for k in ('title', 'note', 'priority', 'done', 'due', 'time', 'alarm', 'repeat', 'completed')}
             check(made['id'], want, f'task {n}')
             if len(made['steps']) != len(task['steps']):
@@ -288,18 +315,17 @@ def main():
     sub = p.add_subparsers(dest='command', required=True)
     m = sub.add_parser('make')
     m.add_argument('folder', type=pathlib.Path)
-    m.add_argument('--group', default='')
     m.add_argument('--account', default='iCloud')
     m.add_argument('--completed', choices=['keep', 'skip'], default='keep')
     m.add_argument('--leftover-steps', choices=['keep', 'tick'], default='keep')
     k = sub.add_parser('keys')
     k.add_argument('folder', type=pathlib.Path)
-    k.add_argument('list')
+    k.add_argument('list', type=int)
     c = sub.add_parser('compare')
     c.add_argument('folder', type=pathlib.Path)
     a = p.parse_args()
     if a.command == 'make':
-        return make(a.folder, a.group, a.account, a.completed, a.leftover_steps)
+        return make(a.folder, a.account, a.completed, a.leftover_steps)
     return keys(a.folder, a.list) if a.command == 'keys' else compare(a.folder)
 
 

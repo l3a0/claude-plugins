@@ -53,7 +53,7 @@ func account() -> EKSource {
 // source.calendars(for:) has returned every account's lists, so compare each list's own source instead.
 func taken(_ source: EKSource) -> [String] {
   let names = store.calendars(for: .reminder).filter { $0.source.sourceIdentifier == source.sourceIdentifier }.map { $0.title }
-  return plan.lists.map { $0.name }.filter { names.contains($0) }
+  return plan.lists.map { $0.name }.filter { names.contains($0) }.map { $0.debugDescription }
 }
 
 func load() throws -> [String: MadeList] {
@@ -62,8 +62,8 @@ func load() throws -> [String: MadeList] {
 }
 
 func reminder(_ id: String, _ title: String) -> EKReminder {
-  guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { stop("\(title): no longer in Reminders") }
-  if r.title != title { stop("\(title): Reminders now has \(r.title ?? "no title") under its id") }
+  guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { stop("\(title.debugDescription): no longer in Reminders") }
+  if r.title != title { stop("\(title.debugDescription): Reminders now has \((r.title ?? "").debugDescription) under its id") }
   return r
 }
 
@@ -72,6 +72,21 @@ let units: [String: EKRecurrenceFrequency] = ["day": .daily, "week": .weekly, "m
 let clock = DateFormatter()
 clock.locale = Locale(identifier: "en_US_POSIX")
 clock.dateFormat = "yyyy-MM-dd HH:mm"
+// Reminders accepts only Gregorian due dates, whatever calendar the Mac shows.
+let gregorian = Calendar(identifier: .gregorian)
+
+// Built from the text rather than through a moment, because midnight does not exist on some days in some time zones.
+func dueParts(_ day: String, _ time: String?) -> DateComponents {
+  let d = day.split(separator: "-").compactMap { Int($0) }
+  guard d.count == 3 else { stop("cannot read the date \(day)") }
+  var parts = DateComponents(year: d[0], month: d[1], day: d[2])
+  if let time {
+    let t = time.split(separator: ":").compactMap { Int($0) }
+    guard t.count == 2 else { stop("cannot read the time \(time)") }
+    (parts.hour, parts.minute, parts.calendar, parts.timeZone) = (t[0], t[1], gregorian, TimeZone.current)
+  }
+  return parts
+}
 
 func moment(_ day: String, _ time: String) -> Date {
   guard let d = clock.date(from: "\(day) \(time)") else { stop("cannot read the date \(day) \(time)") }
@@ -96,6 +111,12 @@ func create() throws {
     calendar.source = source
     try store.saveCalendar(calendar, commit: true)
     var tasks: [Made] = []
+    // Written after every task, so a run that is stopped part way leaves a record of the list it started.
+    func record() throws {
+      made[list.name] = MadeList(list: calendar.calendarIdentifier, tasks: tasks)
+      try JSONEncoder().encode(made).write(to: idsFile, options: .atomic)
+    }
+    try record()
     // Commit one at a time, because Reminders shows entries in the order they were committed.
     func add(_ title: String, _ fill: (EKReminder) -> Void = { _ in }) throws -> String {
       let r = EKReminder(eventStore: store)
@@ -105,11 +126,6 @@ func create() throws {
       try store.save(r, commit: true)
       return r.calendarItemIdentifier
     }
-    // Written even when a save fails part way, so the owner can see which list is unfinished.
-    defer {
-      made[list.name] = MadeList(list: calendar.calendarIdentifier, tasks: tasks)
-      if let data = try? JSONEncoder().encode(made) { try? data.write(to: idsFile) }
-    }
     for task in list.tasks {
       let id = try add(task.title) { r in
         if !task.note.isEmpty { r.notes = task.note }
@@ -118,25 +134,22 @@ func create() throws {
       var steps: [String] = []
       for step in task.steps { steps.append(try add(step.title)) }
       tasks.append(Made(id: id, steps: steps))
+      try record()
     }
-    print("\(list.name): \(tasks.reduce(0) { $0 + 1 + $1.steps.count }) entries")
+    print("\(list.name.debugDescription): \(tasks.reduce(0) { $0 + 1 + $1.steps.count }) entries")
   }
 }
 
 func finish() throws {
   let made = try load()
   for list in plan.lists {
-    guard let ids = made[list.name], ids.tasks.count == list.tasks.count else { stop("\(list.name): create did not finish") }
+    guard let ids = made[list.name], ids.tasks.count == list.tasks.count else { stop("\(list.name.debugDescription): create did not finish") }
     for (task, entry) in zip(list.tasks, ids.tasks) {
       let r = reminder(entry.id, task.title)
-      if let due = task.due {
-        let at = moment(due, task.time ?? "00:00")
-        r.dueDateComponents = Calendar.current.dateComponents(
-          task.time == nil ? [.year, .month, .day] : [.calendar, .timeZone, .year, .month, .day, .hour, .minute], from: at)
-      }
+      if let due = task.due { r.dueDateComponents = dueParts(due, task.time) }
       r.alarms = task.alarm.map { [EKAlarm(absoluteDate: moment(String($0.prefix(10)), String($0.suffix(5))))] }
       if let again = task.repeat {
-        guard let unit = units[again.unit] else { stop("\(task.title): unknown repeat unit \(again.unit)") }
+        guard let unit = units[again.unit] else { stop("\(task.title.debugDescription): unknown repeat unit \(again.unit)") }
         let on = again.days.compactMap { days.firstIndex(of: $0) }.compactMap { EKWeekday(rawValue: $0 + 1) }
         r.recurrenceRules = [EKRecurrenceRule(
           recurrenceWith: unit, interval: again.interval, daysOfTheWeek: on.isEmpty ? nil : on.map { EKRecurrenceDayOfWeek($0) },
@@ -152,14 +165,14 @@ func finish() throws {
       if let when { r.completionDate = when }
       try store.save(r, commit: true)
     }
-    print("\(list.name): \(list.tasks.count) tasks finished")
+    print("\(list.name.debugDescription): \(list.tasks.count) tasks finished")
   }
 }
 
 func dump() throws {
   var out: [String: Any] = [:]
   for (name, ids) in try load() {
-    guard let calendar = store.calendar(withIdentifier: ids.list) else { stop("\(name): the list is gone") }
+    guard let calendar = store.calendar(withIdentifier: ids.list) else { stop("\(name.debugDescription): the list is gone") }
     let read = DispatchSemaphore(value: 0)
     var rows: [[String: Any]] = []
     store.fetchReminders(matching: store.predicateForReminders(in: [calendar])) { found in
@@ -185,7 +198,7 @@ func dump() throws {
     }
     read.wait()
     out[name] = ["account": calendar.source.title, "reminders": rows]
-    print("\(name): \(rows.count) entries read")
+    print("\(name.debugDescription): \(rows.count) entries read")
   }
   try JSONSerialization.data(withJSONObject: out).write(to: folder.appendingPathComponent("back.json"))
 }

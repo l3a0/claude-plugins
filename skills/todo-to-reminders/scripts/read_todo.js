@@ -6,8 +6,9 @@
 //
 // To Do shows a task's steps, notes and dates only in the pane beside the list, so the reader opens each task in turn.
 // It works in the background because a list of 40 tasks takes about a minute, longer than one browser call may run.
-// It stops rather than return a list with something missing: when a count To Do shows differs from what was read, when
-// the pane never settles on the task that was clicked, or when the site is not in English.
+// It stops when something To Do shows in the list was not read: the number of open tasks, completed tasks or steps, or
+// the mark of a file, a note or a due date. It also stops when the pane never settles on the task that was clicked, or
+// when the importance button is not in English.
 window.todoRead = (() => {
   const lists = [];
   let state = 'idle';
@@ -26,10 +27,10 @@ window.todoRead = (() => {
     if (!b) return null;
     const one = s => b.querySelector(s);
     const header = one('.detailHeader');
-    const star = [...(header?.querySelectorAll('[aria-label], button') ?? [])]
-      .map(e => `${e.getAttribute('aria-label') ?? ''} ${e.textContent}`).join(' ') + ' ' + (header?.textContent ?? '');
-    const starred = /Remove importance/i.test(star);
-    if (!starred && !/importan/i.test(star)) throw new Error('no importance button in English. Set To Do to English first');
+    const labels = [...(header?.querySelectorAll('[aria-label]') ?? [])].map(e => e.getAttribute('aria-label'));
+    const starred = labels.some(l => l.startsWith('Remove importance'));
+    if (!starred && !labels.some(l => l.startsWith('Mark task as important')))
+      throw new Error('no importance button in English. Set To Do to English first');
     const category = lines(one('.detailCategories-section'));
     return {
       title: one('.detailHeader-title .editableContent-display')?.innerText ?? '',
@@ -61,17 +62,30 @@ window.todoRead = (() => {
     throw new Error('the pane beside the list never settled on this task');
   }
 
+  // To Do draws the top of a list and adds rows as it scrolls, and the Completed heading comes after the open tasks. So
+  // look for each row in turn, unfold the heading when it appears, and scroll to the end before deciding there is none.
+  async function rowAt(i) {
+    for (let n = 0; n < 12; n++) {
+      const folded = document.querySelector('.taskCard.collapsed .taskCard-header');
+      if (folded) { folded.click(); await wait(2500); }
+      if (rows()[i]) return rows()[i];
+      const box = document.querySelector('.chunkedScrollContainer');
+      if (box) box.scrollTop = box.scrollHeight;
+      await wait(250);
+    }
+    return null;
+  }
+
   async function read() {
     const name = document.querySelector('.listTitle')?.innerText.trim();
     if (!name) throw new Error('no list is open');
     if (lists.some(l => l.name === name)) throw new Error('this list was already read');
-    const folded = document.querySelector('.taskCard.collapsed .taskCard-header');
-    if (folded) { folded.click(); await wait(2500); }
-    const count = rows().length;
     const tasks = [];
-    for (let i = 0; i < count; i++) {
-      state = `reading task ${i + 1} of ${count}`;
-      const row = rows()[i];
+    let top;
+    for (let i = 0, row; (row = await rowAt(i)); i++) {
+      state = `reading task ${i + 1}`;
+      top ??= lines(row);
+      if (lines(rows()[0]) !== top) throw new Error('the top of the list moved while it was read');
       row.scrollIntoView({block: 'center'});
       await wait(150);
       const before = location.pathname;
@@ -83,8 +97,11 @@ window.todoRead = (() => {
       const ticks = task.steps.filter(s => s.done).length;
       if (shown ? Number(shown[1]) !== ticks || Number(shown[2]) !== task.steps.length : task.steps.length > 0)
         throw new Error(`task ${i + 1}: read ${ticks} of ${task.steps.length} steps, and the list shows ${shown?.[0] ?? 'none'}`);
+      const marks = lines(row).slice(task.title.trim().replace(/\s*\n\s*/g, ' | ').length).split(' | ');
+      for (const [mark, read] of [[/^Files attached$/, task.files.length], [/^Note$/, task.note],
+        [/^(Due|Overdue)\b/, task.items.some(x => /^(Due|Overdue)\b/.test(x))]])
+        if (marks.some(m => mark.test(m)) && !read) throw new Error(`task ${i + 1}: the list marks it ${mark}, and none was read`);
       tasks.push(task);
-      if (rows().length !== count) throw new Error('the number of tasks in the list changed while it was read');
     }
     const open = tasks.filter(t => !t.done).length;
     const badge = number(document.querySelector('.listItem-container.active .listItem-count'));
@@ -107,7 +124,6 @@ window.todoRead = (() => {
       return state;
     },
     status: () => state,
-    lists: () => lists.map(l => `${l.name}: ${l.tasks.length} tasks`),
     save(file = 'todo-export.json') {
       const d = new Date();
       const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
