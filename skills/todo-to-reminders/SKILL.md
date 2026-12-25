@@ -68,13 +68,13 @@ Save attachments one at a time, because a download arrives under a name from To 
 mkdir -p <run>/files && touch <run>/mark
 ```
 
-Then download the file from its task, and move what arrived after the marker to the name on its `save` line.
+Then download the file from its task, wait until the browser says it has finished, and move what arrived after the marker to the name on its `save` line.
 
 ```bash
-find ~/Downloads -maxdepth 1 -type f -newer <run>/mark ! -name '.*' -exec mv -n {} <run>/files/1.png \;
+find ~/Downloads -maxdepth 1 -type f -newer <run>/mark ! -name '.*' ! -name '*.crdownload' ! -name '*.part' -exec mv -n {} <run>/files/1.png \;
 ```
 
-If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something.
+The command never replaces a file, so if the size disagrees, or the new download is still where it was, move the wrong file in `<run>/files/` aside and run it again. If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something.
 
 **Table:** How each part of a task is carried over
 

@@ -109,10 +109,12 @@ window.todoRead = (() => {
       const ticks = task.steps.filter(s => s.done).length;
       if (shown ? Number(shown[1]) !== ticks || Number(shown[2]) !== task.steps.length : task.steps.length > 0)
         throw new Error(`task ${i + 1}: read ${ticks} of ${task.steps.length} steps, and the list shows ${shown?.[0] ?? 'none'}`);
+      // The list shows a task's categories too, and one of them may read like a mark.
+      const marks = beside.split(' | ').filter(m => !task.categories.split(' | ').includes(m));
       for (const [mark, read] of [[/^Files attached$/, task.files.length],
-        [/^Note$/, task.note || /\bNote\b/.test(task.categories)],
+        [/^Note$/, task.note],
         [/^(Due|Overdue)\b/, task.items.some(x => /^(Due|Overdue)\b/.test(x))]])
-        if (beside.split(' | ').some(m => mark.test(m)) && !read) throw new Error(`task ${i + 1}: the list marks it ${mark}, and none was read`);
+        if (marks.some(m => mark.test(m)) && !read) throw new Error(`task ${i + 1}: the list marks it ${mark}, and none was read`);
       tasks.push(task);
     }
     const open = tasks.filter(t => !t.done).length;

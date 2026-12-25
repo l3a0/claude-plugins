@@ -135,10 +135,11 @@ def plan_note(task, assigned, kept):
 def plan_file(label, files):
     """One attachment's name and size, and the file to save it as. A label reads as `PNG | name.png | 3.2MB  Image`. The
     same name and size on two tasks is one file, and `files` holds those named so far."""
-    name, size = label.partition(' | ')[2] or label, ''
-    before, _, after = name.rpartition(' | ')
-    if found := re.match(r'[0-9.,]+ ?(?:[KMG]?B|bytes)\b', after):
-        name, size = before, found[0]
+    name, size = label, ''
+    before, _, after = label.rpartition(' | ')
+    if before and (found := re.match(r'[0-9.,]+ ?(?:[KMG]?B|bytes)(?:  |$)', after)):
+        name, size = before, found[0].strip()
+    name = name.partition(' | ')[2] or name
     if (name, size) not in files:
         ending = re.search(r'\.[A-Za-z0-9]{1,5}$', name)
         files[name, size] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
@@ -164,7 +165,7 @@ def plan_task(task, read_on, leftover, warn, files):
     elif due:
         out['due'] = str(due)
     if task['done']:
-        m = re.fullmatch(r'Completed (?:by .+ on |by .+ (?=(?:today|yesterday)$)|on )?(.+?)(?: by .+)?', task['stamp'])
+        m = re.fullmatch(r'Completed (?:by .+ on |by .+ (?=(?i:today|yesterday)$)|on )?(.+?)(?: by .+)?', task['stamp'])
         if not m:
             raise Unknown(f'completion date {task["stamp"]!r}')
         out['completed'] = str(read_day(m[1], read_on))

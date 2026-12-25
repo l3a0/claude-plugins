@@ -53,7 +53,7 @@ global.document = {
 const later = setImmediate;
 const RealDate = Date;
 let clock = 0;
-global.Date = class extends RealDate { constructor() { super(2026, 0, page.midnight ? 5 + clock++ : 5, 23, 30); } };
+global.Date = class extends RealDate { constructor() { super(2026, 0, clock++ >= (page.midnight ?? Infinity) ? 6 : 5, 23, 30); } };
 global.setTimeout = f => later(f);
 let saved;
 global.Blob = class { constructor(parts) { saved = parts[0]; this.size = saved.length; } };
@@ -62,7 +62,7 @@ let runs = page.twice ? 2 : 1;
 todoRead.start();
 const poll = () => {
   if (todoRead.status().startsWith('reading')) return later(poll);
-  if (--runs > 0) { todoRead.start(); return later(poll); }
+  if (--runs > 0) { page.name = page.next ?? page.name; todoRead.start(); return later(poll); }
   global.document.createElement = () => ({click() {}, remove() {}});
   global.document.body = {append() {}};
   URL.createObjectURL = () => 'blob:test';
