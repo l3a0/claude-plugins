@@ -34,14 +34,14 @@ Say three more things before starting, and ask for permission for them here.
 
 ## Make a run folder
 
-Keep every file of one move in one folder outside any repository, such as `~/Documents/todo-to-reminders/<date>/`. It holds the owner's task text, so none of it goes into a repository, an issue or a pull request. If iCloud Drive syncs the Documents folder, the run folder syncs too, so offer another place. Below, `<run>` is that folder and `<skill>` is this skill's base directory.
+Keep every file of one move in one folder outside any repository, such as `~/Documents/todo-to-reminders/<date>/`. It holds the owner's task text, so none of it goes into a repository, an issue or a pull request. If iCloud Drive syncs the Documents folder, the run folder syncs too, so offer another place. Below, `<run>` is that folder's full path, starting with `/`, and `<skill>` is this skill's base directory.
 
 ## 1. Read To Do
 
 1. Open `https://to-do.live.com/tasks/` for a personal account. `to-do.office.com` is the address for a work account.
 2. Run the whole of `<skill>/scripts/read_todo.js` in the page. It answers `ready`.
-3. For each list, click it in the sidebar, run `todoRead.start()`, then run `todoRead.status()` every 20 seconds or so until it says `read` or `stopped`. A list of 40 tasks takes a minute or two.
-4. Compare the counts it reports with the sidebar and the Completed heading. The reader checks them too, along with every task's step count and the marks To Do shows for a file, a note and a due date. It cannot tell one file from two, so glance at a task known to hold several.
+3. For each list, click it in the sidebar, run `todoRead.start()`, then run `todoRead.status()` every 20 seconds or so until it says `read` or `stopped`. A list of 40 tasks takes a minute or two. On `stopped`, run `todoRead.start()` again with that list open. If it stops at the same task, look at that task and tell the owner.
+4. Compare the counts it reports with the sidebar and the Completed heading. The reader checks them too, along with every task's step count and the marks To Do shows for a file, a note and a due date. It cannot tell one file from two, so glance at a task known to hold several. If it says 0 completed tasks, check that To Do is not hiding them, and ask the owner whether that is right.
 5. Run `todoRead.save()` once every list is read, and move the file to `<run>/export.json`. Reloading the page loses what was read.
 
 The reader opens each task and unfolds the Completed section, and changes nothing else. Do not use the To Do tab while it runs.
@@ -60,7 +60,21 @@ It writes `<run>/plan.json` and prints each list's number and counts. Three kind
 
 1. **`stop:`** names a date, repeat or label it could not read, and no plan was written. Look at that task in To Do and ask the owner what it should be. Write their answer over that label in `<run>/export.json`, in a form the planner reads, such as `Repeat | Every 2 weeks, Monday`, then run `make` again. Never write a guess there, and list each change in the report.
 2. **`note:`** names something that will differ from To Do. Pass it on in the report.
-3. **`save`** names an attachment and the file to save it as. Open it from its task in To Do, save it under `<run>/files/` with exactly that name, and check that it opens and that its size agrees. The same picture often sits on many repeats of one task, so it is saved once. Two files that share a name but not a size get a line each. Two that share both count as one, so compare them when two different tasks show the same common name, such as `image.png`.
+3. **`save`** names an attachment and the file to save it as. Save it as described below, then check that its size agrees with To Do's. The same picture often sits on many repeats of one task, so it is saved once. Two files that share a name but not a size get a line each. Two that share both count as one, so compare them when two different tasks show the same common name, such as `image.png`.
+
+Save attachments one at a time, because a download arrives under a name from To Do, and that name must not be typed into a command. Before each download, make the folder and a marker.
+
+```bash
+mkdir -p <run>/files && touch <run>/mark
+```
+
+Then download the file from its task, and move what arrived after the marker to the name on its `save` line.
+
+```bash
+find ~/Downloads -maxdepth 1 -type f -newer <run>/mark ! -name '.*' -exec mv -n {} <run>/files/1.png \;
+```
+
+If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something.
 
 **Table:** How each part of a task is carried over
 

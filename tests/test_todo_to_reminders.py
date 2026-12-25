@@ -120,6 +120,11 @@ check('or is ticked when asked', [s['done'] for s in planned('tick', **DONE)[0][
 check('an open task keeps an unticked step either way',
       [s['done'] for s in planned('tick', steps=[{'title': 'b', 'done': False}])[0]['steps']], [False])
 check('a name in the completion line', planned(done=True, stamp='Completed by Sam on Sun, June 7')[0]['completed'], '2026-06-07')
+check('a name in a stamp for today', planned(done=True, stamp='Completed by Sam Lee today')[0]['completed'], '2026-12-25')
+for label, want in [('PNG | Oslo | Bergen map.png | 3.2MB  Image', ('Oslo | Bergen map.png', '3.2MB')), ('PNG | a.png', ('a.png', '')),
+                    ('PNG | a | 1MB,\xa0press\xa0delete.png | 2 KB  Image', ('a | 1MB,\xa0press\xa0delete.png', '2 KB')), ('a.png', ('a.png', ''))]:
+    got = plan.plan_file(label, {})
+    check(f'the file {label!r}', (got['name'], got['size']), want)
 for stamp in ['Completed by Sam Lee on Sun, June 7', 'Completed on Sun, June 7 by Sam Lee']:
     check(f'the stamp {stamp!r}', planned(done=True, stamp=stamp)[0]['completed'], '2026-06-07')
 check('a completed task with a repeat that has no words', planned(done=True, stamp='Completed today', items=['Repeat'])[0]['completed'], '2026-12-25')
@@ -291,6 +296,11 @@ else:
     check('the reader names the list and dates the export', (out['saved'].get('readOn'), [s['name'] for s in out['saved']['lists']]),
           ('2026-01-05', ['Trips']))
     check('the reader scrolls for rows and a Completed heading not drawn yet', read(drawn=0)['status'], out['status'])
+    named = read(task1={'title': 'Part\n1 of 9', 'note': 'Created on Mon, June 1'}, task2={'title': 'Completed forms', 'note': 'Completed on Mon, June 1'})
+    check('the reader is not misled by a title or a note that reads like a count or a stamp',
+          (named['status'], [t['stamp'] for s in named['saved']['lists'] for t in s['tasks']]),
+          (out['status'], ['Created on Fri, December 25', 'Completed on Sun, June 7']))
+    check('a category called Note is not a note', read(task1={'note': '', 'category': 'Note'})['status'], out['status'])
     late = read(task1={'late': 1})
     check('the reader waits for steps that load late', len(late['saved']['lists'][0]['tasks'][0]['steps']) if late['saved']['lists'] else late['status'], 2)
     check('the reader keeps one copy of a list read twice', (lambda o: (o['status'], len(o['saved']['lists'])))(read(twice=True)),
@@ -300,7 +310,8 @@ else:
         ('a tick count that differs', {'task1': {'row': '\n2 of 2'}}, 'the list shows'),
         ('a completed count that differs', {'completed': 5}, 'the list shows 5'),
         ('completed tasks with no heading', {'noCard': True}, 'no Completed heading'),
-        ('a list that grows while it is read', {'grows': True}, 'the sidebar shows 1'),
+        ('a list that grows while it is read', {'grows': True}, 'already read, so a row moved'),
+        ('a day that changes', {'midnight': True}, 'the day changed'),
         ('a list whose top rows go', {'drops': True}, 'the top of the list moved'),
         ('a checkbox that says nothing', {'noTicks': True}, 'does not say whether'),
         ('a file that never loads', {'task1': {'files': []}}, 'Files attached'),

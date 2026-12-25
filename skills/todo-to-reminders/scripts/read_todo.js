@@ -7,11 +7,17 @@
 // To Do shows a task's steps, notes and dates only in the pane beside the list, so the reader opens each task in turn.
 // It works in the background because a list of 40 tasks takes about a minute, longer than one browser call may run.
 // It stops when something To Do shows in the list was not read: the number of open tasks, completed tasks or steps, or
-// the mark of a file, a note or a due date. It also stops when the pane never settles on the task that was clicked, or
-// when the importance button is not in English.
+// the mark of a file, a note or a due date. It also stops when it meets one task twice, because a row that moved would
+// hide another, when the pane never settles on the task that was clicked, when the day changes between lists, because
+// To Do writes some dates as "Today", or when the importance button is not in English.
 window.todoRead = (() => {
   const lists = [];
   let state = 'idle';
+  let day;
+  const today = () => {
+    const d = new Date();
+    return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const lines = e => (e?.innerText ?? '').trim().replace(/\s*\n\s*/g, ' | ');
   const rows = () => [...document.querySelectorAll('.taskItem')];
@@ -44,7 +50,8 @@ window.todoRead = (() => {
       files: [...b.querySelectorAll('.file-item')].map(lines),
       links: [...b.querySelectorAll('a[href]:not(.file-item)')].map(a => ({text: lines(a), url: a.href})),
       note: (one('.ql-editor')?.innerText ?? '').trim(),
-      stamp: (document.querySelector('.rightColumn')?.innerText.match(/^(Created|Completed)\b.*$/m) ?? [''])[0],
+      // The stamp is the last line of the pane, and a title or a note above it may start with the same word.
+      stamp: (document.querySelector('.rightColumn')?.innerText.match(/^(Created|Completed)\b.*$/gm) ?? ['']).at(-1),
     };
   }
 
@@ -80,7 +87,9 @@ window.todoRead = (() => {
     const name = document.querySelector('.listTitle')?.innerText.trim();
     if (!name) throw new Error('no list is open');
     if (lists.some(l => l.name === name)) throw new Error('this list was already read');
+    day ??= today();
     const tasks = [];
+    const met = new Set();
     let top;
     for (let i = 0, row; (row = await rowAt(i)); i++) {
       state = `reading task ${i + 1}`;
@@ -93,14 +102,17 @@ window.todoRead = (() => {
       if (moved) (row.querySelector('.taskItem-titleWrapper') ?? row).click();
       let task;
       try { task = await settled(row, before, moved); } catch (e) { throw new Error(`task ${i + 1}: ${e.message}`); }
-      const shown = lines(row).match(/(?:^|\| )(\d+) of (\d+)(?: \||$)/);
+      if (met.has(location.pathname)) throw new Error(`task ${i + 1} was already read, so a row moved while the list was read`);
+      met.add(location.pathname);
+      const beside = lines(row).slice(task.title.trim().replace(/\s*\n\s*/g, ' | ').length);
+      const shown = beside.match(/(?:^|\| )(\d+) of (\d+)(?: \||$)/);
       const ticks = task.steps.filter(s => s.done).length;
       if (shown ? Number(shown[1]) !== ticks || Number(shown[2]) !== task.steps.length : task.steps.length > 0)
         throw new Error(`task ${i + 1}: read ${ticks} of ${task.steps.length} steps, and the list shows ${shown?.[0] ?? 'none'}`);
-      const marks = lines(row).slice(task.title.trim().replace(/\s*\n\s*/g, ' | ').length).split(' | ');
-      for (const [mark, read] of [[/^Files attached$/, task.files.length], [/^Note$/, task.note],
+      for (const [mark, read] of [[/^Files attached$/, task.files.length],
+        [/^Note$/, task.note || /\bNote\b/.test(task.categories)],
         [/^(Due|Overdue)\b/, task.items.some(x => /^(Due|Overdue)\b/.test(x))]])
-        if (marks.some(m => mark.test(m)) && !read) throw new Error(`task ${i + 1}: the list marks it ${mark}, and none was read`);
+        if (beside.split(' | ').some(m => mark.test(m)) && !read) throw new Error(`task ${i + 1}: the list marks it ${mark}, and none was read`);
       tasks.push(task);
     }
     const open = tasks.filter(t => !t.done).length;
@@ -110,6 +122,7 @@ window.todoRead = (() => {
     if (!card && tasks.length > open) throw new Error('read completed tasks, and the list shows no Completed heading');
     if (card && number(card) !== tasks.length - open)
       throw new Error(`read ${tasks.length - open} completed tasks, and the list shows ${number(card)}`);
+    if (today() !== day) throw new Error('the day changed since the first list was read. Reload the page and read every list again');
     lists.push({name, tasks});
     const sum = f => tasks.reduce((n, t) => n + f(t), 0);
     state = `read: ${open} open and ${tasks.length - open} completed tasks, ${sum(t => t.steps.length)} steps, ` +
@@ -125,8 +138,6 @@ window.todoRead = (() => {
     },
     status: () => state,
     save(file = 'todo-export.json') {
-      const d = new Date();
-      const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
       const blob = new Blob([JSON.stringify({readOn: day, lists})], {type: 'application/json'});
       const a = Object.assign(document.createElement('a'), {href: URL.createObjectURL(blob), download: file});
       document.body.append(a); a.click(); a.remove();

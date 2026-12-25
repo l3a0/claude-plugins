@@ -176,7 +176,8 @@ exact access). Reports of particular interest:
   tasks and unfolds the Completed section, sends nothing anywhere, and hands
   the export over as a browser download. `plan.py` reads and writes only the
   run folder it is given. `reminders.swift` also reads the name and account of
-  every Reminders list, to find a clash, and writes only to lists it created.
+  every Reminders list, to find a clash, and writes only to
+  lists and reminders it created.
   None of the three makes a network call of its own, though Reminders syncs an
   iCloud list to Apple. Claude nests steps, pastes images and makes the group
   by controlling the screen, where an instruction and a screenshot guard the

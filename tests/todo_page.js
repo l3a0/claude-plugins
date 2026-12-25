@@ -43,7 +43,7 @@ global.window = global;
 global.location = {pathname: '/tasks/list'};
 global.document = {
   querySelector: s => s === '.details-body' ? open && pane(open) : s === '.listTitle' ? el(page.name)
-    : s === '.rightColumn' ? el(`note\n${open.stamp ?? 'Created on Fri, December 25'}\n`)
+    : s === '.rightColumn' ? el(`${open.title}\n${open.note ?? ''}\n${open.stamp ?? 'Created on Fri, December 25'}\n`)
     : s === '.taskCard.collapsed .taskCard-header' ? (page.folded && drawn > shown.length ? card : null)
     : s === '.chunkedScrollContainer' ? scroller
     : s === '.listItem-container.active .listItem-count' ? el(String(page.badge)) : null,
@@ -52,7 +52,8 @@ global.document = {
 };
 const later = setImmediate;
 const RealDate = Date;
-global.Date = class extends RealDate { constructor() { super(2026, 0, 5, 23, 30); } };
+let clock = 0;
+global.Date = class extends RealDate { constructor() { super(2026, 0, page.midnight ? 5 + clock++ : 5, 23, 30); } };
 global.setTimeout = f => later(f);
 let saved;
 global.Blob = class { constructor(parts) { saved = parts[0]; this.size = saved.length; } };
