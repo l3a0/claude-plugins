@@ -2,6 +2,7 @@
 // for reminders, and it never deletes a list or a reminder.
 //
 //     swiftc -O reminders.swift -o <run folder>/reminders
+//     <run folder>/reminders pages  <run folder>   makes an image of each page of each PDF in files/
 //     <run folder>/reminders check  <run folder>   is there access, does the account exist, are the names free
 //     <run folder>/reminders create <run folder>   saves each task and step as a flat, open entry, in order
 //     <run folder>/reminders finish <run folder>   sets dates, alerts and repeats, then ticks what was done
@@ -11,6 +12,7 @@
 // need every entry showing, and Reminders hides a completed task, so nothing is ticked until finish. Dates wait for
 // finish too, so a task that is long overdue sends no alert while the lists are being arranged.
 import EventKit
+import PDFKit
 
 struct Repeat: Codable { let unit: String; let interval: Int; let days: [String] }
 struct Step: Codable { let title: String; let done: Bool }
@@ -25,12 +27,104 @@ struct MadeList: Codable { let list: String; let tasks: [Made] }
 
 func stop(_ text: String) -> Never { print("stop:", text); exit(1) }
 
-let commands = ["check", "create", "finish", "dump"]
+let commands = ["pages", "check", "create", "finish", "dump"]
 guard CommandLine.arguments.count == 3, commands.contains(CommandLine.arguments[1]) else {
   stop("usage: reminders \(commands.joined(separator: "|")) <run folder>")
 }
 let command = CommandLine.arguments[1]
 let folder = URL(fileURLWithPath: CommandLine.arguments[2])
+
+// Reminders takes no PDF, so each page becomes an image it does take. This opens no reminder and asks for no access.
+func pages() throws {
+  let files = folder.appendingPathComponent("files"), run = UUID().uuidString, manager = FileManager.default
+  let found = try manager.contentsOfDirectory(at: files, includingPropertiesForKeys: nil)
+  let pdfs = found.filter { $0.pathExtension == "pdf" }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+  var failed = 0
+  for pdf in pdfs {
+    let stem = pdf.deletingPathExtension().lastPathComponent, name = pdf.lastPathComponent.debugDescription
+    // Images from an earlier run may show another PDF's pages, and the owner may have made some by hand.
+    let old = found.filter { $0.lastPathComponent.hasPrefix(stem + "-page-") && $0.pathExtension == "png" }
+    if !old.isEmpty {
+      let aside = folder.appendingPathComponent("old-pages-\(run)")
+      try manager.createDirectory(at: aside, withIntermediateDirectories: true)
+      for image in old { try manager.moveItem(at: image, to: aside.appendingPathComponent(image.lastPathComponent)) }
+      print("\(name): moved \(old.count) older images to \(aside.lastPathComponent)")
+    }
+    do {
+      // A PDF's images move into files/ only once all are drawn, so a run that stops part way leaves none.
+      let drawing = folder.appendingPathComponent("drawing-\(run)")
+      try manager.createDirectory(at: drawing, withIntermediateDirectories: false)
+      defer { try? manager.removeItem(at: drawing) }
+      let count = try drawAll(pdf, into: drawing) { "\(stem)-page-\($0).png" }
+      for image in try manager.contentsOfDirectory(at: drawing, includingPropertiesForKeys: nil) {
+        try manager.moveItem(at: image, to: files.appendingPathComponent(image.lastPathComponent))
+      }
+      print("\(name): \(count) pages")
+    } catch {
+      print("\(name): no images, because \((error as? Unreadable)?.why ?? error.localizedDescription)")
+      failed += 1
+    }
+  }
+  if failed > 0 { stop("\(failed) of \(pdfs.count) PDFs gave no images") }
+}
+
+struct Unreadable: Error { let why: String }
+
+func drawAll(_ pdf: URL, into drawing: URL, named: (Int) -> String) throws -> Int {
+  guard let document = PDFDocument(url: pdf), !document.isLocked, document.pageCount > 0 else {
+    throw Unreadable(why: "it needs a password or is damaged")
+  }
+  if document.pageCount > 200 { throw Unreadable(why: "it has \(document.pageCount) pages, and 200 is the most this makes") }
+  for n in 1...document.pageCount {
+    // Without the pool, every page drawn stays in memory until the end.
+    try autoreleasepool {
+      // A missing page shifts the ones after it up, and leaves an empty one at the end, so its number is not known.
+      guard let page = document.page(at: n - 1), page.pageRef != nil else {
+        throw Unreadable(why: "one of its \(document.pageCount) pages is missing or empty")
+      }
+      guard let image = draw(page, n, pdf),
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw Unreadable(why: "page \(n) of \(document.pageCount) cannot be drawn") }
+      try data.write(to: drawing.appendingPathComponent(named(n)))
+    }
+  }
+  return document.pageCount
+}
+
+// 200 dots an inch keeps small print readable, and a cap of 25 million dots keeps one huge page from filling memory.
+func draw(_ page: PDFPage, _ n: Int, _ pdf: URL) -> CGImage? {
+  var size = page.bounds(for: .cropBox).size
+  if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
+  guard size.width >= 1, size.height >= 1 else { return nil }
+  let scale = min(200 / 72, (25_000_000 / (size.width * size.height)).squareRoot())
+  if scale < 100 / 72 {
+    print("\(pdf.lastPathComponent.debugDescription): page \(n) is so large that its image has \(Int(scale * 72)) dots an inch, so check that it reads")
+  }
+  guard let context = CGContext(
+    data: nil, width: max(1, Int(size.width * scale)), height: max(1, Int(size.height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+  context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+  context.scaleBy(x: scale, y: scale)
+  page.draw(with: .cropBox, to: context)
+  if isBlank(context) { print("\(pdf.lastPathComponent.debugDescription): page \(n) came out blank, so compare it with the PDF") }
+  return context.makeImage()
+}
+
+// A page with damaged content draws nothing and reports no error. Every dot is the same when the first row's dots all match
+// and each row matches the first.
+func isBlank(_ context: CGContext) -> Bool {
+  guard let dots = context.data else { return false }
+  let row = context.width * 4
+  return memcmp(dots, dots + 4, row - 4) == 0
+    && (1..<context.height).allSatisfy { memcmp(dots, dots + $0 * context.bytesPerRow, row) == 0 }
+}
+
+if command == "pages" {
+  try pages()
+  exit(0)
+}
+
 let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: folder.appendingPathComponent("plan.json")))
 let idsFile = folder.appendingPathComponent("ids.json")
 let store = EKEventStore()

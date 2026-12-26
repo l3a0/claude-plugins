@@ -6,13 +6,15 @@ Usage:
     python3 -I plan.py keys <run folder> <list number>
     python3 -I plan.py compare <run folder>
 
-`make` reads export.json, which read_todo.js saved, and writes plan.json, which reminders.swift reads. To Do shows
+`make` reads export.json, which read_todo.js saved, and writes plan.json, which reminders.swift reads. It reads the last
+plan.json first, so each file keeps its number. To Do shows
 dates and repeats as English text, so each one is parsed here. A text this script does not know stops it, with the first
 such text of each task listed and no plan written, because a guess would put a wrong date in a list the owner relies on.
 It also names a file under `files/` for each attachment, so no name from To Do reaches a command or a path.
 
-`keys` prints the key presses that nest a list's steps and paste its images, counted from the plan's own rows. It takes
-the list's number, which `make` prints, for the same reason. Text from To Do prints in quotes with line breaks escaped,
+`keys` prints the key presses that nest a list's steps and paste its images, counted from the plan's own rows. A PDF is
+pasted as the page images `reminders.swift pages` made from it. It takes the list's number, which `make` prints, for the
+same reason as the file names. Text from To Do prints in quotes with line breaks escaped,
 so a title cannot pass for a line of output.
 
 `compare` reads back.json, which `reminders.swift dump` wrote, and lists every way it differs from the plan. It exits 1
@@ -32,6 +34,7 @@ DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sun
 UNITS = {'daily': 'day', 'weekly': 'week', 'monthly': 'month', 'yearly': 'year'}
 NEAR = {'today': 0, 'later today': 0, 'tomorrow': 1, 'yesterday': -1}
 IMAGE = re.compile(r'\.(png|jpe?g|heic|gif|tiff?)$', re.I)
+PAGE = re.compile(r'-page-(\d+)\.png$')  # The page images reminders.swift makes, such as 7-page-1.png
 STARRED = 1  # The priority Reminders shows as !!!
 
 
@@ -132,18 +135,23 @@ def plan_note(task, assigned, kept):
     return '\n\n'.join(parts)
 
 
-def plan_file(label, files):
-    """One attachment's name and size, and the file to save it as. A label reads as `PNG | name.png | 3.2MB  Image`. The
-    same name and size on two tasks is one file, and `files` holds those named so far."""
+def read_file(label):
+    """One attachment's name and size. A label reads as `PNG | name.png | 3.2MB  Image`."""
     name, size = label, ''
     before, _, after = label.rpartition(' | ')
     if before and (found := re.match(r'[0-9.,]+ ?(?:[KMG]?B|bytes)(?:  |$)', after)):
         name, size = before, found[0].strip()
-    name = name.partition(' | ')[2] or name
-    if (name, size) not in files:
+    return name.partition(' | ')[2] or name, size
+
+
+def plan_file(name, size, files, nth=0):
+    """One attachment and the file to save it as. The same name and size on two tasks is one file, and `files` holds those
+    named so far. Twice on one task is two files, because To Do gives photos a name made from the minute, so `nth` counts
+    the ones with this name and size earlier on the task."""
+    if (name, size, nth) not in files:
         ending = re.search(r'\.[A-Za-z0-9]{1,5}$', name)
-        files[name, size] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
-    return files[name, size]
+        files[name, size, nth] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
+    return files[name, size, nth]
 
 
 def plan_task(task, read_on, leftover, warn, files):
@@ -153,10 +161,13 @@ def plan_task(task, read_on, leftover, warn, files):
         # With nothing left to alert, the alert's day would only make the task look overdue.
         warn(f'its only date is an alert set for {remind[0]}, which has passed, so it gets no date')
         remind = None
-    attached = [plan_file(f, files) for f in task['files']]
+    names = [read_file(f) for f in task['files']]
+    attached = [plan_file(*f, files, names[:n].count(f)) for n, f in enumerate(names)]
+    pdfs = [f for f in attached if f['save'].endswith('.pdf')]
     out = {'title': task['title'], 'priority': STARRED if task['important'] else 0, 'done': task['done'],
            'due': None, 'time': None, 'alarm': None, 'repeat': None, 'completed': None,
            'images': [f for f in attached if IMAGE.search(f['name'])],
+           'pdfs': pdfs, 'others': [f for f in attached if f not in pdfs and not IMAGE.search(f['name'])],
            'note': plan_note(task, labels['assigned'], [f for f in attached if not IMAGE.search(f['name'])]),
            'steps': [{'title': s['title'], 'done': s['done'] or (task['done'] and leftover == 'tick')}
                      for s in task['steps']]}
@@ -187,10 +198,32 @@ def plan_task(task, read_on, leftover, warn, files):
     return out
 
 
+def file_uses(lists):
+    """Where each saved file goes: the list, the task, and which copy it is where the task holds several files with its
+    name and size."""
+    uses = {}
+    for number, source in enumerate(lists, 1):
+        for n, task in enumerate(source['tasks'], 1):
+            held = task['images'] + task['pdfs'] + task['others']
+            for f in held:
+                twins = [t['save'] for t in held if (t['name'], t['size']) == (f['name'], f['size'])]
+                copy = f', copy {twins.index(f["save"]) + 1} of {len(twins)}' if len(twins) > 1 else ''
+                uses.setdefault(f['save'], []).append(f'list {number}, task {n} ({task["title"][:50]!r}){copy}')
+    return uses
+
+
 def make(folder, account, completed, leftover):
     export = json.loads((folder / 'export.json').read_text(encoding='utf-8'))
     read_on = dt.date.fromisoformat(export['readOn'])
     problems, notices, lists, files = [], [], [], {}
+    if (folder / 'plan.json').exists():
+        # A file already saved keeps its number, and the number of one no longer listed is not used again.
+        last = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
+        for name, size, nth, save in last.get('files', []):
+            files[name, size, nth] = {'name': name, 'size': size, 'save': save}
+        if 'files' not in last:
+            notices.append('an older version of this script made the last plan, so a number may now mean another file. Check each file in '
+                           'files/ against its save line, then run pages again')
     if not export['lists']:
         problems.append('the export holds no list')
     for source in export['lists']:
@@ -209,20 +242,28 @@ def make(folder, account, completed, leftover):
         problems.append('two lists share a name')
     for line in notices:
         print('note:', line)
+    uses = file_uses(lists)
+    for save, at in uses.items():
+        if len(at) > 1:
+            print(f'note: {len(at)} tasks share files/{save}, because they show one name and size, so compare them in To Do: {"; ".join(at)}')
     if problems:
         for line in problems:
             print('stop:', line)
         print(f'{len(problems)} problems, so no plan was written.')
         return 1
-    plan = {'account': account, 'lists': lists}
+    plan = {'account': account, 'lists': lists, 'files': [[*key, f['save']] for key, f in files.items()]}
     (folder / 'plan.json').write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding='utf-8')
     for n, s in enumerate(lists, 1):
         done = sum(t['done'] for t in s['tasks'])
         print(f'list {n}, {s["name"]!r}: {len(s["tasks"]) - done} open and {done} completed tasks, '
               f'{sum(len(t["steps"]) for t in s["tasks"])} steps, {sum(len(t["images"]) for t in s["tasks"])} images, '
+              f'{sum(len(t["pdfs"]) for t in s["tasks"])} PDFs, '
               f'{sum(t["repeat"] is not None for t in s["tasks"])} repeating')
     for f in files.values():
-        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}')
+        if not (at := uses.get(f['save'])):
+            continue
+        more = f', and {len(at) - 1} more' if len(at) > 1 else ''
+        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}    # {at[0]}{more}')
     return 0
 
 
@@ -240,11 +281,22 @@ def nest_keys(tasks):
     return keys
 
 
-def paste_rows(tasks):
-    """Each image with the row its task sits on, counting tasks and steps from 1, all of them showing."""
+def page_images(saved, names):
+    """The page images made from one PDF, in page order, out of the names in `files/`."""
+    stem = saved.removesuffix('.pdf')
+    pages = [(int(m[1]), name) for name in names if (m := PAGE.search(name)) and name[:m.start()] == stem]
+    return [name for _, name in sorted(pages)]
+
+
+def paste_rows(tasks, names=()):
+    """Each image with the row its task sits on, counting tasks and steps from 1, all of them showing. A PDF gives its
+    page images, or itself with no image where it has none yet."""
     out, row = [], 1
     for n, task in enumerate(tasks, 1):
-        out += [{'image': image['save'], 'row': row, 'task': n, 'title': task['title']} for image in task['images']]
+        images = [(image['save'], None) for image in task['images']]
+        for pdf in task['pdfs']:
+            images += [(page, None) for page in page_images(pdf['save'], names)] or [(None, pdf['save'])]
+        out += [{'image': image, 'pdf': pdf, 'row': row, 'task': n, 'title': task['title']} for image, pdf in images]
         row += 1 + len(task['steps'])
     return out
 
@@ -255,14 +307,23 @@ def keys(folder, number):
         print(f'stop: the plan has lists 1 to {len(lists)}')
         return 1
     tasks = lists[number - 1]['tasks']
+    if any('pdfs' not in task for task in tasks):
+        print('stop: an older version of this script made the plan, so run make again')
+        return 1
     print(f'List {number}, {lists[number - 1]["name"]!r}')
     print('Nest, from the first row selected:')
     for k in nest_keys(tasks):
         extend = f', shift+Down x{k["extend"]}' if k['extend'] else ''
         print(f'  Down x{k["down"]}{extend}, cmd+]    # task {k["task"]}: {k["title"][:50]!r}')
     print('Paste, by row from the top:')
-    for p in sorted(paste_rows(tasks), key=lambda p: (p['image'], p['row'])):
-        print(f'  files/{p["image"]} on row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
+    rows = paste_rows(tasks, [f.name for f in (folder / 'files').glob('*.png')])
+    order = {}  # One file at a time, because the clipboard holds one, and a PDF's pages in order.
+    for p in rows:
+        order.setdefault(p['image'], len(order))
+    for p in sorted(rows, key=lambda p: (order[p['image']], p['row'])):
+        what = f'files/{p["image"]} on' if p['image'] else f'no page images of files/{p["pdf"]} yet, for'
+        print(f'  {what} row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
+    print(f'{sum(p["image"] is not None for p in rows)} images to paste.')
     return 0
 
 

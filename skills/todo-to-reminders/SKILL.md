@@ -7,7 +7,7 @@ description: Move lists from Microsoft To Do into Apple Reminders on a Mac, keep
 
 Microsoft plans to [retire the To Do apps on June 30, 2027](https://office365itpros.com/2026/11/20/to-do-apps-retirement/), and Planner, its replacement, is [not offered to personal accounts](https://taskpocket.io/guides/microsoft-to-do-retiring/). This skill copies lists into Reminders with their structure, then reads the copy back and compares it with the plan made from the original. It never edits or deletes anything in To Do.
 
-It was worked out on one real move on 2026-12-25: two lists, 59 tasks, 368 steps and 15 image attachments, with no difference found in the read-back. The scripts here were generalized from that move afterwards. The reader gave the same counts on the larger list, and the planner agreed with what was already in Reminders. The other repeat patterns were tried on a made-up list. Only PNG images have been pasted.
+It was worked out on one real move on 2026-12-25: two lists, 59 tasks, 368 steps and 15 image attachments, with no difference found in the read-back. The scripts here were generalized from that move afterwards. The reader gave the same counts on the larger list, and the planner agreed with what was already in Reminders. The other repeat patterns were tried on a made-up list. A second move, of 78 lists on 2026-12-26, pasted PNG and JPEG images and the pages of two PDFs. Those page images came from `pdftoppm`, a tool that is not part of macOS, at the 200 dots an inch `pages` uses. The images `pages` makes have not been pasted yet, so check the first one on the screen.
 
 ## What it needs
 
@@ -59,8 +59,12 @@ python3 -I <skill>/scripts/plan.py make <run> --account iCloud --completed keep 
 It writes `<run>/plan.json` and prints each list's number and counts. Three kinds of line need an action.
 
 1. **`stop:`** names a date, repeat or label it could not read, and no plan was written. Look at that task in To Do and ask the owner what it should be. Write their answer over that label in `<run>/export.json`, in a form the planner reads, such as `Repeat | Every 2 weeks, Monday`, then run `make` again. Never write a guess there, and list each change in the report.
-2. **`note:`** names something that will differ from To Do. Pass it on in the report.
-3. **`save`** names an attachment and the file to save it as. Save it as described below, then check that its size agrees with To Do's. The same picture often sits on many repeats of one task, so it is saved once. Two files that share a name but not a size get a line each. Two that share both count as one, so compare them when two different tasks show the same common name, such as `image.png`.
+2. **`note:`** names something that will differ from To Do, so pass it on in the report. Where the line asks for a check, do that first.
+3. **`save`** names an attachment and the file to save it as. The end of the line says which list and task holds it. Save it as described below, then check that its size agrees with To Do's. Name and size alone do not settle which photo it is, because two photos added in the same minute can show the same of both.
+    1. **On one task**, each such photo gets its own line, marked `copy 1 of 2` and so on in the task's order. Run `cmp` on the saved copies. If they are the same, look at the task again, because one photo was probably downloaded twice.
+    2. **On two tasks**, they count as one file, because the same picture often sits on many repeats of one task. `make` prints a `note:` naming every task that shares a file. Look at each in To Do. If a task's picture is not the one saved, change the name in that task's label in `<run>/export.json` and run `make` again, which gives it a number of its own.
+
+Running `make` again keeps the number of every file it has listed before, because `<run>/plan.json` records them. So leave that file in place. The exception is a task that holds several files with one name and size, because `make` counts those copies in order. If one of them is renamed or removed, change the names of all the others too, each to a name not used before, so each gets a new number. Then save them again.
 
 Save attachments one at a time, because a download arrives under a name from To Do, and that name must not be typed into a command. Before each download, make the folder and a marker.
 
@@ -74,7 +78,7 @@ Then download the file from its task, wait until the browser says it has finishe
 find ~/Downloads -maxdepth 1 -type f -newer <run>/mark ! -name '.*' ! -name '*.crdownload' ! -name '*.part' -exec mv -n {} <run>/files/1.png \;
 ```
 
-The command never replaces a file, so if the size disagrees, or the new download is still where it was, move the wrong file in `<run>/files/` aside and run it again. If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something.
+The command never replaces a file, so if the size disagrees, or the new download is still where it was, move the wrong file in `<run>/files/` aside and run it again. If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something. The next step makes images of a PDF's pages. Apple's own PDF library reads the file for that, with the same access to the Mac as the rest of the session, so move a PDF aside if the owner does not trust who sent it.
 
 **Table:** How each part of a task is carried over
 
@@ -88,12 +92,13 @@ The command never replaces a file, so if the size disagrees, or the new download
 | Alert on a completed task | Left off |
 | Repeat on a completed task | Left off, so it creates no new copy |
 | Completion date | The same date, at noon, because To Do shows no time |
-| Link, category, assigned person or file that is not an image | A line in the note |
+| PDF | An image of each page, and a line in the note naming the file |
+| Link, category, assigned person or file of any other kind | A line in the note |
 
 Three of these need a reason.
 
 1. **An alert on another day.** Reminders shows the alert's day in place of the due day when the two differ, so setting it would show a wrong due date.
-2. **A file that is not an image.** Reminders ignored a pasted PDF file and showed an empty box for pasted PDF data. The file stays in `<run>/files/`, and the note names it.
+2. **A file that is not an image.** Reminders takes images only. It ignored a pasted PDF file and showed an empty box for pasted PDF data, so a PDF goes in as images of its pages. An image has no text to select and no links to tap, so the PDF itself stays in `<run>/files/` and the note names it, as it does for every other kind of file.
 3. **`Weekdays`.** To Do shows that word for any weekly repeat on Monday to Friday, even one every two weeks. The plan reads it as every week and prints a `note:`, so check it in To Do.
 
 To Do's My Day is not carried over.
@@ -104,6 +109,14 @@ To Do's My Day is not carried over.
 swiftc -O <skill>/scripts/reminders.swift -o <run>/reminders
 ```
 
+Where a `save` line named a PDF, make an image of each of its pages. This needs no access to Reminders.
+
+```bash
+<run>/reminders pages <run>
+```
+
+It saves `7.pdf` as `7-page-1.png`, `7-page-2.png` and so on, and says how many pages each PDF has. Ask the owner which pages to keep when a PDF has more than about ten, and move the other page images out of `<run>/files/`. Running `pages` again makes every page again, and moves the older images into a folder it names. A PDF gets no images when it needs a password, is damaged, is missing a page, or has more than 200 pages. `pages` says so and exits 1 once the others are done. The note still names that PDF, so list it in the report. A page whose content is damaged can come out blank or partly drawn. `pages` names a blank one, but not a partly drawn one, so look at each page image before pasting it.
+
 ```bash
 <run>/reminders check <run>
 ```
@@ -112,7 +125,7 @@ swiftc -O <skill>/scripts/reminders.swift -o <run>/reminders
 <run>/reminders create <run>
 ```
 
-The first run brings up macOS's own request for access to Reminders, which the owner answers. `check` stops if the account already has a list with a planned name. Ask the owner what to do then. Never delete or merge into their list.
+The first run of `check` brings up macOS's own request for access to Reminders, which the owner answers. `check` stops if the account already has a list with a planned name. Ask the owner what to do then. Never delete or merge into their list.
 
 `create` saves every task and step as a flat, open entry with no date. That is on purpose. Reminders hides completed tasks, and the next two steps count rows on the screen. `<run>/ids.json` records what was created, and is written again after every task. If `create` stops part way, tell the owner which lists that file names and ask them to delete those lists in Reminders. Then rename `ids.json` and run `create` again.
 
@@ -132,13 +145,13 @@ Extend a selection with `shift+Down`. A click with shift held does not extend it
 
 ## 5. Paste the images
 
-`keys` also prints the row each image goes on, counted from the top with every step showing. Put an image on the clipboard, select its row, and press `cmd+v`. The file is the one `keys` names, such as `1.png`.
+`keys` also prints the row each image goes on, counted from the top with every step showing. Put an image on the clipboard, select its row, and press `cmd+v`. The file is the one `keys` names, such as `1.png`. A PDF's pages are listed in order, so paste them in that order. A line that says a PDF has no page images yet means `pages` has not run, or made none for that PDF. The last line counts the pastes, so compare it with what the screen shows.
 
 ```bash
 osascript -e 'set the clipboard to (read (POSIX file "<run>/files/1.png") as «class PNGf»)'
 ```
 
-For another image type, try one task first and look at the result. Reload the clipboard after any interruption, because the owner may have copied something. This replaces what the clipboard held, so say so in the report.
+For a JPEG, write `JPEG picture` in place of `«class PNGf»`. For another image type, try one task first and look at the result. Reload the clipboard after any interruption, because the owner may have copied something. This replaces what the clipboard held, so say so in the report.
 
 ## 6. Make the group
 
@@ -167,7 +180,7 @@ Scripts cannot read nesting, images or groups, so check those three on the scree
 Give the counts per list, what `compare` found, and what was checked only by eye. List every `note:` line and anything that differs from To Do. Then name four things.
 
 1. The clipboard was overwritten.
-2. The run folder holds a copy of the tasks and files. The owner decides when to delete it, and To Do still shows the original until the apps retire.
+2. The run folder holds a copy of the tasks and files. The owner decides when to delete it, and To Do still shows the original until the apps retire. The notes name the PDFs and other files kept in `<run>/files/`, so those need a lasting home first.
 3. The Clear button above a list in Reminders deletes its completed tasks. They stay in Recently Deleted for 30 days.
 4. The app that ran the Swift tool may keep its access to every reminder. The owner can switch it off in System Settings, under Privacy & Security, then Reminders.
 
