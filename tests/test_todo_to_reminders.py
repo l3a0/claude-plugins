@@ -4,7 +4,7 @@
     python3 tests/test_todo_to_reminders.py
 
 The reader runs under node on a stand-in page. The Swift tool needs a Mac and a Reminders account, so no test here
-runs it, and one check holds only that it names every field the planner writes.
+runs it. A few checks read its source instead, for the names and tables the planner relies on.
 """
 import importlib.util
 import json
@@ -102,14 +102,18 @@ check('a repeat with no due date is refused', refused(lambda: planned(items=['Re
 got, _ = planned(files=['PNG | A.PNG | 3.2MB  Image', 'PDF | b.pdf | 1MB  File'], categories='Blue category',
                  links=[{'text': 'Open', 'url': 'https://example.com/'}, {'text': 'x', 'url': 'https://example.com/n'}],
                  note='See https://example.com/n')
-check('images are pasted and the rest goes in the note', (got['images'], got['note']),
-      ([{'name': 'A.PNG', 'size': '3.2MB', 'save': '1.png'}], 'See https://example.com/n\n\nOpen: https://example.com/\n\nCategories in To Do: Blue category\n\n'
+check('images are pasted, a PDF is listed for its pages, and files that are not images go in the note', (got['images'], got['pdfs'], got['note']),
+      ([{'name': 'A.PNG', 'size': '3.2MB', 'save': '1.png'}], [{'name': 'b.pdf', 'size': '1MB', 'save': '2.pdf'}], 'See https://example.com/n\n\nOpen: https://example.com/\n\nCategories in To Do: Blue category\n\n'
                   'File kept outside Reminders: b.pdf, saved as 2.pdf'))
 check('the assignee goes in the note', planned(items=['Assigned to Sam Lee'])[0]['note'], 'Assigned to Sam Lee in To Do')
 named = {}
 check('one file is saved once, and its name reaches no path',
       [plan.plan_file(f, named)['save'] for f in ('PNG | a.png | 1MB  Image', 'PNG | a.png | 2MB  Image', 'PNG | a.png | 1MB  Image',
                                                   "PNG | x'; rm ../y | 1MB  File")], ['1.png', '2.png', '1.png', '3'])
+twins, shared = ['PNG | a.jpeg | 3MB  Image', 'PNG | b.jpeg | 3MB  Image', 'PNG | a.jpeg | 3MB  Image'], {}
+check('two files with one name and size on one task are two files, and a repeat of the task shares both',
+      [[f['save'] for f in plan.plan_task(task(files=twins), DAY, 'keep', None, shared)['images']] for _ in range(2)],
+      [['1.jpeg', '2.jpeg', '3.jpeg']] * 2)
 DONE = dict(done=True, stamp='Completed on Sun, June 7', items=['Overdue, Sat, June 6', 'Repeat | Yearly'],
             steps=[{'title': 'a', 'done': True}, {'title': 'b', 'done': False}])
 got, _ = planned(**DONE)
@@ -133,8 +137,8 @@ check('a completed task with no completion date is refused', refused(lambda: pla
 
 # --- keys ----------------------------------------------------------------------------------------------------------
 step = [{'title': 's', 'done': False}]
-tasks = [{'title': 'A', 'steps': step * 3, 'images': [{'save': '1.png'}]}, {'title': 'B', 'steps': [], 'images': []},
-         {'title': 'C', 'steps': step, 'images': [{'save': '1.png'}, {'save': '2.png'}]}]
+tasks = [{'title': 'A', 'steps': step * 3, 'images': [{'save': '1.png'}], 'pdfs': []}, {'title': 'B', 'steps': [], 'images': [], 'pdfs': [{'save': '7.pdf'}, {'save': '8.pdf'}]},
+         {'title': 'C', 'steps': step, 'images': [{'save': '1.png'}, {'save': '2.png'}], 'pdfs': []}]
 rows = [(n, k) for n, t in enumerate(tasks, 1) for k in ['task'] + ['step'] * len(t['steps'])]
 
 
@@ -149,8 +153,11 @@ def walk(tasks):
 
 
 check('the keys select each task\'s steps and nothing else', walk(tasks), [[(1, 'step')] * 3, [(3, 'step')]])
-check('each image lands on its task\'s row', [(p['image'], rows[p['row'] - 1]) for p in plan.paste_rows(tasks)],
-      [('1.png', (1, 'task')), ('1.png', (3, 'task')), ('2.png', (3, 'task'))])
+PAGES = ['7-page-10.png', '7-page-2.png', '17-page-1.png', '7-page-1.png', '7.png', '7-page-3-small.png']
+check('each image and each page of a PDF lands on its task\'s row, with a PDF that has no pages named',
+      [(p['image'], p['pdf'], rows[p['row'] - 1]) for p in plan.paste_rows(tasks, PAGES)],
+      [('1.png', None, (1, 'task')), ('7-page-1.png', None, (2, 'task')), ('7-page-2.png', None, (2, 'task')),
+       ('7-page-10.png', None, (2, 'task')), (None, '8.pdf', (2, 'task')), ('1.png', None, (3, 'task')), ('2.png', None, (3, 'task'))])
 
 # --- the comparison ------------------------------------------------------------------------------------------------
 FIELDS = ('title', 'note', 'priority', 'done', 'due', 'time', 'alarm', 'repeat', 'completed')
@@ -233,6 +240,20 @@ Paste, by row from the top:
   files/1.png on row 5    # task 2: 'Leave\\n  Down x1, delete'
   files/1.png on row 8    # task 3: 'Task'
 """))
+    export(tmp, ('A', [task('Ticket', files=['PDF | t.PDF | 1MB  File', *PICTURE]), task('Bag', files=PICTURE)]))
+    run('make', tmp)
+    before = run('keys', tmp, '1')[1].splitlines()[3:]
+    (tmp / 'files').mkdir()
+    for page in ('1-page-2.png', '1-page-1.png'):
+        (tmp / 'files' / page).touch()
+    check('keys names a PDF with no page images, then each page once they are there, one file at a time',
+          (before, run('keys', tmp, '1')[1].splitlines()[3:]),
+          (["  files/2.png on row 1    # task 1: 'Ticket'", "  files/2.png on row 2    # task 2: 'Bag'",
+            "  no page images of files/1.pdf yet, for row 1    # task 1: 'Ticket'"],
+           ["  files/2.png on row 1    # task 1: 'Ticket'", "  files/2.png on row 2    # task 2: 'Bag'",
+            "  files/1-page-1.png on row 1    # task 1: 'Ticket'", "  files/1-page-2.png on row 1    # task 1: 'Ticket'"]))
+    export(tmp, ('Café', [task('Beans')]), ('Trips', trips))
+    run('make', tmp)
     check('keys stops on a list that is not there', [run('keys', tmp, n)[0] for n in ('0', '3')], [1, 1])
 
     made_ids, made_back = {}, {}
@@ -260,8 +281,10 @@ Paste, by row from the top:
           (made['account'], [t['title'] for t in made['lists'][1]['tasks']]), ('Work', ['Pack', 'Leave\n  Down x1, delete']))
     swift = (SCRIPTS / 'reminders.swift').read_text(encoding='utf-8')
     declared = swift[swift.index('struct Task'):swift.index('struct List')]
-    check('the Swift tool declares every field but the images',
-          {f for f in set(made['lists'][0]['tasks'][0]) - {'images'} if not re.search(rf'\b{f}`?:', declared)}, set())
+    check('the Swift tool declares every field but the images and PDFs',
+          {f for f in set(made['lists'][0]['tasks'][0]) - {'images', 'pdfs'} if not re.search(rf'\b{f}`?:', declared)}, set())
+    check('the Swift tool names a page image the way the planner looks for it',
+          ('lastPathComponent)-page-\\(n).png")' in swift, plan.page_images('7.pdf', ['7-page-1.png'])), (True, ['7-page-1.png']))
     # finish and dump read one table each way, so a wrong order would agree with itself. EventKit counts Sunday as 1.
     check('the Swift tool counts weekdays from Sunday',
           'let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]' in swift, True)

@@ -2,6 +2,7 @@
 // for reminders, and it never deletes a list or a reminder.
 //
 //     swiftc -O reminders.swift -o <run folder>/reminders
+//     <run folder>/reminders pages  <run folder>   makes an image of each page of each PDF in files/
 //     <run folder>/reminders check  <run folder>   is there access, does the account exist, are the names free
 //     <run folder>/reminders create <run folder>   saves each task and step as a flat, open entry, in order
 //     <run folder>/reminders finish <run folder>   sets dates, alerts and repeats, then ticks what was done
@@ -11,6 +12,7 @@
 // need every entry showing, and Reminders hides a completed task, so nothing is ticked until finish. Dates wait for
 // finish too, so a task that is long overdue sends no alert while the lists are being arranged.
 import EventKit
+import PDFKit
 
 struct Repeat: Codable { let unit: String; let interval: Int; let days: [String] }
 struct Step: Codable { let title: String; let done: Bool }
@@ -25,12 +27,57 @@ struct MadeList: Codable { let list: String; let tasks: [Made] }
 
 func stop(_ text: String) -> Never { print("stop:", text); exit(1) }
 
-let commands = ["check", "create", "finish", "dump"]
+let commands = ["pages", "check", "create", "finish", "dump"]
 guard CommandLine.arguments.count == 3, commands.contains(CommandLine.arguments[1]) else {
   stop("usage: reminders \(commands.joined(separator: "|")) <run folder>")
 }
 let command = CommandLine.arguments[1]
 let folder = URL(fileURLWithPath: CommandLine.arguments[2])
+
+// Reminders takes no PDF, so each page becomes an image it does take. This opens no reminder and asks for no access.
+func pages() throws {
+  let files = folder.appendingPathComponent("files")
+  let pdfs = try FileManager.default.contentsOfDirectory(at: files, includingPropertiesForKeys: nil)
+    .filter { $0.pathExtension == "pdf" }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+  var failed = 0
+  for pdf in pdfs {
+    guard let document = PDFDocument(url: pdf), !document.isLocked, document.pageCount > 0 else {
+      print("cannot read \(pdf.lastPathComponent). It may need a password, or be damaged")
+      failed += 1
+      continue
+    }
+    for n in 1...document.pageCount {
+      guard let page = document.page(at: n - 1), let image = draw(page) else { stop("cannot draw page \(n) of \(pdf.lastPathComponent)") }
+      let to = files.appendingPathComponent("\(pdf.deletingPathExtension().lastPathComponent)-page-\(n).png")
+      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { stop("cannot save \(to.lastPathComponent)") }
+      try data.write(to: to, options: .atomic)
+    }
+    print("\(pdf.lastPathComponent): \(document.pageCount) pages")
+  }
+  if failed > 0 { stop("\(failed) of \(pdfs.count) PDFs gave no images") }
+}
+
+// 200 dots an inch keeps small print readable, and the cap keeps a poster-sized page from filling memory.
+func draw(_ page: PDFPage) -> CGImage? {
+  var size = page.bounds(for: .cropBox).size
+  if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
+  guard size.width > 0, size.height > 0 else { return nil }
+  let scale = min(200 / 72, 5000 / max(size.width, size.height))
+  guard let context = CGContext(
+    data: nil, width: max(1, Int(size.width * scale)), height: max(1, Int(size.height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
+    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+  context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+  context.scaleBy(x: scale, y: scale)
+  page.draw(with: .cropBox, to: context)
+  return context.makeImage()
+}
+
+if command == "pages" {
+  try pages()
+  exit(0)
+}
+
 let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: folder.appendingPathComponent("plan.json")))
 let idsFile = folder.appendingPathComponent("ids.json")
 let store = EKEventStore()

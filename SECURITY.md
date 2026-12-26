@@ -177,7 +177,10 @@ exact access). Reports of particular interest:
   the export over as a browser download. `plan.py` reads and writes only the
   run folder it is given. `reminders.swift` also reads the name and account of
   every Reminders list, to find a clash, and writes only to
-  lists and reminders it created.
+  lists and reminders it created. Its `pages` command touches no reminder. It
+  opens each PDF in the run folder's `files/`, which a shared list may have
+  supplied, with Apple's PDFKit library, and writes an image of each page
+  beside it.
   None of the three makes a network call of its own, though Reminders syncs an
   iCloud list to Apple. Claude nests steps, pastes images and makes the group
   by controlling the screen, where an instruction and a screenshot guard the

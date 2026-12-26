@@ -11,8 +11,9 @@ dates and repeats as English text, so each one is parsed here. A text this scrip
 such text of each task listed and no plan written, because a guess would put a wrong date in a list the owner relies on.
 It also names a file under `files/` for each attachment, so no name from To Do reaches a command or a path.
 
-`keys` prints the key presses that nest a list's steps and paste its images, counted from the plan's own rows. It takes
-the list's number, which `make` prints, for the same reason. Text from To Do prints in quotes with line breaks escaped,
+`keys` prints the key presses that nest a list's steps and paste its images, counted from the plan's own rows. A PDF is
+pasted as the page images `reminders.swift pages` made from it. It takes the list's number, which `make` prints, for the
+same reason as the file names. Text from To Do prints in quotes with line breaks escaped,
 so a title cannot pass for a line of output.
 
 `compare` reads back.json, which `reminders.swift dump` wrote, and lists every way it differs from the plan. It exits 1
@@ -32,6 +33,7 @@ DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sun
 UNITS = {'daily': 'day', 'weekly': 'week', 'monthly': 'month', 'yearly': 'year'}
 NEAR = {'today': 0, 'later today': 0, 'tomorrow': 1, 'yesterday': -1}
 IMAGE = re.compile(r'\.(png|jpe?g|heic|gif|tiff?)$', re.I)
+PAGE = re.compile(r'-page-(\d+)\.png$')  # The page images reminders.swift makes, such as 7-page-1.png
 STARRED = 1  # The priority Reminders shows as !!!
 
 
@@ -132,18 +134,19 @@ def plan_note(task, assigned, kept):
     return '\n\n'.join(parts)
 
 
-def plan_file(label, files):
+def plan_file(label, files, nth=0):
     """One attachment's name and size, and the file to save it as. A label reads as `PNG | name.png | 3.2MB  Image`. The
-    same name and size on two tasks is one file, and `files` holds those named so far."""
+    same name and size on two tasks is one file, and `files` holds those named so far. Twice on one task is two files,
+    because To Do gives photos a name made from the minute, so `nth` counts the same label earlier on the task."""
     name, size = label, ''
     before, _, after = label.rpartition(' | ')
     if before and (found := re.match(r'[0-9.,]+ ?(?:[KMG]?B|bytes)(?:  |$)', after)):
         name, size = before, found[0].strip()
     name = name.partition(' | ')[2] or name
-    if (name, size) not in files:
+    if (name, size, nth) not in files:
         ending = re.search(r'\.[A-Za-z0-9]{1,5}$', name)
-        files[name, size] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
-    return files[name, size]
+        files[name, size, nth] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
+    return files[name, size, nth]
 
 
 def plan_task(task, read_on, leftover, warn, files):
@@ -153,10 +156,11 @@ def plan_task(task, read_on, leftover, warn, files):
         # With nothing left to alert, the alert's day would only make the task look overdue.
         warn(f'its only date is an alert set for {remind[0]}, which has passed, so it gets no date')
         remind = None
-    attached = [plan_file(f, files) for f in task['files']]
+    attached = [plan_file(f, files, task['files'][:n].count(f)) for n, f in enumerate(task['files'])]
     out = {'title': task['title'], 'priority': STARRED if task['important'] else 0, 'done': task['done'],
            'due': None, 'time': None, 'alarm': None, 'repeat': None, 'completed': None,
            'images': [f for f in attached if IMAGE.search(f['name'])],
+           'pdfs': [f for f in attached if f['save'].endswith('.pdf')],
            'note': plan_note(task, labels['assigned'], [f for f in attached if not IMAGE.search(f['name'])]),
            'steps': [{'title': s['title'], 'done': s['done'] or (task['done'] and leftover == 'tick')}
                      for s in task['steps']]}
@@ -240,11 +244,22 @@ def nest_keys(tasks):
     return keys
 
 
-def paste_rows(tasks):
-    """Each image with the row its task sits on, counting tasks and steps from 1, all of them showing."""
+def page_images(saved, names):
+    """The page images made from one PDF, in page order, out of the names in `files/`."""
+    stem = saved.removesuffix('.pdf')
+    pages = [(int(m[1]), name) for name in names if (m := PAGE.search(name)) and name[:m.start()] == stem]
+    return [name for _, name in sorted(pages)]
+
+
+def paste_rows(tasks, names=()):
+    """Each image with the row its task sits on, counting tasks and steps from 1, all of them showing. A PDF gives its
+    page images, or itself with no image where it has none yet."""
     out, row = [], 1
     for n, task in enumerate(tasks, 1):
-        out += [{'image': image['save'], 'row': row, 'task': n, 'title': task['title']} for image in task['images']]
+        images = [(image['save'], None) for image in task['images']]
+        for pdf in task['pdfs']:
+            images += [(page, None) for page in page_images(pdf['save'], names)] or [(None, pdf['save'])]
+        out += [{'image': image, 'pdf': pdf, 'row': row, 'task': n, 'title': task['title']} for image, pdf in images]
         row += 1 + len(task['steps'])
     return out
 
@@ -261,8 +276,13 @@ def keys(folder, number):
         extend = f', shift+Down x{k["extend"]}' if k['extend'] else ''
         print(f'  Down x{k["down"]}{extend}, cmd+]    # task {k["task"]}: {k["title"][:50]!r}')
     print('Paste, by row from the top:')
-    for p in sorted(paste_rows(tasks), key=lambda p: (p['image'], p['row'])):
-        print(f'  files/{p["image"]} on row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
+    rows = paste_rows(tasks, [f.name for f in (folder / 'files').glob('*.png')])
+    order = {}  # One file at a time, because the clipboard holds one, and a PDF's pages in order.
+    for p in rows:
+        order.setdefault(p['image'], len(order))
+    for p in sorted(rows, key=lambda p: (order[p['image']], p['row'])):
+        what = f'files/{p["image"]} on' if p['image'] else f'no page images of files/{p["pdf"]} yet, for'
+        print(f'  {what} row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
     return 0
 
 
