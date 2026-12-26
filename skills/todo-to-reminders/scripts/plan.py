@@ -134,15 +134,19 @@ def plan_note(task, assigned, kept):
     return '\n\n'.join(parts)
 
 
-def plan_file(label, files, nth=0):
-    """One attachment's name and size, and the file to save it as. A label reads as `PNG | name.png | 3.2MB  Image`. The
-    same name and size on two tasks is one file, and `files` holds those named so far. Twice on one task is two files,
-    because To Do gives photos a name made from the minute, so `nth` counts the same label earlier on the task."""
+def read_file(label):
+    """One attachment's name and size. A label reads as `PNG | name.png | 3.2MB  Image`."""
     name, size = label, ''
     before, _, after = label.rpartition(' | ')
     if before and (found := re.match(r'[0-9.,]+ ?(?:[KMG]?B|bytes)(?:  |$)', after)):
         name, size = before, found[0].strip()
-    name = name.partition(' | ')[2] or name
+    return name.partition(' | ')[2] or name, size
+
+
+def plan_file(name, size, files, nth=0):
+    """One attachment and the file to save it as. The same name and size on two tasks is one file, and `files` holds those
+    named so far. Twice on one task is two files, because To Do gives photos a name made from the minute, so `nth` counts
+    the ones with this name and size earlier on the task."""
     if (name, size, nth) not in files:
         ending = re.search(r'\.[A-Za-z0-9]{1,5}$', name)
         files[name, size, nth] = {'name': name, 'size': size, 'save': f'{len(files) + 1}{ending[0].lower() if ending else ""}'}
@@ -156,7 +160,8 @@ def plan_task(task, read_on, leftover, warn, files):
         # With nothing left to alert, the alert's day would only make the task look overdue.
         warn(f'its only date is an alert set for {remind[0]}, which has passed, so it gets no date')
         remind = None
-    attached = [plan_file(f, files, task['files'][:n].count(f)) for n, f in enumerate(task['files'])]
+    names = [read_file(f) for f in task['files']]
+    attached = [plan_file(*f, files, names[:n].count(f)) for n, f in enumerate(names)]
     pdfs = [f for f in attached if f['save'].endswith('.pdf')]
     out = {'title': task['title'], 'priority': STARRED if task['important'] else 0, 'done': task['done'],
            'due': None, 'time': None, 'alarm': None, 'repeat': None, 'completed': None,
@@ -193,8 +198,8 @@ def plan_task(task, read_on, leftover, warn, files):
 
 
 def file_uses(lists):
-    """Where each saved file goes: its list and task numbers, the task's title, and which copy it is where the task holds
-    several files with its name and size."""
+    """Where each saved file goes: the list, the task, and which copy it is where the task holds several files with its
+    name and size."""
     uses = {}
     for number, source in enumerate(lists, 1):
         for n, task in enumerate(source['tasks'], 1):
@@ -202,7 +207,7 @@ def file_uses(lists):
             for f in held:
                 twins = [t['save'] for t in held if (t['name'], t['size']) == (f['name'], f['size'])]
                 copy = f', copy {twins.index(f["save"]) + 1} of {len(twins)}' if len(twins) > 1 else ''
-                uses.setdefault(f['save'], []).append((f'list {number}, task {n} ({task["title"][:50]!r}){copy}', task['title']))
+                uses.setdefault(f['save'], []).append(f'list {number}, task {n} ({task["title"][:50]!r}){copy}')
     return uses
 
 
@@ -230,10 +235,8 @@ def make(folder, account, completed, leftover):
         print('note:', line)
     uses = file_uses(lists)
     for save, at in uses.items():
-        titles = {title: where for where, title in reversed(at)}
-        if len(titles) > 1:
-            print(f'note: files/{save} is shared by {" and ".join(reversed(titles.values()))}, because they show one name and size. '
-                  'Compare them in To Do')
+        if len(at) > 1:
+            print(f'note: {len(at)} tasks share files/{save}, because they show one name and size, so compare them in To Do: {"; ".join(at)}')
     if problems:
         for line in problems:
             print('stop:', line)
@@ -250,7 +253,7 @@ def make(folder, account, completed, leftover):
     for f in files.values():
         at = uses[f['save']]
         more = f', and {len(at) - 1} more' if len(at) > 1 else ''
-        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}    # {at[0][0]}{more}')
+        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}    # {at[0]}{more}')
     return 0
 
 

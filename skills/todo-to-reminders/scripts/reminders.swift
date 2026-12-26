@@ -36,17 +36,23 @@ let folder = URL(fileURLWithPath: CommandLine.arguments[2])
 
 // Reminders takes no PDF, so each page becomes an image it does take. This opens no reminder and asks for no access.
 func pages() throws {
-  let files = folder.appendingPathComponent("files"), drawing = folder.appendingPathComponent("drawing"), manager = FileManager.default
+  let files = folder.appendingPathComponent("files"), run = UUID().uuidString, manager = FileManager.default
   let found = try manager.contentsOfDirectory(at: files, includingPropertiesForKeys: nil)
   let pdfs = found.filter { $0.pathExtension == "pdf" }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
   var failed = 0
   for pdf in pdfs {
     let stem = pdf.deletingPathExtension().lastPathComponent, name = pdf.lastPathComponent.debugDescription
-    // Images from an earlier run may show another PDF's pages.
-    for old in found where old.lastPathComponent.hasPrefix(stem + "-page-") && old.pathExtension == "png" { try manager.removeItem(at: old) }
+    // Images from an earlier run may show another PDF's pages, and the owner may have made some by hand.
+    let old = found.filter { $0.lastPathComponent.hasPrefix(stem + "-page-") && $0.pathExtension == "png" }
+    if !old.isEmpty {
+      let aside = folder.appendingPathComponent("old-pages-\(run)")
+      try manager.createDirectory(at: aside, withIntermediateDirectories: true)
+      for image in old { try manager.moveItem(at: image, to: aside.appendingPathComponent(image.lastPathComponent)) }
+      print("\(name): moved \(old.count) older images to \(aside.lastPathComponent)")
+    }
     do {
       // A PDF's images move into files/ only once all are drawn, so a run that stops part way leaves none.
-      try? manager.removeItem(at: drawing)
+      let drawing = folder.appendingPathComponent("drawing-\(run)")
       try manager.createDirectory(at: drawing, withIntermediateDirectories: false)
       defer { try? manager.removeItem(at: drawing) }
       let count = try drawAll(pdf, into: drawing) { "\(stem)-page-\($0).png" }
@@ -72,8 +78,11 @@ func drawAll(_ pdf: URL, into drawing: URL, named: (Int) -> String) throws -> In
   for n in 1...document.pageCount {
     // Without the pool, every page drawn stays in memory until the end.
     try autoreleasepool {
-      // A missing page shifts the ones after it up, and leaves an empty one at the end.
-      guard let page = document.page(at: n - 1), page.pageRef != nil, let image = draw(page, n, pdf),
+      // A missing page shifts the ones after it up, and leaves an empty one at the end, so its number is not known.
+      guard let page = document.page(at: n - 1), page.pageRef != nil else {
+        throw Unreadable(why: "one of its \(document.pageCount) pages is missing or empty")
+      }
+      guard let image = draw(page, n, pdf),
         let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
       else { throw Unreadable(why: "page \(n) of \(document.pageCount) cannot be drawn") }
       try data.write(to: drawing.appendingPathComponent(named(n)))
@@ -98,7 +107,17 @@ func draw(_ page: PDFPage, _ n: Int, _ pdf: URL) -> CGImage? {
   context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
   context.scaleBy(x: scale, y: scale)
   page.draw(with: .cropBox, to: context)
+  if isBlank(context) { print("\(pdf.lastPathComponent.debugDescription): page \(n) came out blank, so compare it with the PDF") }
   return context.makeImage()
+}
+
+// A page with damaged content draws nothing and reports no error. Every dot is the same when the first row's dots all match
+// and each row matches the first.
+func isBlank(_ context: CGContext) -> Bool {
+  guard let dots = context.data else { return false }
+  let row = context.width * 4
+  return memcmp(dots, dots + 4, row - 4) == 0
+    && (1..<context.height).allSatisfy { memcmp(dots, dots + $0 * context.bytesPerRow, row) == 0 }
 }
 
 if command == "pages" {

@@ -62,9 +62,9 @@ It writes `<run>/plan.json` and prints each list's number and counts. Three kind
 2. **`note:`** names something that will differ from To Do, so pass it on in the report. A note that a file is shared asks for a look first, as item 3 says.
 3. **`save`** names an attachment and the file to save it as. The end of the line says which list and task holds it. Save it as described below, then check that its size agrees with To Do's. Name and size alone do not settle which photo it is, because two photos added in the same minute can show the same of both.
     1. **On one task**, each such photo gets its own line, marked `copy 1 of 2` and so on in the task's order. Run `cmp` on the saved copies. If they are the same, look at the task again, because one photo was probably downloaded twice.
-    2. **On two tasks**, they count as one file, because the same picture often sits on many repeats of one task. Where the titles differ, `make` prints a `note:`. Open both in To Do. If the pictures differ, change the name in one task's label in `<run>/export.json` and run `make` again.
+    2. **On two tasks**, they count as one file, because the same picture often sits on many repeats of one task. `make` prints a `note:` naming every task that shares a file. Look at each in To Do. If the pictures differ, change the name in the odd one's label in `<run>/export.json` and run `make` again.
 
-Running `make` again can change the numbers. So check every file already in `<run>/files/` against the new `save` lines, and do it before `create`, because the notes name the numbers too.
+Running `make` again can change the numbers. So check every file already in `<run>/files/` against the new `save` lines, and do it before `create`, because the notes name the numbers too. If a PDF's number changed, run `pages` from the next step again, because its page images carry the old one.
 
 Save attachments one at a time, because a download arrives under a name from To Do, and that name must not be typed into a command. Before each download, make the folder and a marker.
 
@@ -115,7 +115,7 @@ Where a `save` line named a PDF, make an image of each of its pages. This needs 
 <run>/reminders pages <run>
 ```
 
-It saves `7.pdf` as `7-page-1.png`, `7-page-2.png` and so on, and says how many pages each PDF has. Ask the owner which pages to keep when a PDF has more than about ten, and move the other page images out of `<run>/files/`. Running `pages` again makes every page again. A PDF gets no images when it needs a password, holds a page that cannot be drawn, or has more than 200 pages. `pages` says so and exits 1 once the others are done. The note still names that PDF, so list it in the report.
+It saves `7.pdf` as `7-page-1.png`, `7-page-2.png` and so on, and says how many pages each PDF has. Ask the owner which pages to keep when a PDF has more than about ten, and move the other page images out of `<run>/files/`. Running `pages` again makes every page again, and moves the older images into a folder it names. A PDF gets no images when it needs a password, is damaged, is missing a page, or has more than 200 pages. `pages` says so and exits 1 once the others are done. The note still names that PDF, so list it in the report. A page whose content is damaged can come out blank or partly drawn. `pages` names a blank one, but not a partly drawn one, so look at each page image before pasting it.
 
 ```bash
 <run>/reminders check <run>
