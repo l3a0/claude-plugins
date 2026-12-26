@@ -215,6 +215,14 @@ def make(folder, account, completed, leftover):
     export = json.loads((folder / 'export.json').read_text(encoding='utf-8'))
     read_on = dt.date.fromisoformat(export['readOn'])
     problems, notices, lists, files = [], [], [], {}
+    if (folder / 'plan.json').exists():
+        # A file already saved keeps its number, and the number of one no longer listed is not used again.
+        last = json.loads((folder / 'plan.json').read_text(encoding='utf-8'))
+        for name, size, nth, save in last.get('files', []):
+            files[name, size, nth] = {'name': name, 'size': size, 'save': save}
+        if 'files' not in last:
+            notices.append('an older version of this script made the last plan, so a number may now mean another file. Check each file in '
+                           'files/ against its save line, then run pages again')
     if not export['lists']:
         problems.append('the export holds no list')
     for source in export['lists']:
@@ -242,7 +250,7 @@ def make(folder, account, completed, leftover):
             print('stop:', line)
         print(f'{len(problems)} problems, so no plan was written.')
         return 1
-    plan = {'account': account, 'lists': lists}
+    plan = {'account': account, 'lists': lists, 'files': [[*key, f['save']] for key, f in files.items()]}
     (folder / 'plan.json').write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding='utf-8')
     for n, s in enumerate(lists, 1):
         done = sum(t['done'] for t in s['tasks'])
@@ -251,7 +259,8 @@ def make(folder, account, completed, leftover):
               f'{sum(len(t["pdfs"]) for t in s["tasks"])} PDFs, '
               f'{sum(t["repeat"] is not None for t in s["tasks"])} repeating')
     for f in files.values():
-        at = uses[f['save']]
+        if not (at := uses.get(f['save'])):
+            continue
         more = f', and {len(at) - 1} more' if len(at) > 1 else ''
         print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}    # {at[0]}{more}')
     return 0

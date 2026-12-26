@@ -180,7 +180,7 @@ exact access). Reports of particular interest:
   lists and reminders it created. Its `pages` command touches no reminder. It
   opens each PDF in the run folder's `files/`, which a shared list may have
   supplied, with Apple's PDFKit library, and writes an image of each page
-  beside it. It moves older page images into another folder there.
+  beside it. It moves older page images into a new folder in the run folder.
   None of the three makes a network call of its own, though Reminders syncs an
   iCloud list to Apple. Claude nests steps, pastes images and makes the group
   by controlling the screen, where an instruction and a screenshot guard the

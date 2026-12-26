@@ -202,7 +202,9 @@ def run(command, folder, *options):
     return out.returncode, out.stdout
 
 
-def export(folder, *lists):
+def export(folder, *lists, again=False):
+    if not again:
+        (folder / 'plan.json').unlink(missing_ok=True)
     # A date of its own, so a planner that reads the clock in place of the export's date fails.
     text = json.dumps({'readOn': '2026-06-08', 'lists': [{'name': name, 'tasks': tasks} for name, tasks in lists]})
     (folder / 'export.json').write_text(text, encoding='utf-8')
@@ -275,6 +277,28 @@ Paste, by row from the top:
            "save 'a.png', 1MB, as files/3.png    # list 1, task 2 ('Car'), copy 2 of 2",
            "save 'c.docx', 1MB, as files/4.docx    # list 1, task 2 ('Car')",
            "save 'w.png', 1MB, as files/5.png    # list 2, task 2 ('Wash'), and 1 more"])
+
+    def saves():
+        return [line for line in run('make', tmp)[1].splitlines() if line.startswith(('save', 'note'))]
+
+    lease, visa, large = (f'{kind} | {name} | {size}  File' for kind, name, size in (('PDF', 'lease.pdf', '1KB'), ('PDF', 'visa.pdf', '1KB'), ('PNG', 'a.png', '2MB')))
+    export(tmp, ('A', [task('One', files=PICTURE), task('Two', files=[*PICTURE, large]), task('Lease', files=[lease]), task('Visa', files=[visa])]))
+    first = saves()
+    export(tmp, ('A', [task('One', files=PICTURE), task('Two', files=['PNG | b.png | 1MB  Image', large]), task('Visa', files=[visa])]), again=True)
+    second = saves()
+    export(tmp, ('A', [task('New', files=['PNG | c.png | 1MB  Image']), task('Lease', files=[lease])]), again=True)
+    check('a file keeps its number when make runs again, and no number is used twice', (first[1:], second, saves()), (
+        ["save 'a.png', 1MB, as files/1.png    # list 1, task 1 ('One'), and 1 more", "save 'a.png', 2MB, as files/2.png    # list 1, task 2 ('Two')",
+         "save 'lease.pdf', 1KB, as files/3.pdf    # list 1, task 3 ('Lease')", "save 'visa.pdf', 1KB, as files/4.pdf    # list 1, task 4 ('Visa')"],
+        ["save 'a.png', 1MB, as files/1.png    # list 1, task 1 ('One')", "save 'a.png', 2MB, as files/2.png    # list 1, task 2 ('Two')",
+         "save 'visa.pdf', 1KB, as files/4.pdf    # list 1, task 3 ('Visa')", "save 'b.png', 1MB, as files/5.png    # list 1, task 2 ('Two')"],
+        ["save 'lease.pdf', 1KB, as files/3.pdf    # list 1, task 2 ('Lease')", "save 'c.png', 1MB, as files/6.png    # list 1, task 1 ('New')"]))
+    old = json.loads((tmp / 'plan.json').read_text(encoding='utf-8'))
+    del old['files']
+    (tmp / 'plan.json').write_text(json.dumps(old), encoding='utf-8')
+    check('make says when the last plan recorded no numbers', saves()[0],
+          'note: an older version of this script made the last plan, so a number may now mean another file. Check each file in files/ against '
+          'its save line, then run pages again')
     export(tmp, ('Café', [task('Beans')]), ('Trips', trips))
     run('make', tmp)
     check('keys stops on a list that is not there', [run('keys', tmp, n)[0] for n in ('0', '3')], [1, 1])
@@ -399,6 +423,9 @@ else:
         check('and leaves no image from an earlier run or a PDF it stopped on',
               (sorted(images()), sorted(f.name for f in tmp.iterdir())),
               (['1-page-1.png', '12-page-1.png', '30-page-1.png'], ['files', aside.name, 'reminders']))
+        pages()
+        check('a third run moves what the second made into a folder of its own',
+              (len(list(tmp.glob('old-pages-*'))), sorted(images())), (2, ['1-page-1.png', '12-page-1.png', '30-page-1.png']))
         check('but keeps the older ones', {f.name: f.read_bytes() for f in aside.iterdir()},
               {**{name: data for name, data in made.items()}, '3-page-1.png': b'made by hand'})
 
