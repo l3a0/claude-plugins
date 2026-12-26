@@ -157,10 +157,11 @@ def plan_task(task, read_on, leftover, warn, files):
         warn(f'its only date is an alert set for {remind[0]}, which has passed, so it gets no date')
         remind = None
     attached = [plan_file(f, files, task['files'][:n].count(f)) for n, f in enumerate(task['files'])]
+    pdfs = [f for f in attached if f['save'].endswith('.pdf')]
     out = {'title': task['title'], 'priority': STARRED if task['important'] else 0, 'done': task['done'],
            'due': None, 'time': None, 'alarm': None, 'repeat': None, 'completed': None,
            'images': [f for f in attached if IMAGE.search(f['name'])],
-           'pdfs': [f for f in attached if f['save'].endswith('.pdf')],
+           'pdfs': pdfs, 'others': [f for f in attached if f not in pdfs and not IMAGE.search(f['name'])],
            'note': plan_note(task, labels['assigned'], [f for f in attached if not IMAGE.search(f['name'])]),
            'steps': [{'title': s['title'], 'done': s['done'] or (task['done'] and leftover == 'tick')}
                      for s in task['steps']]}
@@ -191,6 +192,20 @@ def plan_task(task, read_on, leftover, warn, files):
     return out
 
 
+def file_uses(lists):
+    """Where each saved file goes: its list and task numbers, the task's title, and which copy it is where the task holds
+    several files with its name and size."""
+    uses = {}
+    for number, source in enumerate(lists, 1):
+        for n, task in enumerate(source['tasks'], 1):
+            held = task['images'] + task['pdfs'] + task['others']
+            for f in held:
+                twins = [t['save'] for t in held if (t['name'], t['size']) == (f['name'], f['size'])]
+                copy = f', copy {twins.index(f["save"]) + 1} of {len(twins)}' if len(twins) > 1 else ''
+                uses.setdefault(f['save'], []).append((f'list {number}, task {n} ({task["title"][:50]!r}){copy}', task['title']))
+    return uses
+
+
 def make(folder, account, completed, leftover):
     export = json.loads((folder / 'export.json').read_text(encoding='utf-8'))
     read_on = dt.date.fromisoformat(export['readOn'])
@@ -213,6 +228,12 @@ def make(folder, account, completed, leftover):
         problems.append('two lists share a name')
     for line in notices:
         print('note:', line)
+    uses = file_uses(lists)
+    for save, at in uses.items():
+        titles = {title: where for where, title in reversed(at)}
+        if len(titles) > 1:
+            print(f'note: files/{save} is shared by {" and ".join(reversed(titles.values()))}, because they show one name and size. '
+                  'Compare them in To Do')
     if problems:
         for line in problems:
             print('stop:', line)
@@ -224,9 +245,12 @@ def make(folder, account, completed, leftover):
         done = sum(t['done'] for t in s['tasks'])
         print(f'list {n}, {s["name"]!r}: {len(s["tasks"]) - done} open and {done} completed tasks, '
               f'{sum(len(t["steps"]) for t in s["tasks"])} steps, {sum(len(t["images"]) for t in s["tasks"])} images, '
+              f'{sum(len(t["pdfs"]) for t in s["tasks"])} PDFs, '
               f'{sum(t["repeat"] is not None for t in s["tasks"])} repeating')
     for f in files.values():
-        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}')
+        at = uses[f['save']]
+        more = f', and {len(at) - 1} more' if len(at) > 1 else ''
+        print(f'save {f["name"]!r}, {f["size"] or "no size shown"}, as files/{f["save"]}    # {at[0][0]}{more}')
     return 0
 
 
@@ -270,6 +294,9 @@ def keys(folder, number):
         print(f'stop: the plan has lists 1 to {len(lists)}')
         return 1
     tasks = lists[number - 1]['tasks']
+    if any('pdfs' not in task for task in tasks):
+        print('stop: an older version of this script made the plan, so run make again')
+        return 1
     print(f'List {number}, {lists[number - 1]["name"]!r}')
     print('Nest, from the first row selected:')
     for k in nest_keys(tasks):
@@ -283,6 +310,7 @@ def keys(folder, number):
     for p in sorted(rows, key=lambda p: (order[p['image']], p['row'])):
         what = f'files/{p["image"]} on' if p['image'] else f'no page images of files/{p["pdf"]} yet, for'
         print(f'  {what} row {p["row"]}    # task {p["task"]}: {p["title"][:50]!r}')
+    print(f'{sum(p["image"] is not None for p in rows)} images to paste.')
     return 0
 
 

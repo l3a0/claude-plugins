@@ -36,33 +36,61 @@ let folder = URL(fileURLWithPath: CommandLine.arguments[2])
 
 // Reminders takes no PDF, so each page becomes an image it does take. This opens no reminder and asks for no access.
 func pages() throws {
-  let files = folder.appendingPathComponent("files")
-  let pdfs = try FileManager.default.contentsOfDirectory(at: files, includingPropertiesForKeys: nil)
-    .filter { $0.pathExtension == "pdf" }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+  let files = folder.appendingPathComponent("files"), drawing = folder.appendingPathComponent("drawing"), manager = FileManager.default
+  let found = try manager.contentsOfDirectory(at: files, includingPropertiesForKeys: nil)
+  let pdfs = found.filter { $0.pathExtension == "pdf" }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
   var failed = 0
   for pdf in pdfs {
-    guard let document = PDFDocument(url: pdf), !document.isLocked, document.pageCount > 0 else {
-      print("cannot read \(pdf.lastPathComponent). It may need a password, or be damaged")
+    let stem = pdf.deletingPathExtension().lastPathComponent, name = pdf.lastPathComponent.debugDescription
+    // Images from an earlier run may show another PDF's pages.
+    for old in found where old.lastPathComponent.hasPrefix(stem + "-page-") && old.pathExtension == "png" { try manager.removeItem(at: old) }
+    do {
+      // A PDF's images move into files/ only once all are drawn, so a run that stops part way leaves none.
+      try? manager.removeItem(at: drawing)
+      try manager.createDirectory(at: drawing, withIntermediateDirectories: false)
+      defer { try? manager.removeItem(at: drawing) }
+      let count = try drawAll(pdf, into: drawing) { "\(stem)-page-\($0).png" }
+      for image in try manager.contentsOfDirectory(at: drawing, includingPropertiesForKeys: nil) {
+        try manager.moveItem(at: image, to: files.appendingPathComponent(image.lastPathComponent))
+      }
+      print("\(name): \(count) pages")
+    } catch {
+      print("\(name): no images, because \((error as? Unreadable)?.why ?? error.localizedDescription)")
       failed += 1
-      continue
     }
-    for n in 1...document.pageCount {
-      guard let page = document.page(at: n - 1), let image = draw(page) else { stop("cannot draw page \(n) of \(pdf.lastPathComponent)") }
-      let to = files.appendingPathComponent("\(pdf.deletingPathExtension().lastPathComponent)-page-\(n).png")
-      guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { stop("cannot save \(to.lastPathComponent)") }
-      try data.write(to: to, options: .atomic)
-    }
-    print("\(pdf.lastPathComponent): \(document.pageCount) pages")
   }
   if failed > 0 { stop("\(failed) of \(pdfs.count) PDFs gave no images") }
 }
 
-// 200 dots an inch keeps small print readable, and the cap keeps a poster-sized page from filling memory.
-func draw(_ page: PDFPage) -> CGImage? {
+struct Unreadable: Error { let why: String }
+
+func drawAll(_ pdf: URL, into drawing: URL, named: (Int) -> String) throws -> Int {
+  guard let document = PDFDocument(url: pdf), !document.isLocked, document.pageCount > 0 else {
+    throw Unreadable(why: "it needs a password or is damaged")
+  }
+  if document.pageCount > 200 { throw Unreadable(why: "it has \(document.pageCount) pages, and 200 is the most this makes") }
+  for n in 1...document.pageCount {
+    // Without the pool, every page drawn stays in memory until the end.
+    try autoreleasepool {
+      // A missing page shifts the ones after it up, and leaves an empty one at the end.
+      guard let page = document.page(at: n - 1), page.pageRef != nil, let image = draw(page, n, pdf),
+        let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+      else { throw Unreadable(why: "page \(n) of \(document.pageCount) cannot be drawn") }
+      try data.write(to: drawing.appendingPathComponent(named(n)))
+    }
+  }
+  return document.pageCount
+}
+
+// 200 dots an inch keeps small print readable, and a cap of 25 million dots keeps one huge page from filling memory.
+func draw(_ page: PDFPage, _ n: Int, _ pdf: URL) -> CGImage? {
   var size = page.bounds(for: .cropBox).size
   if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
-  guard size.width > 0, size.height > 0 else { return nil }
-  let scale = min(200 / 72, 5000 / max(size.width, size.height))
+  guard size.width >= 1, size.height >= 1 else { return nil }
+  let scale = min(200 / 72, (25_000_000 / (size.width * size.height)).squareRoot())
+  if scale < 100 / 72 {
+    print("\(pdf.lastPathComponent.debugDescription): page \(n) is so large that its image has \(Int(scale * 72)) dots an inch, so check that it reads")
+  }
   guard let context = CGContext(
     data: nil, width: max(1, Int(size.width * scale)), height: max(1, Int(size.height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }

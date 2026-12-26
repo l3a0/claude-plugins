@@ -7,7 +7,7 @@ description: Move lists from Microsoft To Do into Apple Reminders on a Mac, keep
 
 Microsoft plans to [retire the To Do apps on June 30, 2027](https://office365itpros.com/2026/11/20/to-do-apps-retirement/), and Planner, its replacement, is [not offered to personal accounts](https://taskpocket.io/guides/microsoft-to-do-retiring/). This skill copies lists into Reminders with their structure, then reads the copy back and compares it with the plan made from the original. It never edits or deletes anything in To Do.
 
-It was worked out on one real move on 2026-12-25: two lists, 59 tasks, 368 steps and 15 image attachments, with no difference found in the read-back. The scripts here were generalized from that move afterwards. The reader gave the same counts on the larger list, and the planner agreed with what was already in Reminders. The other repeat patterns were tried on a made-up list. A second move, of 78 lists on 2026-12-26, pasted PNG and JPEG images and the pages of two PDFs.
+It was worked out on one real move on 2026-12-25: two lists, 59 tasks, 368 steps and 15 image attachments, with no difference found in the read-back. The scripts here were generalized from that move afterwards. The reader gave the same counts on the larger list, and the planner agreed with what was already in Reminders. The other repeat patterns were tried on a made-up list. A second move, of 78 lists on 2026-12-26, pasted PNG and JPEG images and the pages of two PDFs. Those page images came from `pdftoppm`, a tool that is not part of macOS, at the 200 dots an inch `pages` uses. The images `pages` makes have not been pasted yet, so check the first one on the screen.
 
 ## What it needs
 
@@ -59,8 +59,12 @@ python3 -I <skill>/scripts/plan.py make <run> --account iCloud --completed keep 
 It writes `<run>/plan.json` and prints each list's number and counts. Three kinds of line need an action.
 
 1. **`stop:`** names a date, repeat or label it could not read, and no plan was written. Look at that task in To Do and ask the owner what it should be. Write their answer over that label in `<run>/export.json`, in a form the planner reads, such as `Repeat | Every 2 weeks, Monday`, then run `make` again. Never write a guess there, and list each change in the report.
-2. **`note:`** names something that will differ from To Do. Pass it on in the report.
-3. **`save`** names an attachment and the file to save it as. Save it as described below, then check that its size agrees with To Do's. The same picture often sits on many repeats of one task, so it is saved once. Two files that share a name but not a size get a line each. Two that share both get a line each when they sit on one task, in the task's order, because To Do names a photo by the minute it was added. On two different tasks they count as one, so compare them when the name is a common one, such as `image.png`.
+2. **`note:`** names something that will differ from To Do, so pass it on in the report. A note that a file is shared asks for a look first, as item 3 says.
+3. **`save`** names an attachment and the file to save it as. The end of the line says which list and task holds it. Save it as described below, then check that its size agrees with To Do's. Name and size alone do not settle which photo it is, because two photos added in the same minute can show the same of both.
+    1. **On one task**, each such photo gets its own line, marked `copy 1 of 2` and so on in the task's order. Run `cmp` on the saved copies. If they are the same, look at the task again, because one photo was probably downloaded twice.
+    2. **On two tasks**, they count as one file, because the same picture often sits on many repeats of one task. Where the titles differ, `make` prints a `note:`. Open both in To Do. If the pictures differ, change the name in one task's label in `<run>/export.json` and run `make` again.
+
+Running `make` again can change the numbers. So check every file already in `<run>/files/` against the new `save` lines, and do it before `create`, because the notes name the numbers too.
 
 Save attachments one at a time, because a download arrives under a name from To Do, and that name must not be typed into a command. Before each download, make the folder and a marker.
 
@@ -74,7 +78,7 @@ Then download the file from its task, wait until the browser says it has finishe
 find ~/Downloads -maxdepth 1 -type f -newer <run>/mark ! -name '.*' ! -name '*.crdownload' ! -name '*.part' -exec mv -n {} <run>/files/1.png \;
 ```
 
-The command never replaces a file, so if the size disagrees, or the new download is still where it was, move the wrong file in `<run>/files/` aside and run it again. If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something. The next step makes images of a PDF's pages.
+The command never replaces a file, so if the size disagrees, or the new download is still where it was, move the wrong file in `<run>/files/` aside and run it again. If the browser saves somewhere else, search there instead. Check an image with `sips -g pixelWidth <run>/files/1.png`. Open no other kind of file, because a file from a shared list could run something. The next step makes images of a PDF's pages. Apple's own PDF library reads the file for that, with the same access to the Mac as the rest of the session, so move a PDF aside if the owner does not trust who sent it.
 
 **Table:** How each part of a task is carried over
 
@@ -111,7 +115,7 @@ Where a `save` line named a PDF, make an image of each of its pages. This needs 
 <run>/reminders pages <run>
 ```
 
-It saves `7.pdf` as `7-page-1.png`, `7-page-2.png` and so on, and says how many pages each PDF has. Ask the owner which pages to keep when a PDF has more than about ten, and move the other page images out of `<run>/files/`. A PDF it cannot read, such as one that needs a password, gets no images. The note still names it, so list it in the report.
+It saves `7.pdf` as `7-page-1.png`, `7-page-2.png` and so on, and says how many pages each PDF has. Ask the owner which pages to keep when a PDF has more than about ten, and move the other page images out of `<run>/files/`. Running `pages` again makes every page again. A PDF gets no images when it needs a password, holds a page that cannot be drawn, or has more than 200 pages. `pages` says so and exits 1 once the others are done. The note still names that PDF, so list it in the report.
 
 ```bash
 <run>/reminders check <run>
@@ -141,7 +145,7 @@ Extend a selection with `shift+Down`. A click with shift held does not extend it
 
 ## 5. Paste the images
 
-`keys` also prints the row each image goes on, counted from the top with every step showing. Put an image on the clipboard, select its row, and press `cmd+v`. The file is the one `keys` names, such as `1.png`. A PDF's pages are listed in order, so paste them in that order. A line that says a PDF has no page images yet means `pages` has not run, or could not read that PDF.
+`keys` also prints the row each image goes on, counted from the top with every step showing. Put an image on the clipboard, select its row, and press `cmd+v`. The file is the one `keys` names, such as `1.png`. A PDF's pages are listed in order, so paste them in that order. A line that says a PDF has no page images yet means `pages` has not run, or made none for that PDF. The last line counts the pastes, so compare it with what the screen shows.
 
 ```bash
 osascript -e 'set the clipboard to (read (POSIX file "<run>/files/1.png") as «class PNGf»)'

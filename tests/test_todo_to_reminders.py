@@ -3,8 +3,9 @@
 
     python3 tests/test_todo_to_reminders.py
 
-The reader runs under node on a stand-in page. The Swift tool needs a Mac and a Reminders account, so no test here
-runs it. A few checks read its source instead, for the names and tables the planner relies on.
+The reader runs under node on a stand-in page. On a Mac, the Swift tool's
+`pages` command runs on made-up PDFs, and CI skips that part because it runs on Linux. The tool's other commands need a
+Reminders account, so no test here runs them, and a few checks read their source instead.
 """
 import importlib.util
 import json
@@ -12,6 +13,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -99,12 +101,12 @@ got, _ = planned(items=['Remind me at 7:30 AM | Tomorrow'])
 check('an alert with no due date sets one', (got['due'], got['time'], got['alarm']), ('2026-12-26', '07:30', '2026-12-26 07:30'))
 check('Weekdays asks for a look', len(planned(items=[DUE, 'Repeat | Weekdays'])[1]), 1)
 check('a repeat with no due date is refused', refused(lambda: planned(items=['Repeat | Daily'])), 'refused')
-got, _ = planned(files=['PNG | A.PNG | 3.2MB  Image', 'PDF | b.pdf | 1MB  File'], categories='Blue category',
+got, _ = planned(files=['PNG | A.PNG | 3.2MB  Image', 'PDF | b.pdf | 1MB  File', 'DOCX | c.docx | 1MB  File'], categories='Blue category',
                  links=[{'text': 'Open', 'url': 'https://example.com/'}, {'text': 'x', 'url': 'https://example.com/n'}],
                  note='See https://example.com/n')
 check('images are pasted, a PDF is listed for its pages, and files that are not images go in the note', (got['images'], got['pdfs'], got['note']),
       ([{'name': 'A.PNG', 'size': '3.2MB', 'save': '1.png'}], [{'name': 'b.pdf', 'size': '1MB', 'save': '2.pdf'}], 'See https://example.com/n\n\nOpen: https://example.com/\n\nCategories in To Do: Blue category\n\n'
-                  'File kept outside Reminders: b.pdf, saved as 2.pdf'))
+                  'File kept outside Reminders: b.pdf, saved as 2.pdf\n\nFile kept outside Reminders: c.docx, saved as 3.docx'))
 check('the assignee goes in the note', planned(items=['Assigned to Sam Lee'])[0]['note'], 'Assigned to Sam Lee in To Do')
 named = {}
 check('one file is saved once, and its name reaches no path',
@@ -153,7 +155,7 @@ def walk(tasks):
 
 
 check('the keys select each task\'s steps and nothing else', walk(tasks), [[(1, 'step')] * 3, [(3, 'step')]])
-PAGES = ['7-page-10.png', '7-page-2.png', '17-page-1.png', '7-page-1.png', '7.png', '7-page-3-small.png']
+PAGES = ['7-page-10.png', '7-page-2.png', '17-page-1.png', '70-page-1.png', '7-page-1.png', '7.png', '7-page-3-small.png']
 check('each image and each page of a PDF lands on its task\'s row, with a PDF that has no pages named',
       [(p['image'], p['pdf'], rows[p['row'] - 1]) for p in plan.paste_rows(tasks, PAGES)],
       [('1.png', None, (1, 'task')), ('7-page-1.png', None, (2, 'task')), ('7-page-2.png', None, (2, 'task')),
@@ -229,7 +231,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check('make prints its notes, the list numbers and the files to save',
           [line for line in out.splitlines() if not line.startswith('list 1')],
           ["note: 'Trips', task 2 ('Leave\\n  Down x1, delete'): To Do shows \"Weekdays\" whatever the interval, so check that this one "
-           "repeats every week", "list 2, 'Trips': 2 open and 1 completed tasks, 7 steps, 2 images, 1 repeating", "save 'a.png', 1MB, as files/1.png"])
+           "repeats every week", "note: files/1.png is shared by list 2, task 2 ('Leave\\n  Down x1, delete') and list 2, task 3 ('Task'), because "
+           "they show one name and size. Compare them in To Do", "list 2, 'Trips': 2 open and 1 completed tasks, 7 steps, 2 images, 0 PDFs, 1 repeating",
+           "save 'a.png', 1MB, as files/1.png    # list 2, task 2 ('Leave\\n  Down x1, delete'), and 1 more"])
     check('keys prints one list, with a line break in a title escaped', run('keys', tmp, '2'), (0, """\
 List 2, 'Trips'
 Nest, from the first row selected:
@@ -239,6 +243,7 @@ Nest, from the first row selected:
 Paste, by row from the top:
   files/1.png on row 5    # task 2: 'Leave\\n  Down x1, delete'
   files/1.png on row 8    # task 3: 'Task'
+2 images to paste.
 """))
     export(tmp, ('A', [task('Ticket', files=['PDF | t.PDF | 1MB  File', *PICTURE]), task('Bag', files=PICTURE)]))
     run('make', tmp)
@@ -249,9 +254,25 @@ Paste, by row from the top:
     check('keys names a PDF with no page images, then each page once they are there, one file at a time',
           (before, run('keys', tmp, '1')[1].splitlines()[3:]),
           (["  files/2.png on row 1    # task 1: 'Ticket'", "  files/2.png on row 2    # task 2: 'Bag'",
-            "  no page images of files/1.pdf yet, for row 1    # task 1: 'Ticket'"],
+            "  no page images of files/1.pdf yet, for row 1    # task 1: 'Ticket'", '2 images to paste.'],
            ["  files/2.png on row 1    # task 1: 'Ticket'", "  files/2.png on row 2    # task 2: 'Bag'",
-            "  files/1-page-1.png on row 1    # task 1: 'Ticket'", "  files/1-page-2.png on row 1    # task 1: 'Ticket'"]))
+            "  files/1-page-1.png on row 1    # task 1: 'Ticket'", "  files/1-page-2.png on row 1    # task 1: 'Ticket'", '4 images to paste.']))
+    old = json.loads((tmp / 'plan.json').read_text(encoding='utf-8'))
+    del old['lists'][0]['tasks'][0]['pdfs']
+    (tmp / 'plan.json').write_text(json.dumps(old), encoding='utf-8')
+    check('keys stops on a plan an older version made', run('keys', tmp, '1'),
+          (1, 'stop: an older version of this script made the plan, so run make again\n'))
+    export(tmp, ('A', [task('Passport', files=PICTURE), task('Car', files=['PDF | b.pdf | 2MB  File', *PICTURE, 'DOC | c.docx | 1MB  File', *PICTURE])]),
+           ('B', [task('Car', files=PICTURE), *[task('Wash', files=['PNG | w.png | 1MB  Image'])] * 2]))
+    check('make says where each file goes, which copy it is, and which tasks share one under different titles',
+          [line for line in run('make', tmp)[1].splitlines() if not line.startswith('list')],
+          ["note: files/1.png is shared by list 1, task 1 ('Passport') and list 1, task 2 ('Car'), copy 1 of 2, because they show one name "
+           "and size. Compare them in To Do",
+           "save 'a.png', 1MB, as files/1.png    # list 1, task 1 ('Passport'), and 2 more",
+           "save 'b.pdf', 2MB, as files/2.pdf    # list 1, task 2 ('Car')",
+           "save 'c.docx', 1MB, as files/3.docx    # list 1, task 2 ('Car')",
+           "save 'a.png', 1MB, as files/4.png    # list 1, task 2 ('Car'), copy 2 of 2",
+           "save 'w.png', 1MB, as files/5.png    # list 2, task 2 ('Wash'), and 1 more"])
     export(tmp, ('Café', [task('Beans')]), ('Trips', trips))
     run('make', tmp)
     check('keys stops on a list that is not there', [run('keys', tmp, n)[0] for n in ('0', '3')], [1, 1])
@@ -281,14 +302,82 @@ Paste, by row from the top:
           (made['account'], [t['title'] for t in made['lists'][1]['tasks']]), ('Work', ['Pack', 'Leave\n  Down x1, delete']))
     swift = (SCRIPTS / 'reminders.swift').read_text(encoding='utf-8')
     declared = swift[swift.index('struct Task'):swift.index('struct List')]
-    check('the Swift tool declares every field but the images and PDFs',
-          {f for f in set(made['lists'][0]['tasks'][0]) - {'images', 'pdfs'} if not re.search(rf'\b{f}`?:', declared)}, set())
+    check('the Swift tool declares every field but the attachments',
+          {f for f in set(made['lists'][0]['tasks'][0]) - {'images', 'pdfs', 'others'} if not re.search(rf'\b{f}`?:', declared)}, set())
     check('the Swift tool names a page image the way the planner looks for it',
-          ('lastPathComponent)-page-\\(n).png")' in swift, plan.page_images('7.pdf', ['7-page-1.png'])), (True, ['7-page-1.png']))
+          ('"\\(stem)-page-\\($0).png"' in swift, plan.page_images('7.pdf', ['7-page-1.png'])), (True, ['7-page-1.png']))
     # finish and dump read one table each way, so a wrong order would agree with itself. EventKit counts Sunday as 1.
     check('the Swift tool counts weekdays from Sunday',
           'let days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]' in swift, True)
     check('the Swift tool names each repeat unit', '["day": .daily, "week": .weekly, "month": .monthly, "year": .yearly]' in swift, True)
+
+# --- the page maker ------------------------------------------------------------------------------------------------
+BAR = '1 0 0 rg 10 10 50 20 re f'
+
+
+def made_pdf(*pages):
+    """A PDF with one page for each (width, height, extra keys, drawing), and None for a page the file leaves out."""
+    objects = {1: '<</Type/Catalog/Pages 2 0 R>>',
+               2: f'<</Type/Pages/Count {len(pages)}/Kids[{" ".join(f"{2 * n + 3} 0 R" for n in range(len(pages)))}]>>'}
+    for n, page in enumerate(pages):
+        if page:
+            wide, high, extra, drawing = page
+            objects[2 * n + 3] = f'<</Type/Page/Parent 2 0 R/MediaBox[0 0 {wide} {high}]{extra}/Contents {2 * n + 4} 0 R>>'
+            objects[2 * n + 4] = f'<</Length {len(drawing)}>>stream\n{drawing}\nendstream'
+    text, at = '%PDF-1.4\n', {}
+    for n, body in objects.items():
+        at[n] = len(text)
+        text += f'{n} 0 obj\n{body}\nendobj\n'
+    count = 2 * len(pages) + 3
+    rows = ''.join(f'{at[n]:010d} 00000 n \n' if n in at else '0000000000 00001 f \n' for n in range(1, count))
+    return f'{text}xref\n0 {count}\n0000000000 65535 f \n{rows}trailer\n<</Size {count}/Root 1 0 R>>\nstartxref\n{len(text)}\n%%EOF\n'
+
+
+swiftc = shutil.which('swiftc') if sys.platform == 'darwin' else None
+if not swiftc:
+    print('skip the page maker, because it needs a Mac with swiftc')
+else:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp, files = pathlib.Path(tmp), pathlib.Path(tmp) / 'files'
+        files.mkdir()
+        built = subprocess.run([swiftc, SCRIPTS / 'reminders.swift', '-o', tmp / 'reminders'], capture_output=True, text=True)
+        check('the Swift tool compiles', (built.returncode, built.stderr), (0, ''))
+
+        def pages():
+            """No plan.json is there, so a `pages` that went on to the Reminders commands would fail."""
+            out = subprocess.run([tmp / 'reminders', 'pages', tmp], capture_output=True, text=True, timeout=60)
+            return out.returncode, out.stdout.splitlines()
+
+        def images():
+            return {f.name: f.read_bytes() for f in files.glob('*.png')}
+
+        letter, blank = (72, 144, '', BAR), (72, 144, '', '')
+        (files / '1.pdf').write_text(made_pdf(letter, blank, (72, 144, '/Rotate 90', BAR), (144, 144, '/CropBox[0 0 144 72]', BAR), letter))
+        (files / '2.pdf').write_text(made_pdf((14400, 14400, '', '')))
+        check('pages makes an image of every page and says when one is shrunk', pages(),
+              (0, ['"1.pdf": 5 pages', '"2.pdf": page 1 is so large that its image has 25 dots an inch, so check that it reads', '"2.pdf": 1 pages']))
+        made = images()
+        check('at 200 dots an inch, turned and cropped as the page is, and a huge one capped',
+              {name: struct.unpack('>II', data[16:24]) for name, data in made.items()},
+              {'1-page-1.png': (200, 400), '1-page-2.png': (200, 400), '1-page-3.png': (400, 200), '1-page-4.png': (400, 200),
+               '1-page-5.png': (200, 400), '2-page-1.png': (5000, 5000)})
+        check('each image shows its own page', (made['1-page-1.png'] == made['1-page-5.png'], made['1-page-1.png'] == made['1-page-2.png']), (True, False))
+        check('the names are the ones the planner looks for', len(plan.page_images('1.pdf', made)), 5)
+
+        (files / '1.pdf').write_text(made_pdf(blank))
+        (files / '2.pdf').write_text(made_pdf(letter, None, letter))
+        (files / '3.pdf').write_text('not a PDF')
+        (files / '4.pdf').write_text(made_pdf(*[letter] * 201))
+        (files / '5.pdf').write_text(made_pdf(letter, (0, 0, '', '')))
+        (files / '12-page-1.png').write_text('kept')
+        (files / '30.pdf').write_text(made_pdf(letter))
+        check('pages names each PDF it cannot make whole, goes on to the rest, and exits 1', pages(), (1, [
+            '"1.pdf": 1 pages', '"2.pdf": no images, because page 3 of 3 cannot be drawn',
+            '"3.pdf": no images, because it needs a password or is damaged',
+            '"4.pdf": no images, because it has 201 pages, and 200 is the most this makes',
+            '"5.pdf": no images, because page 2 of 2 cannot be drawn', '"30.pdf": 1 pages', 'stop: 4 of 6 PDFs gave no images']))
+        check('and leaves no image from an earlier run or a PDF it stopped on',
+              (sorted(images()), sorted(f.name for f in tmp.iterdir())), (['1-page-1.png', '12-page-1.png', '30-page-1.png'], ['files', 'reminders']))
 
 # --- the page reader -----------------------------------------------------------------------------------------------
 node = shutil.which('node')
