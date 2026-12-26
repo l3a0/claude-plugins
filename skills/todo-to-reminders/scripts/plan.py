@@ -6,7 +6,8 @@ Usage:
     python3 -I plan.py keys <run folder> <list number>
     python3 -I plan.py compare <run folder>
 
-`make` reads export.json, which read_todo.js saved, and writes plan.json, which reminders.swift reads. To Do shows
+`make` reads export.json, which read_todo.js saved, and writes plan.json, which reminders.swift reads. It reads the last
+plan.json first, so each file keeps its number. To Do shows
 dates and repeats as English text, so each one is parsed here. A text this script does not know stops it, with the first
 such text of each task listed and no plan written, because a guess would put a wrong date in a list the owner relies on.
 It also names a file under `files/` for each attachment, so no name from To Do reaches a command or a path.

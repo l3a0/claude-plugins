@@ -59,12 +59,12 @@ python3 -I <skill>/scripts/plan.py make <run> --account iCloud --completed keep 
 It writes `<run>/plan.json` and prints each list's number and counts. Three kinds of line need an action.
 
 1. **`stop:`** names a date, repeat or label it could not read, and no plan was written. Look at that task in To Do and ask the owner what it should be. Write their answer over that label in `<run>/export.json`, in a form the planner reads, such as `Repeat | Every 2 weeks, Monday`, then run `make` again. Never write a guess there, and list each change in the report.
-2. **`note:`** names something that will differ from To Do, so pass it on in the report. A note that a file is shared asks for a look first, as item 3 says.
+2. **`note:`** names something that will differ from To Do, so pass it on in the report. Two kinds ask for something first. A note that a file is shared asks for a look, as item 3 says, and a note about an older version names the check it needs.
 3. **`save`** names an attachment and the file to save it as. The end of the line says which list and task holds it. Save it as described below, then check that its size agrees with To Do's. Name and size alone do not settle which photo it is, because two photos added in the same minute can show the same of both.
     1. **On one task**, each such photo gets its own line, marked `copy 1 of 2` and so on in the task's order. Run `cmp` on the saved copies. If they are the same, look at the task again, because one photo was probably downloaded twice.
     2. **On two tasks**, they count as one file, because the same picture often sits on many repeats of one task. `make` prints a `note:` naming every task that shares a file. Look at each in To Do. If a task's picture is not the one saved, change the name in that task's label in `<run>/export.json` and run `make` again, which gives it a number of its own.
 
-Running `make` again keeps the number of every file it has listed before, because `<run>/plan.json` records them. So leave that file in place.
+Running `make` again keeps the number of every file it has listed before, because `<run>/plan.json` records them. So leave that file in place. The exception is a task that holds several files with one name and size, because `make` counts those copies in order. If one of them is renamed or removed, change the names of all the others too, so each gets a new number, and save them again.
 
 Save attachments one at a time, because a download arrives under a name from To Do, and that name must not be typed into a command. Before each download, make the folder and a marker.
 

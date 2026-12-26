@@ -282,6 +282,13 @@ Paste, by row from the top:
         return [line for line in run('make', tmp)[1].splitlines() if line.startswith(('save', 'note'))]
 
     lease, visa, large = (f'{kind} | {name} | {size}  File' for kind, name, size in (('PDF', 'lease.pdf', '1KB'), ('PDF', 'visa.pdf', '1KB'), ('PNG', 'a.png', '2MB')))
+    twins = [('A', [task('Trip', files=PICTURE * 2), task('Lease', files=[lease])])]
+    export(tmp, *twins)
+    once = saves()
+    export(tmp, *twins, again=True)
+    check('copies on one task keep their numbers too', (once, saves()), ([
+        "save 'a.png', 1MB, as files/1.png    # list 1, task 1 ('Trip'), copy 1 of 2", "save 'a.png', 1MB, as files/2.png    # list 1, task 1 ('Trip'), copy 2 of 2",
+        "save 'lease.pdf', 1KB, as files/3.pdf    # list 1, task 2 ('Lease')"],) * 2)
     export(tmp, ('A', [task('One', files=PICTURE), task('Two', files=[*PICTURE, large]), task('Lease', files=[lease]), task('Visa', files=[visa])]))
     first = saves()
     export(tmp, ('A', [task('One', files=PICTURE), task('Two', files=['PNG | b.png | 1MB  Image', large]), task('Visa', files=[visa])]), again=True)
