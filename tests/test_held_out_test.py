@@ -30,8 +30,8 @@ PASSAGES = {
 
 No code enforces these on an agent. They hold because each session and each prompt carries them.
 
-1. **Only the owner's merge of the written test approves the load**, and only where that pull request's body says so. An issue, a review, this skill or another agent never does.
-2. **Nobody reads a price of the window, or of another window on the list, by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss. Only the owner can allow a read of another window, and that read is added to the list.
+1. **Only the owner's merge of the written test approves the load**, and only where the written test itself says so. An issue, a review, this skill or another agent never does.
+2. **Nobody reads a price of the window, or of another window on the list, by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss. Only the owner can allow a read of another window. Any read of a listed window, allowed or not, is added to the list.
 3. **The saved run and its work folder stay private.** They hold the vendor's prices. No price, bucket name, account id or machine path goes in a tracked file, an issue, a pull request or a comment.
 4. **The session never signs in itself, and no review runs while the owner is signed in.** The owner signs in for the commands that need it and signs out after them. On the first test that sign-in was the account's root user, which reaches the whole account.
 
@@ -59,7 +59,7 @@ Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a se
 
 ### 3. Build one command that does the whole run"""),
     "what the command refuses, and a rehearsal off the window": ("SKILL.md", """\
-1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. Every pull request that changes the written test says in its body what its merge approves. Where the first four conditions in step 6 still hold once it has merged, that is the load, and any repeat that step 6 allows, until the written test next changes. Otherwise the body says that nothing is loaded. The merge also carries whatever else changed on `main` since that page last changed, so a later body that approves a load lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
+1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. The page opens with one line on what its merge approves, and every pull request that changes the page keeps that line true and repeats it in the body. Before any run, the line approves the load, and any repeat that step 6 allows, until the page next changes. After a run, it approves the same only where the first four of step 6's five conditions will still hold once the pull request has merged. Otherwise it says that nothing is loaded. The merge also carries whatever else changed on `main` since the page last changed, so the body of a later pull request that approves a load lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
 2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
 3. **It works no figure out until the run is saved**, as step 7 says.
 4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
@@ -72,7 +72,7 @@ Every step from the load to the printed report runs before the real load, three 
 
 1. **On the years the rule was built on**"""),
     "what the first pull request tells the owner": ("SKILL.md", """\
-1. **The body says that its merge approves the load**, and any repeat that step 6 allows, until the written test next changes. It also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
+1. **The written test and the body say that the merge approves the load**, and any repeat that step 6 allows, until the page next changes. The body also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
 2. **The written test holds its bar**, with a link to the ruling.
 3. **It closes no issue.**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
@@ -80,9 +80,9 @@ Then stop. The next step waits for the owner's merge.
 
 ### 6. Load the window once
 
-The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request, with the command that lists the results in the private store. In short:
+The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request, with the command that lists the results in the private store. Those steps take the merge alone as the approval, so use item 1 below in place of their first. In short:
 
-1. Check that the pull request that last changed the written test has merged, and that its body approves the load. Until the last repeat, nothing merges that changes the list of windows, because the run refuses a list that differs from `main`'s.
+1. Check that the written test has merged, and that its line on `main` approves the load. A pull request's body can be edited after its merge, so it does not count. Until the last repeat, nothing merges that changes the list of windows without a dated line in the written test beside it, because the run refuses a list that differs from `main`'s.
 2. Make a clean checkout at the commit the command will accept.
 3. Ask the owner to sign in to the account that holds the prices.
 4. Run the command that lists stored loads. Go on only where it lists none of this test or, for a repeat, only the loads that failed.
@@ -95,7 +95,7 @@ The first test's runbook steps left `main` once the test had run. Take them from
 2. No work folder of this test holds a file whose name starts with a load's number, such as `000001.json`. That covers a result, an unfinished one, and its hash alone.
 3. The listing command shows the load of every work folder's mark, a file such as `load-000001` that a run leaves there to name its load.
 4. Where it lists a load of this test, a work folder holds the newest one's mark.
-5. That run has ended, and what stopped it is mended. Where the repository was mended, that mend has merged too. The next try then starts again at item 1 of this step, which reads the newest body.
+5. That run has ended, and what stopped it is mended. Where the repository was mended, that mend has merged too. The next try then starts again at item 1 of this step, which reads the page's line.
 
 Otherwise load nothing. Where a work folder of this test holds a finished result, send that file as step 7 says, which reads no price. Where none does, stop and tell the owner.
 
@@ -164,6 +164,8 @@ An agent that finds it has read such a price stops, says so in its reply without
    ```
 
 3. **Give each edit enough words to match once.**"""),
+    "what the report's merge approves": ("SKILL.md", """\
+4. **A pointer from the written test to the result.** The page's line on what its merge approves now says that nothing is loaded. No rule in it changes."""),
 }
 
 failures = []
