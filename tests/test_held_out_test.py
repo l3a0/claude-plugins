@@ -6,10 +6,11 @@
 The skill's safety is text that a session and its reviewing agents read, so a
 line dropped or loosened fails nothing on its own. This compares the passages
 in PASSAGES below, and no other, with a copy written out here. So a deliberate
-change to one edits both. It also holds the order of the steps, and the links
-to files in this repository, not those to other sites. A sentence elsewhere on
-a page that contradicts one of the passages passes, and so does bad advice, so
-both are for review.
+change to one edits both. It also checks that each step's heading matches the
+list of steps, that each link to a file in this repository resolves, that the
+page links the open question on the bar, and that no page quotes a decimal
+below ten. A sentence elsewhere on a page that contradicts one of the passages
+passes, and so does bad advice, so both are for review.
 """
 
 import pathlib
@@ -35,6 +36,21 @@ No code enforces these on an agent. They hold because each session and each prom
 4. **The session never signs in itself, and no review runs while the owner is signed in.** The owner signs in for the commands that need it and signs out after them. On the first test that sign-in was the account's root user, which reaches the whole account.
 
 ## The steps"""),
+    "the order of the steps, and what each pull request holds": ("SKILL.md", """\
+## The steps
+
+1. Settle what the test decides.
+2. Write the rules and the pass bar.
+3. Build one command that does the whole run.
+4. Rehearse the whole command on other prices.
+5. Review it, and wait for the merge.
+6. Load the window once.
+7. Save the run, then print the figures.
+8. Report the figures with their label.
+
+Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a second pull request. The first writes `Part of #NN`, because the issue stays open until the report merges.
+
+### 1. Settle what the test decides"""),
     "what voids a run": ("SKILL.md", """\
 6. **What every event does to a decision**, as a table: a halt, a refused order, a cut target, a stop that fires, a bad or flagged price. The last row says that anything else voids the run and prints no figure. Without that row, a fault in the run's own set-up counts as an ordinary missed decision and the window is spent on it.
 7. **What it costs to trade**"""),
@@ -47,12 +63,12 @@ No code enforces these on an agent. They hold because each session and each prom
 2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
 3. **It works no figure out until the run is saved**, as step 7 says.
 4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
-5. **It refuses a repeat** that the conditions in step 6 bar.
+5. **It refuses a repeat** that the conditions in step 6 bar, as far as it can see. It reads only the private store and the newest load's work folder, so a person checks every condition too.
 6. **It tells this test's result from another test's**, from the record of the load each result is numbered after. A result is this test's where that record names the same strategy and either the written test's path or its SHA-256, as the load step matches an earlier load. A mend changes the SHA-256 and not the path. The first test's command does not look, and the private store now holds that test's result. A result of another test stops nothing. A result of this test, or one whose load's record is missing or cannot be read, refuses every load and the send of any other file. The same file may be sent again. Change the check before a load and the check before a send together, or the window is loaded and its result cannot be sent.
 
 ### 4. Rehearse the whole command on other prices
 
-Every step from the load to the printed report runs before the real load, three times. Each rehearsal uses a made-up store that already holds another test's result, with every cloud login hidden. It opens no price file that runs into the window, because opening one reads the window. Where the only file does, stop and ask the owner.
+Every step from the load to the printed report runs before the real load, three times. Each rehearsal uses a made-up store that already holds another test's result, with every cloud login hidden. It opens no price file that runs into this window or another on the list, because opening one reads that window. Where the only file does, stop and ask the owner.
 
 1. **On the years the rule was built on**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
@@ -103,8 +119,8 @@ A mistake in how figures are worked out is mended, and both sets are reported. T
 ### 8. Report the figures with their label"""),
     "which state a pull request is in": ("templates/review-limits.md", """\
 1. **Before the load** is the pull request with the rules and the command.
-2. **After a stopped load** is a pull request that mends the code while the window may still be loaded again.
-3. **After the result is saved** is the pull request with the report, a mend of the code that sends the result or works the figures out, or any mend where step 6 of the skill bars another load. A result saved on the machine and not yet sent counts as saved.
+2. **After a stopped load** is any mend where the first four conditions in step 6 of the skill hold, so its merge approves another load.
+3. **After the result is saved** is the pull request with the report, or any mend where one of those four conditions does not hold. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
 
 The hard limit goes right after `## Subject and anchors`"""),
     "the hard limit in each prompt": ("templates/review-limits.md", """\
@@ -114,7 +130,7 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 
 The window is <instruments> from <first session> to <last session>.
 
-- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window, or on made-up ones.
+- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside this window and held in no other window on the list, or on made-up ones.
 - <After a stopped load:> The window was loaded and the run stopped with no result. It may be loaded again only by the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 
@@ -131,8 +147,8 @@ An agent that finds it has read such a price stops, says so in its reply without
     "the path to the load": ("templates/review-limits.md", """\
 ## The line on an irreversible action
 
-- <Before the result is saved, and after it where the change edits a file that holds the command that loads or the load step, or a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
-- <After the result is saved, for any other change:> None in this subject. The command refuses another load while the private store or the load's work folder holds the result.
+- <Before the load, after a stopped load, and after the result is saved where the change edits a file that holds the command that loads or the load step, or adds or changes a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
+- <After the result is saved, for any other change:> None in this subject. Step 6 of the skill bars another load.
 
 ## Lines for what is out of scope"""),
     "the saved run stays shut, and the AWS logins hidden, while mistakes are planted": ("planted-mistakes.md", """\
@@ -171,11 +187,6 @@ def anchors(path):
 listed = re.findall(r"^\d+\. (.+)\.$", section(SKILL, "## The steps").split("\n### ")[0], re.M)
 heads = re.findall(r"^### \d+\. (.+)$", SKILL, re.M)
 check("the list of steps names each step's heading, in order", len(heads) == 8 and listed == heads)
-places = [next((i for i, head in enumerate(heads) if head.startswith(start)), -1)
-          for start in ("Settle", "Write the rules", "Build one command", "Rehearse", "Review it",
-                        "Load the window once", "Save the run", "Report")]
-check("the rules, the rehearsal and the merge come before the load, and the save before the report",
-      -1 not in places and places == sorted(places))
 
 for name, (page, words) in PASSAGES.items():
     check(f"{page} holds word for word: {name}", words in PAGES[page])
