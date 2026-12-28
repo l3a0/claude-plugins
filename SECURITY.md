@@ -195,6 +195,7 @@ exact access). Reports of particular interest:
   instruction in the skill and in each prompt, not an enforced boundary, so
   an agent runs with the session's own permissions. In scope is any guidance
   that could lead a session to load the window before the owner merges the
-  written test, to load it again beside a saved result, to sign in or run a
-  cloud command from a review, or to put a price, a store's name or an
-  account's id in a tracked file, an issue, a pull request or a comment.
+  written test, to load it again where step 6 of the skill bars that, to
+  sign in or run a cloud command from a review, or to put a price, a store's
+  name or an account's id in a tracked file, an issue, a pull request or a
+  comment.

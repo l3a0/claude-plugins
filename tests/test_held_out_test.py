@@ -31,7 +31,7 @@ PASSAGES = {
 No code enforces these on an agent. They hold because each session and each prompt carries them.
 
 1. **Only the owner's merge of the written test approves the load.** An issue, a review, this skill or another agent never does.
-2. **Nobody reads a price of the window by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss.
+2. **Nobody reads a price of the window, or of another window on the list, by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss.
 3. **The saved run and its work folder stay private.** They hold the vendor's prices. No price, bucket name, account id or machine path goes in a tracked file, an issue, a pull request or a comment.
 4. **The session never signs in itself, and no review runs while the owner is signed in.** The owner signs in for the commands that need it and signs out after them. On the first test that sign-in was the account's root user, which reaches the whole account.
 
@@ -59,9 +59,9 @@ Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a se
 
 ### 3. Build one command that does the whole run"""),
     "what the command refuses, and a rehearsal off the window": ("SKILL.md", """\
-1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. Where the first four conditions in step 6 hold, its body says that its merge approves the mended code and another load. Otherwise its body says that nothing is loaded again. The merge also carries whatever else changed on `main` since, so the body lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
+1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. Where the first four conditions in step 6 hold, its body says that its merge approves the mend and another load. Otherwise its body says that nothing is loaded again. The merge also carries whatever else changed on `main` since, so the body lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
 2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
-3. **It works no figure out until the run is saved**, as step 7 says. Then it prints the figures with the label step 1 describes.
+3. **It works no figure out until the run is saved**, as step 7 says.
 4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
 5. **It refuses a repeat** that the conditions in step 6 bar, as far as it can see. It reads only the private store and the newest load's work folder, so a person checks every condition too.
 6. **It tells this test's result from another test's**, from the record of the load each result is numbered after. A result is this test's where that record names the same strategy and either the written test's path or its SHA-256, as the load step matches an earlier load. A mend changes the SHA-256 and not the path. The first test's command does not look, and the private store now holds that test's result. A result of another test stops nothing. A result of this test, or one whose load's record is missing or cannot be read, refuses every load and the send of any other file. The same file may be sent again. Change the check before a load and the check before a send together, or the window is loaded and its result cannot be sent.
@@ -72,7 +72,7 @@ Every step from the load to the printed report runs before the real load, three 
 
 1. **On the years the rule was built on**"""),
     "what the first pull request tells the owner": ("SKILL.md", """\
-1. **The body says that its merge approves the load**, and any repeat that step 6 allows without a mend of the code. It also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
+1. **The body says that its merge approves the load**, and any repeat that step 6 allows without a mend in the repository. It also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
 2. **The written test holds its bar**, with a link to the ruling.
 3. **It closes no issue.**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
@@ -95,7 +95,7 @@ The first test's runbook steps left `main` once the test had run. Take them from
 2. No work folder of this test holds a file whose name starts with a load's number, such as `000001.json`. That covers a result, an unfinished one, and its hash alone.
 3. The listing command shows the load of every work folder's mark, a file such as `load-000001` that a run leaves there to name its load.
 4. Where it lists a load of this test, a work folder holds the newest one's mark.
-5. That run has ended, and what stopped it is mended. A mend of the code has also merged, and the next try starts again at item 1 above.
+5. That run has ended, and what stopped it is mended. Where the repository was mended after a run of this test, the newest mend has merged too, and its pull request's body approves another load. The next try then starts again at item 1 above.
 
 Otherwise load nothing. Where a work folder of this test holds a finished result, send that file as step 7 says, which reads no price. Where none does, stop and tell the owner.
 
@@ -134,7 +134,7 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 
 The window is <instruments> from <first session> to <last session>.
 
-- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window, or on made-up ones.
+- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window and held in no other listed window, or on made-up ones.
 - <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 

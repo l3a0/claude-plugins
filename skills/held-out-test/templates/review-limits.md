@@ -14,7 +14,7 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 
 The window is <instruments> from <first session> to <last session>.
 
-- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window, or on made-up ones.
+- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window and held in no other listed window, or on made-up ones.
 - <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 
