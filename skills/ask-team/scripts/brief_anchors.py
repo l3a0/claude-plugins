@@ -394,11 +394,18 @@ def sections(lines):
     return found
 
 
-def ci_passed(repo, sha):
-    """Stop unless GitHub shows check runs on sha and every one of them finished as passed."""
+def check_runs(repo, sha):
+    """Return the name, status and conclusion of every check run GitHub shows on sha."""
     answer = run("gh", "api", "--paginate", f"repos/{repo}/commits/{sha}/check-runs",
                  "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
-    runs = [line.split("\t") for line in answer.splitlines() if line.strip()]
+    # run() strips the tab that ends the last line of a run with no conclusion, so each short row is filled up again.
+    rows = [line.split("\t") for line in answer.splitlines() if line.strip()]
+    return [row + [""] * (3 - len(row)) for row in rows]
+
+
+def ci_passed(repo, sha):
+    """Stop unless GitHub shows check runs on sha and every one of them finished as passed."""
+    runs = check_runs(repo, sha)
     if not runs:
         sys.exit(f"--ci-passed: GitHub shows no check run on {repo} at {sha}, so nothing shows CI passed there. "
                  f"Writing nothing")

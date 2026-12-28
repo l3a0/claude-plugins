@@ -70,6 +70,12 @@ exact access). Reports of particular interest:
   and the script reports success. `section` and `revision` read GitHub's answer
   once and rely on their checks before sending, and `reword` waits. A lag in
   GitHub's re-read past that is a limit the docstring names.
+- `close_round.py`, in `ask-team`, closes a review round through
+  `review_post.py` and `brief_anchors.py`, as the user's `gh` login. It copies
+  into the public comment the count of a commit's checks and the score and
+  finding counts from the plugin scanner's log. In scope is any path where a
+  check's name or a job's log puts other text there, or where a rerun posts
+  what an earlier run posted.
 - `diagram_words.py`, in `ask-team`, writes a local page that draws a
   repository's diagrams, whoever wrote them, with Mermaid loaded from
   `cdn.jsdelivr.net`. A content security policy on the page confines it. In

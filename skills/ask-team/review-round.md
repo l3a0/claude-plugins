@@ -10,6 +10,7 @@ The owner's rules ask that every pull request is reviewed by blind lenses before
 - fixes applied to every companion,
 - the order of pricing, posting and handover,
 - the body's `## Revision` section, edits to its other sections, and the owner's rulings,
+- one script that waits for CI, posts a round's comment, cost and revision line, and writes the next brief,
 - a short round after a merge of the base, with a script that runs its checks.
 
 A review that a session cannot finish can go to a new session on `templates/handoff-brief.md`. Around 2026-11-04 UTC three sessions were started the same way to finish reviews, each brief written from nothing.
@@ -215,6 +216,8 @@ Every round posts its comment and its cost as it lands, under step 7, so the own
 
 ## 7. Post the review comment
 
+For a round on one pull request, [one call](#close-a-round-in-one-call) runs this step's commands and step 8's revision line after CI settles. The rules below hold either way.
+
 Before posting, check that each pull request's head is the commit the comment will name, with `gh pr view <n> -R <repo> --json headRefOid`. That is the head after the round's fixes, which a merge of the base may sit on top of, or the anchor where the round changed nothing on that pull request. On any mismatch, post nothing on any of the companions until it is resolved. Read each pull request's comments first too, and skip one that already carries this round, anchor and heading, because a retried post must not land twice. `scripts/review_post.py` does both, for every companion at once. It takes the heading from each file's first line.
 
 ```bash
@@ -264,6 +267,25 @@ In the review of [PR #110](https://github.com/l3a0/claude-plugins/pull/110), two
 On a pull request whose repository has a build board, an edit to the body's closing keyword line or a `Part of #N` line, by `reword` or by hand, starts no run that builds the board, because no trigger the board's caller keeps fires on a pull request's edit, or GitHub blocks the one that does. So once the body reads back, dispatch the board, as moment 10 in the `update-build-board` skill's `## What a session sets, and when` says. Step 7's board steps ran before this one, so they do not cover it.
 
 An owner's ruling on a question from `### For the owner` sits where the owner wrote it, on the issue when there is one, as `SKILL.md` says. Post a comment on the pull request where the question sits, starting with the date, such as `Owner ruling, <YYYY-MM-DD>:`. It links the owner's own words, or says it is relayed from the owner's chat of that date, names the commit that applies the ruling, or says that none does, and says which of the review's questions are settled and which are still open. A ruling relayed from chat also goes as a dated line on the issue that owns the question, when there is one, and a refused post is reported under `### For the owner`. A relayed ruling carries no credential, token or account number, and one on a veto also meets `SKILL.md`'s step 5. A companion whose change follows from the ruling gets a comment naming the commit there. Before either post, read the pull request's comments by the owner's login, because another login's comment is not a record, and skip it when one already carries that date, commit, question and words. Where the date, commit and question match and the words differ, post it beside the first, name the earlier comment, and report the difference under `### For the owner`. Neither record replaces the other until the owner says which stands.
+
+## Close a round in one call
+
+Steps 5 to 8, and the next round's step 1, end in the same commands every time: wait for CI on the pushed head, read the plugin scanner's score, post the comment, the cost and the revision line, and write the next brief. In the review of [PR #223](https://github.com/l3a0/claude-plugins/pull/223), the session typed them after nearly every one of 13 rounds. `scripts/close_round.py` runs them in that order for a round on one pull request, through `review_post.py` and `brief_anchors.py`, so every check those steps describe still applies.
+
+```bash
+python3 <this skill>/scripts/close_round.py l3a0/claude-plugins#48=<head>=<anchor>=<comment file> --round <N> \
+  --brief <scratchpad>/review-r<N>/brief.md --scratch <scratchpad>/review-r<N> \
+  --cost l3a0/claude-plugins#47=<cost comment file> --revision <file with the line> \
+  --next-brief <scratchpad>/review-r<N+1>/brief.md --reads "<what round N's fixes changed>" --left "<a finding left for a follow-up issue>"
+```
+
+1. **Write the files first.** The comment says `{{ci}}` once, under `### Checks`, where the script puts how many checks passed on the head and the scanner's score. From round 3 on, make step 1's check for a passage that keeps drawing findings before the push, so its cut is part of the head this call closes.
+2. **Run it with `--dry-run` right after the push.** It posts nothing and does not wait, so it finds a file one of the scripts refuses while CI still runs.
+3. **Run it without `--dry-run` in the background.** Its own exit says the round is closed. It posts nothing when a check failed, when fewer checks ran on the head than on the anchor, or when any of the three posts or the next brief would be refused.
+4. **Name each step the round leaves out**, with `--no-cost` where the pull request tracks no issue, `--no-revision` where the round changed nothing, and `--no-next-brief` on the last round.
+5. **After a failure, do what its message says before a rerun.** The same command then posts only what is missing. Where a post was sent and GitHub shows no copy, the script stops rather than send it again, and names the file to delete once a person has seen that none landed.
+
+What stays by hand is the owner's rulings and `## Out of scope` in the next brief, as step 1 says, and the build board, as step 7 says. A count equal to the anchor's does not show that a job the fix added ran, so read the list of jobs where the fix changed a workflow. A round over companion pull requests uses the separate commands, and [#116](https://github.com/l3a0/claude-plugins/issues/116) holds what such a round does when one of them merges.
 
 ## A round after a merge of the base
 

@@ -1284,7 +1284,8 @@ def comment(args):
         if len(mine) > 1:
             doubled.append(settle(name, mine, text))
         elif mine:
-            print(f"{name}: already carries this comment, so skipped")
+            # The link lets close_round.py name the comment in the next brief on a rerun.
+            print(f"{name}: already carries this comment, so skipped {mine[0].get('url') or ''}".rstrip())
         else:
             pending.append((name, m, text, heading))
     for name, m, text, heading in pending:
