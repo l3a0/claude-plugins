@@ -4,7 +4,7 @@ Copy these into the brief that the `ask-team` skill's `templates/review-brief.md
 
 1. **Before the load** is the pull request with the rules and the command.
 2. **After a stopped load** is a pull request that mends the code while the window may still be loaded again.
-3. **After the result is saved** is the pull request with the report, or a mend of the code that sends the result or works the figures out. A result saved on the machine and not yet sent counts as saved.
+3. **After the result is saved** is the pull request with the report, a mend of the code that sends the result or works the figures out, or any mend where step 6 of the skill bars another load. A result saved on the machine and not yet sent counts as saved.
 
 The hard limit goes right after `## Subject and anchors`, before `## Facts not to re-derive`. The other three sections add lines to the facts, to the brief's line on the path to an irreversible action, and to `## Out of scope`.
 
@@ -37,8 +37,8 @@ An agent that finds it has read such a price stops, says so in its reply without
 
 ## The line on an irreversible action
 
-- <Before the load, and after a stopped load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round.
-- <After the result is saved:> None in this subject. The result is saved, and the command refuses another load while the private store or the load's work folder holds it.
+- <Before the result is saved, and after it where the change edits a file that holds the command that loads or the load step, or a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
+- <After the result is saved, for any other change:> None in this subject. The command refuses another load while the private store or the load's work folder holds the result.
 
 ## Lines for what is out of scope
 

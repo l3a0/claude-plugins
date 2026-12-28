@@ -48,7 +48,7 @@ Rounds 1 to 6 of [PR #938](https://github.com/l3a0/ithildin-runtime/pull/938)'s 
 3. Get each figure of the report wrong in turn. A figure added later with no test fails the test on the whole mapping.
 4. Read a price before the load's record is stored.
 5. Drop the check that the code which runs is the checkout's own.
-6. Drop each refusal of a repeat: an older load, a load still running, a folder without the load's mark, and a folder that holds a finished result, an unfinished one, or its hash alone.
+6. Drop each refusal of a repeat: an older load, a load still running, a folder without the load's mark, and a folder that holds a finished result, an unfinished one, or its hash alone. Then drop each check on the private store: a result of this test before a load, one of another of its loads before a send, and one whose load's record is missing before either.
 7. Drop each rule that voids the run, and join a second fault to an event the run goes on from.
 8. Drop a price flag that only a later decision raised, and one from before the first decision.
 9. Send a saved file whose SHA-256 no longer matches, or one that lost a fill.

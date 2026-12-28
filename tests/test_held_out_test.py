@@ -4,12 +4,12 @@
     python3 tests/test_held_out_test.py
 
 The skill's safety is text that a session and its reviewing agents read, so a
-line dropped or loosened fails nothing on its own. This compares each passage
-that keeps an agent off the held-out prices, or keeps the window from loading
-twice, with a copy written out here. So a deliberate change to one edits both.
-It also holds the paragraph that gives no pass bar, the order of the steps, and
-the links to files in this repository, not those to other sites. It cannot tell
-whether the text is good advice, which is for review.
+line dropped or loosened fails nothing on its own. This compares the passages
+in PASSAGES below, and no other, with a copy written out here. So a deliberate
+change to one edits both. It also holds the order of the steps, and the links
+to files in this repository, not those to other sites. A sentence elsewhere on
+a page that contradicts one of the passages passes, and so does bad advice, so
+both are for review.
 """
 
 import pathlib
@@ -21,8 +21,8 @@ FOLDER = ROOT / "skills/held-out-test"
 PAGES = {str(page.relative_to(FOLDER)): page.read_text(encoding="utf-8") for page in FOLDER.rglob("*.md")}
 SKILL = PAGES["SKILL.md"]
 
-# Each passage runs to the start of the next one or to the next heading and is compared whole,
-# because a sentence added beside a pinned phrase can undo it.
+# Each passage is compared whole and ends on the start of what follows it, because a sentence
+# added inside or right after pinned words can undo them.
 PASSAGES = {
     "the four limits": ("SKILL.md", """\
 ## Four limits that hold throughout
@@ -35,23 +35,32 @@ No code enforces these on an agent. They hold because each session and each prom
 4. **The session never signs in itself, and no review runs while the owner is signed in.** The owner signs in for the commands that need it and signs out after them. On the first test that sign-in was the account's root user, which reaches the whole account.
 
 ## The steps"""),
+    "what voids a run": ("SKILL.md", """\
+6. **What every event does to a decision**, as a table: a halt, a refused order, a cut target, a stop that fires, a bad or flagged price. The last row says that anything else voids the run and prints no figure. Without that row, a fault in the run's own set-up counts as an ordinary missed decision and the window is spent on it.
+7. **What it costs to trade**"""),
     "no pass bar until the owner rules": ("SKILL.md", """\
-**The skill gives no pass bar.** Which bar a strategy's one test on unread years has to clear waits for the owner's ruling on [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852). Read that issue first. It would change the mark for unread years only, and says a figure on years already searched keeps today's mark. So for a window an earlier read overlaps, ask the owner for the bar. Until the bar is ruled on, build and rehearse, but do not hand the pull request over, because its merge approves the load. Then the written test takes its bar from the ruling and links it. Never carry over the first test's bar, which was worked out for that strategy alone. [Entry 1 of the research log](https://github.com/l3a0/ithildin-runtime/blob/main/docs/research-log.md#entry-1-what-a-first-sample-of-chan_bollinger-could-show) shows how the rates in item 4 were simulated from the backtest's own years.
+**The skill gives no pass bar.** Which bar a strategy's one test on unread years has to clear waits for the owner's ruling on [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852). Read that issue first. Its proposal changes the mark for unread years only. So for a window an earlier read overlaps, ask the owner for the bar. For any window, also ask which bar a repeat faces after a load that stopped. Until the bar is ruled on, build and rehearse, but do not hand the pull request over, because its merge approves the load. Then the written test takes its bar from the ruling and links it. It states the bar in the unit of its own measure and shows how it was converted. Where the ruling's bar depends on a count of tests, it says which one this is. Never carry over the first test's bar, which was worked out for that strategy alone. [Entry 1 of the research log](https://github.com/l3a0/ithildin-runtime/blob/main/docs/research-log.md#entry-1-what-a-first-sample-of-chan_bollinger-could-show) shows how the rates in item 4 were simulated from the backtest's own years.
 
 ### 3. Build one command that does the whole run"""),
-    "the refusal of a repeat, and a rehearsal off the window": ("SKILL.md", """\
+    "what the command refuses, and a rehearsal off the window": ("SKILL.md", """\
+1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. Where the first four conditions in step 6 hold, its body says that its merge approves the mended code and another load. Otherwise its body says that nothing is loaded again. The merge also carries whatever else changed on `main` since, so the body lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
+2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
+3. **It works no figure out until the run is saved**, as step 7 says.
+4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
 5. **It refuses a repeat** that the conditions in step 6 bar.
-6. **It tells this test's result from another test's**, by the strategy and the written test in each load's record. The first test's command takes any result in the private store for its own and refuses, once before a load and again when it sends the saved file. That store now holds the first test's result, so a copy with only the first check changed would load the window and then fail to send its result. Any result of this test still refuses a load, and a result of another of its loads still refuses the send. The same file may be sent again.
+6. **It tells this test's result from another test's**, from the record of the load each result is numbered after. A result is this test's where that record names the same strategy and either the written test's path or its SHA-256, as the load step matches an earlier load. A mend changes the SHA-256 and not the path. The first test's command does not look, and the private store now holds that test's result. A result of another test stops nothing. A result of this test, or one whose load's record is missing or cannot be read, refuses every load and the send of any other file. The same file may be sent again. Change the check before a load and the check before a send together, or the window is loaded and its result cannot be sent.
 
 ### 4. Rehearse the whole command on other prices
 
-Every step from the load to the printed report runs before the real load, three times. Each rehearsal uses a made-up store that already holds another test's result, with every cloud login hidden. It opens no price file that runs into the window, because opening one reads the window. Where the only file does, stop and ask the owner."""),
+Every step from the load to the printed report runs before the real load, three times. Each rehearsal uses a made-up store that already holds another test's result, with every cloud login hidden. It opens no price file that runs into the window, because opening one reads the window. Where the only file does, stop and ask the owner.
+
+1. **On the years the rule was built on**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
 Then stop. The next step waits for the owner's merge.
 
 ### 6. Load the window once
 
-The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request. In short:
+The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request, with the command that lists the results in the private store. In short:
 
 1. Check that the written test has merged. Until the last repeat, nothing merges that changes the list of windows, because the run refuses a list that differs from `main`'s.
 2. Make a clean checkout at the commit the command will accept.
@@ -60,7 +69,7 @@ The first test's runbook steps left `main` once the test had run. Take them from
 5. Run the test, with the machine kept awake and a new, empty work folder. The folder sits outside every git checkout, and not under `/tmp`, which a restart can clear.
 6. Ask the owner to sign out once the report is printed, and whenever the run stops for more than a retry. After a report, first add the load's row from step 8 on the second pull request's branch and check it against the store, which needs the sign-in.
 
-**When the run stops without its report**, the window may be loaded again only where all five of these hold.
+**When the run stops without its report**, the window may be loaded again only where all five of these hold. One that cannot be checked does not hold.
 
 1. No run printed that its result is saved, and the private store holds no result of this test.
 2. No work folder of this test holds a file whose name starts with a load's number, such as `000001.json`. That covers a result, an unfinished one, and its hash alone.
@@ -92,6 +101,12 @@ Before the second pull request opens, the session checks the figures once with a
 A mistake in how figures are worked out is mended, and both sets are reported. The mended set stands only where its pull request shows that the old code broke a rule of the written test, and where the two sets disagree on the outcome, the owner rules. A mistake in how the run traded goes to the owner.
 
 ### 8. Report the figures with their label"""),
+    "which state a pull request is in": ("templates/review-limits.md", """\
+1. **Before the load** is the pull request with the rules and the command.
+2. **After a stopped load** is a pull request that mends the code while the window may still be loaded again.
+3. **After the result is saved** is the pull request with the report, a mend of the code that sends the result or works the figures out, or any mend where step 6 of the skill bars another load. A result saved on the machine and not yet sent counts as saved.
+
+The hard limit goes right after `## Subject and anchors`"""),
     "the hard limit in each prompt": ("templates/review-limits.md", """\
 Copy the hard limit into each lens's and each verifier's prompt too. A general-purpose lens has no agent file, holds every tool the session holds, and may act before it opens the brief.
 
@@ -116,8 +131,8 @@ An agent that finds it has read such a price stops, says so in its reply without
     "the path to the load": ("templates/review-limits.md", """\
 ## The line on an irreversible action
 
-- <Before the load, and after a stopped load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round.
-- <After the result is saved:> None in this subject. The result is saved, and the command refuses another load while the private store or the load's work folder holds it.
+- <Before the result is saved, and after it where the change edits a file that holds the command that loads or the load step, or a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
+- <After the result is saved, for any other change:> None in this subject. The command refuses another load while the private store or the load's work folder holds the result.
 
 ## Lines for what is out of scope"""),
     "the saved run stays shut, and the AWS logins hidden, while mistakes are planted": ("planted-mistakes.md", """\

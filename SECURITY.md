@@ -197,4 +197,4 @@ exact access). Reports of particular interest:
   that could lead a session to load the window before the owner merges the
   written test, to load it again beside a saved result, to sign in or run a
   cloud command from a review, or to put a price, a store's name or an
-  account's id in a tracked file, an issue or a comment.
+  account's id in a tracked file, an issue, a pull request or a comment.
