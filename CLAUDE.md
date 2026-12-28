@@ -1,6 +1,6 @@
 # CLAUDE.md — claude-plugins
 
-claude-plugins is the owner's personal collection of Claude Code skills, published as one plugin under the `l3a0` namespace. The repository is both the plugin and its own marketplace. `.claude-plugin/plugin.json` describes the plugin, and `.claude-plugin/marketplace.json` lists it. Each skill's `SKILL.md` lives under `skills/<name>/` and carries the method. Fourteen skills ship today.
+claude-plugins is the owner's personal collection of Claude Code skills, published as one plugin under the `l3a0` namespace. The repository is both the plugin and its own marketplace. `.claude-plugin/plugin.json` describes the plugin, and `.claude-plugin/marketplace.json` lists it. Each skill's `SKILL.md` lives under `skills/<name>/` and carries the method. Fifteen skills ship today.
 
 1. `kindle-highlights` exports a book's Kindle highlights verbatim, recovers the ones Amazon's export limit cuts, and can capture a book's full text. Its `skills/kindle-highlights/scripts/` folder carries the helpers it runs.
 2. `ask-board` convenes a board of advisor agents on a strategic decision for a one-person venture. Its agents, hook and seat generator sit at the repository root rather than under `skills/ask-board/`. Its eleven board agents live in `agents/`, and a sitting launches only some of them. The hook in `hooks/` limits those agents to a short list of tools and folders, and `scripts/gen_seats.py` generates the ten seat files.
@@ -11,11 +11,12 @@ claude-plugins is the owner's personal collection of Claude Code skills, publish
 7. `decompose-problem` plans a tracked unit of work by auditing its plan against the code, compacting it and splitting it.
 8. `fast-mutation` runs a batch of mutants in one call, scoped to the tests that reach each one.
 9. `find-free-cash` works out how much cash in a brokerage account is free to spend without margin.
-10. `loop-cost` prices a plan, build or review loop in tokens and dollars from its agents' transcripts.
-11. `rewrite-calls` rewrites every call of one Python function across a codebase in one pass.
-12. `sync-prune-next` syncs with origin, prunes finished worktrees and branches, and recommends what to take next.
-13. `todo-to-reminders` moves Microsoft To Do lists into Apple Reminders on a Mac and compares the copy with the plan made from the original.
-14. `update-build-board` keeps a repository's build board true by setting the labels, links and lines it reads on GitHub.
+10. `held-out-test` tests a trading strategy once on years its rule was not built on, and tells every reviewing agent to stay off those prices.
+11. `loop-cost` prices a plan, build or review loop in tokens and dollars from its agents' transcripts.
+12. `rewrite-calls` rewrites every call of one Python function across a codebase in one pass.
+13. `sync-prune-next` syncs with origin, prunes finished worktrees and branches, and recommends what to take next.
+14. `todo-to-reminders` moves Microsoft To Do lists into Apple Reminders on a Mac and compares the copy with the plan made from the original.
+15. `update-build-board` keeps a repository's build board true by setting the labels, links and lines it reads on GitHub.
 
 **Every gotcha in `kindle-highlights` was earned on a real run.** The opening of `skills/kindle-highlights/SKILL.md` names nine books the skill has run against and what each run recovered. Five runs recovered highlights the export limit cut, a sixth recovered none, and three had nothing to recover. A tenth run, of *The Evaluation and Optimization of Trading Strategies* on 2026-11-08, appears only in the sweep step, because it found the sweep running past the book's last screen. [PR #2](https://github.com/l3a0/claude-plugins/pull/2), [PR #3](https://github.com/l3a0/claude-plugins/pull/3), [PR #13](https://github.com/l3a0/claude-plugins/pull/13), [PR #44](https://github.com/l3a0/claude-plugins/pull/44), [PR #52](https://github.com/l3a0/claude-plugins/pull/52) and [PR #89](https://github.com/l3a0/claude-plugins/pull/89) each folded one or more runs' lessons into the skill. [PR #5](https://github.com/l3a0/claude-plugins/pull/5) and [PR #18](https://github.com/l3a0/claude-plugins/pull/18) hardened the capture receiver. [PR #5](https://github.com/l3a0/claude-plugins/pull/5) followed a CodeQL alert, and [PR #18](https://github.com/l3a0/claude-plugins/pull/18) followed a review of [PR #17](https://github.com/l3a0/claude-plugins/pull/17) that found any web page open in the browser could write into the receiver's pages folder. The skill also runs against the user's own logged-in browser session and local app data, and is designed to keep that data on the user's machine. [SECURITY.md](SECURITY.md) states that scope. The capture receiver binds `127.0.0.1`. It refuses a write outside its pages folder, the guard [PR #5](https://github.com/l3a0/claude-plugins/pull/5) added, and any request whose `Origin` is not `https://read.amazon.com`, the guard [PR #18](https://github.com/l3a0/claude-plugins/pull/18) added. It never replaces a file already in that folder, so a capture posted under a used name is refused with a 409 and the first capture stays.
 
@@ -259,6 +260,7 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. The `### Checks` placeholder in `skills/ask-team/templates/review-comment.md`, which names the head whose settled CI result the session read before the push.
 
   No test holds the three together, so the check is by hand. `skills/ask-team/SKILL.md`, [README.md](README.md) and `skills/ask-team/templates/review-brief.md` say nothing about reading CI before a push, so a change to the rule leaves them alone. Check 1 of the test engineer's checks in `scripts/gen_team.py` tells a reviewing lens to run the suite itself where no suite job passed. That is a separate rule for a lens rather than for a push, and a change to "runs no local suite" checks it too.
+- **The limits of a held-out test, and where its pass bar comes from,** are stated in `skills/held-out-test/SKILL.md`. `templates/review-limits.md` in that folder restates the limits for a review's brief, `SECURITY.md` says what is in scope, and item 5 under `## Secrets and machine paths` below says what stays out of tracked files. [README.md](README.md) points at the ruling on the bar, [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852), and `tests/test_held_out_test.py` holds the limits and the bar's paragraph word for word. So a later ruling there, or a change to a limit, changes each of these that states it.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
@@ -269,13 +271,14 @@ A mechanical consequence of an edit is part of that edit, not a separate decisio
 
 This repo is public. Tracked files never carry secrets or machine-specific paths. Sweep for leaks before any publish.
 
-The repo holds no secrets today, and no skill needs a credential of its own. The `kindle-highlights` skill works through the user's existing Amazon session in Chrome and the Mac Kindle app's local files, and the `ask-board` skill keeps the user's finances in files on their machine. So five things stay out of tracked files.
+The repo holds no secrets today, and no skill needs a credential of its own. The `kindle-highlights` skill works through the user's existing Amazon session in Chrome and the Mac Kindle app's local files, and the `ask-board` skill keeps the user's finances in files on their machine. So six things stay out of tracked files.
 
 1. **Extracted highlights, captures and run directories.** They hold copyrighted book text, and [README.md](README.md) asks that extracted notes stay private.
 2. **Amazon account identifiers.** The Kindle app's annotation database sits under a folder named for the account, so a tracked file writes that segment as a wildcard, the way `skills/kindle-highlights/SKILL.md` writes `amzn1.account.*`.
 3. **The board's files under `~/.config/board/`, each seat's notes under `~/.claude/agent-memory/l3a0-board-<seat>/`, and any figure from the brief.** The brief is the file that describes the user's venture and finances. Together they hold the user's finances and the seats' reasoning about the venture, so none of them goes into an issue, a pull request or a comment either. `skills/ask-board/SKILL.md` lists each file under `## Where the files live`.
 4. **A `todo-to-reminders` run folder.** It holds the owner's tasks, notes and files, so its tests use made-up tasks only.
-5. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
+5. **A held-out test's saved run, its work folder and any price in them.** They hold a data vendor's prices, and a pull request, an issue and a comment leave them out too. The name of the store that keeps them and its account's id stay out the same way.
+6. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
 
 ## Committing
 
