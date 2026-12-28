@@ -43,5 +43,5 @@ An agent that finds it has read such a price stops, says so in its reply without
 ## Lines for what is out of scope
 
 - Whether the strategy is worth trading, and what follows the result. Those are the owner's.
-- The pass bar, once the written test has merged.
+- The pass bar, once the written test has merged, unless this change edits a bar on that page.
 - An explanation of the result that needs a new figure on the window.

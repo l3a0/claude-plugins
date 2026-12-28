@@ -44,7 +44,7 @@ One more change has to pass every test: **add a later entry to the log, with a t
 Rounds 1 to 6 of [PR #938](https://github.com/l3a0/ithildin-runtime/pull/938)'s review each raised a veto, a finding that blocks the merge, because a rule or a figure could be wrong with every test green. The code each veto named was right, but rounds 1 to 3 also found code that could load the window a second time, so read the refusals in item 6 as well as testing them. Naming the figures one by one never ended it. What ended it was one test that works out every key the report holds and compares the whole mapping, and a sweep of 60 mistakes over both modules, of which the standing tests missed 8.
 
 1. Work the ratio out before cost.
-2. Print a pass for a failure, and move the count of decisions a pass needs by one.
+2. Print a pass for a failure, judge a repeat by the first try's bar, and move the count of decisions a pass needs by one.
 3. Get each figure of the report wrong in turn. A figure added later with no test fails the test on the whole mapping.
 4. Read a price before the load's record is stored.
 5. Drop the check that the code which runs is the checkout's own. Then drop the check that the commit is the last to change the written test, the check that it added a line approving the load, and the one that refuses an old line reworded, moved or restored.
