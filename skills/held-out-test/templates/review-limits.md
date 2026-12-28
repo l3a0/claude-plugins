@@ -2,9 +2,9 @@
 
 Copy these into the brief that the `ask-team` skill's `templates/review-brief.md` starts, for each pull request of a held-out test. `brief_anchors.py --next` carries them into every later round. Fill each `<...>`, and keep only the lines for the state the test is in.
 
-1. **Before the load** is the pull request with the rules and the command.
-2. **After a stopped load** is any mend where the first four conditions in step 6 of the skill hold, so its merge approves another load.
-3. **After the result is saved** is the pull request with the report, or any mend where one of those four conditions does not hold. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
+1. **Before the load** is the pull request with the rules and the command, or a change to either before any run.
+2. **After a stopped load** is a mend, or another change to the written test, where the first four conditions in step 6 of the skill hold, so its merge approves another load.
+3. **After the result is saved** is the pull request with the report, or such a change where one of those four conditions does not hold. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
 
 The hard limit goes right after `## Subject and anchors`, before `## Facts not to re-derive`. The other three sections add lines to the facts, to the brief's line on the path to an irreversible action, and to `## Out of scope`.
 
@@ -15,7 +15,7 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 The window is <instruments> from <first session> to <last session>.
 
 - <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window and held in no other listed window, or on made-up ones.
-- <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
+- <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this pull request. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 
 Four things hold in every round.
