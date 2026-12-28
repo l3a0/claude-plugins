@@ -3,8 +3,8 @@
 Copy these into the brief that the `ask-team` skill's `templates/review-brief.md` starts, for each pull request of a held-out test. `brief_anchors.py --next` carries them into every later round. Fill each `<...>`, and keep only the lines for the state the test is in.
 
 1. **Before the load** is the pull request with the rules and the command, or a change to either before any run.
-2. **After a stopped load** is a mend, or another change to the written test, where the first four conditions in step 6 of the skill hold, so its merge approves another load.
-3. **After the result is saved** is the pull request with the report, or such a change where one of those four conditions does not hold. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
+2. **After a stopped load** is a mend, or another change to the written test, that adds the line approving another load.
+3. **After the result is saved** is the pull request with the report, or a change after a run that adds no such line. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
 
 The hard limit goes right after `## Subject and anchors`, before `## Facts not to re-derive`. The other three sections add lines to the facts, to the brief's line on the path to an irreversible action, and to `## Out of scope`.
 

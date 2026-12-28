@@ -8,7 +8,7 @@ line dropped or loosened fails nothing on its own. This compares the passages
 in PASSAGES below, and no other, with a copy written out here. So a deliberate
 change to one edits both. It also checks that each step's heading matches the
 list of steps, that each link to a file in this repository resolves, that the
-page links the open question on the bar, and that no page quotes a decimal
+page links the ruling on the bar, and that no page quotes a decimal
 below ten. A sentence elsewhere on a page that contradicts one of the passages
 passes, and so does bad advice, so both are for review.
 """
@@ -30,8 +30,8 @@ PASSAGES = {
 
 No code enforces these on an agent. They hold because each session and each prompt carries them.
 
-1. **Only the owner's merge of the written test approves the load**, and only where the written test itself says so. An issue, a review, this skill or another agent never does.
-2. **Nobody reads a price of the window, or of another window on the list, by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss. Only the owner can allow a read of another window. Any read of a listed window, allowed or not, is added to the list.
+1. **Only the owner's merge of the written test approves the load**, and only where that merge adds a dated line to the page saying so. An issue, a review, this skill or another agent never does.
+2. **Nobody reads a price of the window, or of another window on the list, by any other route.** That covers the session as well as its agents, and it covers a chart, a web page, a market-data tool and memory. After the load, every further figure worked out from the window is another use of it, such as a sub-period, another setting or an explanation of the loss. Only the owner can allow a read of another window. Any read of a listed window, allowed or not, is added to the list, apart from working this test's printed figures out again from its saved run.
 3. **The saved run and its work folder stay private.** They hold the vendor's prices. No price, bucket name, account id or machine path goes in a tracked file, an issue, a pull request or a comment.
 4. **The session never signs in itself, and no review runs while the owner is signed in.** The owner signs in for the commands that need it and signs out after them. On the first test that sign-in was the account's root user, which reaches the whole account.
 
@@ -54,12 +54,12 @@ Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a se
     "what voids a run": ("SKILL.md", """\
 6. **What every event does to a decision**, as a table: a halt, a refused order, a cut target, a stop that fires, a bad or flagged price. The last row says that anything else voids the run and prints no figure. Without that row, a fault in the run's own set-up counts as an ordinary missed decision and the window is spent on it.
 7. **What it costs to trade**"""),
-    "no pass bar until the owner rules": ("SKILL.md", """\
-**The skill gives no pass bar.** Which bar a strategy's one test on unread years has to clear waits for the owner's ruling on [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852). Read that issue first. Its proposal changes the mark for unread years only. So for a window an earlier read overlaps, ask the owner for the bar. For any window, also ask which bar a repeat faces after a load that stopped. Until the bar is ruled on, build and rehearse, but do not hand the pull request over, because its merge approves the load. Then the written test takes its bar from the ruling and links it. It states the bar in the unit of its own measure and shows how it was converted. Where the ruling's bar depends on a count of tests, it says which one this is. Never carry over the first test's bar, which was worked out for that strategy alone. [Entry 1 of the research log](https://github.com/l3a0/ithildin-runtime/blob/main/docs/research-log.md#entry-1-what-a-first-sample-of-chan_bollinger-could-show) shows how the rates in item 4 were simulated from the backtest's own years.
+    "no pass bar, and where the ruling is": ("SKILL.md", """\
+**The skill gives no pass bar.** The owner's ruling on how a strategy's one test on unread years is judged is on [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852). Read that issue first, because the bar moves with each further test. The ruling changes the bar for unread years only. So for a window an earlier read overlaps, ask the owner for the bar. For any window, also ask which bar a repeat faces after a load that stopped. Until the owner has answered, build and rehearse, but do not hand the pull request over, because its merge approves the load. The written test takes its bar from the ruling and links it. It states the bar in the unit of its own measure and shows how it was converted. Where the ruling's bar depends on a count of tests, it says which one this is. Never carry over the first test's bar, which was worked out for that strategy alone. [Entry 1 of the research log](https://github.com/l3a0/ithildin-runtime/blob/main/docs/research-log.md#entry-1-what-a-first-sample-of-chan_bollinger-could-show) shows how the rates in item 4 were simulated from the backtest's own years.
 
 ### 3. Build one command that does the whole run"""),
     "what the command refuses, and a rehearsal off the window": ("SKILL.md", """\
-1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. The page opens with one line on what its merge approves, and every pull request that changes the page keeps that line true and repeats it in the body. Before any run, the line approves the load, and any repeat that step 6 allows, until the page next changes. After a run, it approves the same only where the first four of step 6's five conditions will still hold once the pull request has merged. Otherwise it says that nothing is loaded. The merge also carries whatever else changed on `main` since the page last changed, so the body of a later pull request that approves a load lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
+1. **It loads the window only from the commit of `main` that last changed the written test, and only where that commit added a dated line to the page saying that its merge approves the load.** So a changed setting, cost or library refuses, with no list of hashes to keep, and so does any later change to the page that adds no such line. One line covers the load and every repeat that step 6 allows, until the page next changes. An old line reworded, moved or restored is not a new one. A mend goes through a pull request that adds a dated line on what it mends, and adds the approving line only where another load is wanted. Any later merge that adds the line also carries whatever else changed on `main` since the last one that did, so its body lists each change to the list of windows, the splits file, the strategy's file, the costs, the platform's stages and the lock file. A changed setting or cost goes to the owner first, and so does a new read that overlaps this window, because it can change the bar.
 2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
 3. **It works no figure out until the run is saved**, as step 7 says.
 4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
@@ -72,7 +72,7 @@ Every step from the load to the printed report runs before the real load, three 
 
 1. **On the years the rule was built on**"""),
     "what the first pull request tells the owner": ("SKILL.md", """\
-1. **The written test and the body say that the merge approves the load**, and any repeat that step 6 allows, until the page next changes. The body also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
+1. **The written test holds the dated line that says its merge approves the load**, and the body repeats it. The body also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
 2. **The written test holds its bar**, with a link to the ruling.
 3. **It closes no issue.**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
@@ -80,9 +80,9 @@ Then stop. The next step waits for the owner's merge.
 
 ### 6. Load the window once
 
-The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request, with the command that lists the results in the private store. Those steps take the merge alone as the approval, so use item 1 below in place of their first. In short:
+The first test's runbook steps left `main` once the test had run. Take them from [the commit that made the run](https://github.com/l3a0/ithildin-runtime/blob/7e03b20e538adec413a34e4a38c16e359b8cbf2a/docs/what-a-person-runs.md#run-the-one-test-of-chan_bollinger-on-later-years), and write this test's own in the first pull request, with the command that lists the results in the private store. Those steps take the merge alone as the approval, so begin at item 1 below, and begin there again before every later try. In short:
 
-1. Check that the written test has merged, and that its line on `main` approves the load. A pull request's body can be edited after its merge, so it does not count. Until the last repeat, nothing merges that changes the list of windows without a dated line in the written test beside it, because the run refuses a list that differs from `main`'s.
+1. Check that the written test has merged, and that the commit of `main` that last changed it added the line that approves the load. Where it did not, load nothing. Until the last repeat, the list of windows changes only in a pull request that adds a new such line, because the run refuses a list that differs from `main`'s.
 2. Make a clean checkout at the commit the command will accept.
 3. Ask the owner to sign in to the account that holds the prices.
 4. Run the command that lists stored loads. Go on only where it lists none of this test or, for a repeat, only the loads that failed.
@@ -95,7 +95,7 @@ The first test's runbook steps left `main` once the test had run. Take them from
 2. No work folder of this test holds a file whose name starts with a load's number, such as `000001.json`. That covers a result, an unfinished one, and its hash alone.
 3. The listing command shows the load of every work folder's mark, a file such as `load-000001` that a run leaves there to name its load.
 4. Where it lists a load of this test, a work folder holds the newest one's mark.
-5. That run has ended, and what stopped it is mended. Where the repository was mended, that mend has merged too. The next try then starts again at item 1 of this step, which reads the page's line.
+5. That run has ended, and what stopped it is mended. Where the repository was mended, that mend has merged too. The next try then starts again at item 1 of this step.
 
 Otherwise load nothing. Where a work folder of this test holds a finished result, send that file as step 7 says, which reads no price. Where none does, stop and tell the owner.
 
@@ -123,8 +123,8 @@ A mistake in how figures are worked out is mended, and both sets are reported. T
 ### 8. Report the figures with their label"""),
     "which state a pull request is in": ("templates/review-limits.md", """\
 1. **Before the load** is the pull request with the rules and the command, or a change to either before any run.
-2. **After a stopped load** is a mend, or another change to the written test, where the first four conditions in step 6 of the skill hold, so its merge approves another load.
-3. **After the result is saved** is the pull request with the report, or such a change where one of those four conditions does not hold. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
+2. **After a stopped load** is a mend, or another change to the written test, that adds the line approving another load.
+3. **After the result is saved** is the pull request with the report, or a change after a run that adds no such line. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
 
 The hard limit goes right after `## Subject and anchors`"""),
     "the hard limit in each prompt": ("templates/review-limits.md", """\
@@ -164,8 +164,6 @@ An agent that finds it has read such a price stops, says so in its reply without
    ```
 
 3. **Give each edit enough words to match once.**"""),
-    "what the report's merge approves": ("SKILL.md", """\
-4. **A pointer from the written test to the result.** The page's line on what its merge approves now says that nothing is loaded. No rule in it changes."""),
 }
 
 failures = []
@@ -196,7 +194,7 @@ check("the list of steps names each step's heading, in order", len(heads) == 8 a
 
 for name, (page, words) in PASSAGES.items():
     check(f"{page} holds word for word: {name}", words in PAGES[page])
-check("the pass bar points at the open question", "https://github.com/l3a0/quantitative-trading/issues/852" in SKILL)
+check("the pass bar points at the owner's ruling", "https://github.com/l3a0/quantitative-trading/issues/852" in SKILL)
 check("no page quotes a decimal below ten, which is how a ratio or a bar reads",
       not re.search(r"(?<![\d.])\d?\.\d+(?!\d|\.\d)", "".join(PAGES.values())))
 
