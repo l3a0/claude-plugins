@@ -11,7 +11,7 @@ claude-plugins is the owner's personal collection of Claude Code skills, publish
 7. `decompose-problem` plans a tracked unit of work by auditing its plan against the code, compacting it and splitting it.
 8. `fast-mutation` runs a batch of mutants in one call, scoped to the tests that reach each one.
 9. `find-free-cash` works out how much cash in a brokerage account is free to spend without margin.
-10. `held-out-test` tests a trading strategy once on years its rule was not built on, and keeps every reviewing agent off those prices.
+10. `held-out-test` tests a trading strategy once on years its rule was not built on, and tells every reviewing agent to stay off those prices.
 11. `loop-cost` prices a plan, build or review loop in tokens and dollars from its agents' transcripts.
 12. `rewrite-calls` rewrites every call of one Python function across a codebase in one pass.
 13. `sync-prune-next` syncs with origin, prunes finished worktrees and branches, and recommends what to take next.
@@ -260,6 +260,7 @@ A repo drifts when two surfaces describe the same thing and only one gets update
   3. The `### Checks` placeholder in `skills/ask-team/templates/review-comment.md`, which names the head whose settled CI result the session read before the push.
 
   No test holds the three together, so the check is by hand. `skills/ask-team/SKILL.md`, [README.md](README.md) and `skills/ask-team/templates/review-brief.md` say nothing about reading CI before a push, so a change to the rule leaves them alone. Check 1 of the test engineer's checks in `scripts/gen_team.py` tells a reviewing lens to run the suite itself where no suite job passed. That is a separate rule for a lens rather than for a push, and a change to "runs no local suite" checks it too.
+- **The limits of a held-out test, and the open question on its pass bar,** are stated in `skills/held-out-test/SKILL.md`. `templates/review-limits.md` in that folder restates the limits for a review's brief, `SECURITY.md` says what is in scope, and item 5 under `## Secrets and machine paths` below says what stays out of tracked files. [README.md](README.md) points at the question on the bar, [l3a0/quantitative-trading #852](https://github.com/l3a0/quantitative-trading/issues/852), and `tests/test_held_out_test.py` holds the limits and the bar's paragraph word for word. So a ruling there, or a change to a limit, changes each of these that states it.
 - **The blog post** in `blog/how-to-take-back-your-kindle-highlights.md` is also published on Substack, and nothing syncs the two copies.
 
 Before reporting a change done, sweep the prose surfaces for what the change could have invalidated, and end the response with a short **Consistency sweep** note listing what was checked, what was updated, and what is still stale. For a pure-internal refactor that changes no observable behavior, say "no prose-facing surfaces affected" so it is clear the check was considered rather than forgotten.
@@ -276,7 +277,7 @@ The repo holds no secrets today, and no skill needs a credential of its own. The
 2. **Amazon account identifiers.** The Kindle app's annotation database sits under a folder named for the account, so a tracked file writes that segment as a wildcard, the way `skills/kindle-highlights/SKILL.md` writes `amzn1.account.*`.
 3. **The board's files under `~/.config/board/`, each seat's notes under `~/.claude/agent-memory/l3a0-board-<seat>/`, and any figure from the brief.** The brief is the file that describes the user's venture and finances. Together they hold the user's finances and the seats' reasoning about the venture, so none of them goes into an issue, a pull request or a comment either. `skills/ask-board/SKILL.md` lists each file under `## Where the files live`.
 4. **A `todo-to-reminders` run folder.** It holds the owner's tasks, notes and files, so its tests use made-up tasks only.
-5. **A held-out test's saved run, its work folder and any price in them.** They hold a data vendor's prices, and a pull request, an issue and a comment leave them out too. The name of the store that keeps them stays out the same way.
+5. **A held-out test's saved run, its work folder and any price in them.** They hold a data vendor's prices, and a pull request, an issue and a comment leave them out too. The name of the store that keeps them and its account's id stay out the same way.
 6. **A path that names a machine or a person.** A home-relative path such as `~/Downloads` is fine.
 
 ## Committing

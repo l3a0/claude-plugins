@@ -1,14 +1,14 @@
 # Mistakes to plant before a review
 
-A test that still passes on a wrong figure does not hold that figure. So before each pull request of a held-out test goes to round 1, plant each mistake below in a copy, one at a time, and check that a test fails. A mistake no test catches gets a test, or the text says that no test holds that claim.
+A test that still passes on a wrong figure does not hold that figure. So before round 1 of each pull request, plant each mistake of its list in a copy, one at a time, and check that a test fails. The pull request with the rules and the command takes [In the run's code](#in-the-runs-code), and the one with the result takes [In the report](#in-the-report). A mistake no test catches gets a test, or the text says that no test holds that claim.
 
 Run them in one call with this plugin's `fast-mutation` skill, on an archive copy, with `--no-escalate`. Its section [A sentence a test pins in a document](../fast-mutation/SKILL.md#a-sentence-a-test-pins-in-a-document) covers the entries that edit Markdown. Four things matter here.
 
 1. **Plant nothing in the saved run, and never open it for this.** Every mistake goes in the report, the printed figures, a page or the code.
-2. **Hide every cloud login from the run**, so no test can reach the store that holds the prices. Start the runner with this in front of it.
+2. **Hide every AWS login from the run**, so no test can reach the store that holds the prices. Start the runner with this in front of it. It hides AWS alone, so a store on another cloud needs its own settings.
 
    ```bash
-   env -u AWS_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true python3 <the fast-mutation skill>/scripts/mutate.py <spec>.json --no-escalate --out <scratch folder>
+   env -u AWS_PROFILE -u AWS_DEFAULT_PROFILE -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_ROLE_ARN -u AWS_WEB_IDENTITY_TOKEN_FILE -u AWS_CONTAINER_CREDENTIALS_FULL_URI -u AWS_CONTAINER_CREDENTIALS_RELATIVE_URI AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true python3 <the fast-mutation skill>/scripts/mutate.py <spec>.json --no-escalate --out <scratch folder>
    ```
 
 3. **Give each edit enough words to match once.** The runner writes nothing where the old text occurs twice, and a headline figure occurs in many places.
@@ -16,11 +16,11 @@ Run them in one call with this plugin's `fast-mutation` skill, on an archive cop
 
 ## In the report
 
-The review of [PR #942](https://github.com/l3a0/ithildin-runtime/pull/942) ran 25 of these over its first three rounds. No figure was wrong. What the lenses kept finding was a sentence or a copy that no test compared with the printed figures.
+The review of [PR #942](https://github.com/l3a0/ithildin-runtime/pull/942) ran 25 of these over its first three rounds. No figure was wrong. What the lenses kept finding was a sentence or a copy that no test compared with the printed figures. Below, the entry is the one in the research log, and the decision is the owner's ruling as the repository records it.
 
 **Table:** What to change in the report, and what each change shows
 
-| Change | What a pass would mean |
+| Change | What it means if no test fails |
 | --- | --- |
 | Turn the outcome round, in each sentence that states it | The entry can say the test passed when it failed |
 | Change a digit of the headline figure, and of the bar, in the entry, the decision and every other page that repeats them | A copy can disagree with the run |
@@ -41,7 +41,7 @@ One more change has to pass every test: **add a later entry to the log, with a t
 
 ## In the run's code
 
-Rounds 1 to 6 of [PR #938](https://github.com/l3a0/ithildin-runtime/pull/938)'s review each raised a veto, because a rule or a figure could be wrong with every test green. The code itself was right each time. Naming the figures one by one never ended it. What ended it was one test that works out every key the report holds and compares the whole mapping, and a sweep of 60 mistakes over both modules, of which the standing tests missed 8.
+Rounds 1 to 6 of [PR #938](https://github.com/l3a0/ithildin-runtime/pull/938)'s review each raised a veto, a finding that blocks the merge, because a rule or a figure could be wrong with every test green. The code each veto named was right, but rounds 1 to 3 also found code that could load the window a second time, so read the refusals in item 6 as well as testing them. Naming the figures one by one never ended it. What ended it was one test that works out every key the report holds and compares the whole mapping, and a sweep of 60 mistakes over both modules, of which the standing tests missed 8.
 
 1. Work the ratio out before cost.
 2. Print a pass for a failure, and move the count of decisions a pass needs by one.
