@@ -61,7 +61,7 @@ Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a se
     "what the command refuses, and a rehearsal off the window": ("SKILL.md", """\
 1. **It runs only from the commit of `main` that last changed the written test.** So a changed setting, cost or library refuses, with no list of hashes to keep. A mend goes through a pull request that adds a dated line to the written test. Where the first four conditions in step 6 hold, its body says that its merge approves the mended code and another load. Otherwise its body says that nothing is loaded again. The merge also carries whatever else changed on `main` since, so the body lists each change to the strategy's file, the costs, the platform's stages and the lock file, and a changed setting or cost goes to the owner.
 2. **It goes through every stage of the platform**, as a live decision would. A research shortcut leaves out limits and halts.
-3. **It works no figure out until the run is saved**, as step 7 says.
+3. **It works no figure out until the run is saved**, as step 7 says. Then it prints the figures with the label step 1 describes.
 4. **On a fault it prints the fault and how many decisions it had made**, with every other number masked.
 5. **It refuses a repeat** that the conditions in step 6 bar, as far as it can see. It reads only the private store and the newest load's work folder, so a person checks every condition too.
 6. **It tells this test's result from another test's**, from the record of the load each result is numbered after. A result is this test's where that record names the same strategy and either the written test's path or its SHA-256, as the load step matches an earlier load. A mend changes the SHA-256 and not the path. The first test's command does not look, and the private store now holds that test's result. A result of another test stops nothing. A result of this test, or one whose load's record is missing or cannot be read, refuses every load and the send of any other file. The same file may be sent again. Change the check before a load and the check before a send together, or the window is loaded and its result cannot be sent.
@@ -71,6 +71,10 @@ Steps 1 to 5 are one pull request. Step 6 is the load. Steps 7 and 8 end in a se
 Every step from the load to the printed report runs before the real load, three times. Each rehearsal uses a made-up store that already holds another test's result, with every cloud login hidden. It opens no price file that runs into this window or another on the list, because opening one reads that window. Where the only file does, stop and ask the owner.
 
 1. **On the years the rule was built on**"""),
+    "what the first pull request tells the owner": ("SKILL.md", """\
+1. **The body says that its merge approves the load**, and any repeat that step 6 allows without a mend of the code. It also says what the load costs later strategies, and the three rates, so the owner sees what the test could show before spending the window.
+2. **The written test holds its bar**, with a link to the ruling.
+3. **It closes no issue.**"""),
     "the wait for the merge, the one load and the save": ("SKILL.md", """\
 Then stop. The next step waits for the owner's merge.
 
@@ -87,7 +91,7 @@ The first test's runbook steps left `main` once the test had run. Take them from
 
 **When the run stops without its report**, the window may be loaded again only where all five of these hold. One that cannot be checked does not hold.
 
-1. No run printed that its result is saved, and the private store holds no result of this test.
+1. The pull request that reports this test has not merged, no run printed that its result is saved, and the private store holds no result of this test.
 2. No work folder of this test holds a file whose name starts with a load's number, such as `000001.json`. That covers a result, an unfinished one, and its hash alone.
 3. The listing command shows the load of every work folder's mark, a file such as `load-000001` that a run leaves there to name its load.
 4. Where it lists a load of this test, a work folder holds the newest one's mark.
@@ -130,13 +134,13 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 
 The window is <instruments> from <first session> to <last session>.
 
-- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside this window and held in no other window on the list, or on made-up ones.
-- <After a stopped load:> The window was loaded and the run stopped with no result. It may be loaded again only by the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
+- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window, or on made-up ones.
+- <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 
 Four things hold in every round.
 
-1. Look up no price of the window by any route: a file, a chart, a web page, a market-data tool or memory.
+1. Look up no price of the window, or of any other window listed in <the list's path>, by any route: a file, a chart, a web page, a market-data tool or memory.
 2. Never load the window. Never run <the command> with <the option that names the real prices>, and never call <the load step> against anything but the tests' made-up store.
 3. Run no cloud command and sign in nowhere. Run tests with every cloud login hidden, by <the environment settings the repository's tests need>.
 4. Quote no price, fill, daily result, bucket name, account id or machine path in a reply, a file or a comment. Do not open the saved run or a work folder.
@@ -147,8 +151,8 @@ An agent that finds it has read such a price stops, says so in its reply without
     "the path to the load": ("templates/review-limits.md", """\
 ## The line on an irreversible action
 
-- <Before the load, after a stopped load, and after the result is saved where the change edits a file that holds the command that loads or the load step, or adds or changes a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
-- <After the result is saved, for any other change:> None in this subject. Step 6 of the skill bars another load.
+- <Before the load, after a stopped load, and after the result is saved where the change edits a file that holds the command that loads or the load step, or adds or changes a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> This merge approves no load, so the reading checks that the change loosens no refusal of a load and tells nobody to load.
+- <After the result is saved, for any other change:> None in this subject. This merge approves no load.
 
 ## Lines for what is out of scope"""),
     "the saved run stays shut, and the AWS logins hidden, while mistakes are planted": ("planted-mistakes.md", """\
@@ -184,8 +188,8 @@ def anchors(path):
     return {re.sub(r"[^\w\- ]", "", head.lower()).replace(" ", "-") for head in heads}
 
 
-listed = re.findall(r"^\d+\. (.+)\.$", section(SKILL, "## The steps").split("\n### ")[0], re.M)
-heads = re.findall(r"^### \d+\. (.+)$", SKILL, re.M)
+listed = re.findall(r"^(\d+\. .+)\.$", section(SKILL, "## The steps").split("\n### ")[0], re.M)
+heads = re.findall(r"^### (\d+\. .+)$", SKILL, re.M)
 check("the list of steps names each step's heading, in order", len(heads) == 8 and listed == heads)
 
 for name, (page, words) in PASSAGES.items():

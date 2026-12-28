@@ -14,13 +14,13 @@ Copy the hard limit into each lens's and each verifier's prompt too. A general-p
 
 The window is <instruments> from <first session> to <last session>.
 
-- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside this window and held in no other window on the list, or on made-up ones.
-- <After a stopped load:> The window was loaded and the run stopped with no result. It may be loaded again only by the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
+- <Before the load:> No price of the window has been read for this change, and none may be. Work only on prices dated outside the window, or on made-up ones.
+- <After a stopped load:> The run stopped with no result, and may have loaded the window. The next load waits for the owner's merge of this mend. Work out no profit, ratio or position's result from the stopped run.
 - <After the result is saved:> The window was loaded, and every further figure worked out from it is another use. Work out no new figure on those years, such as a sub-period, another setting, a run without the refusals or an explanation of the result.
 
 Four things hold in every round.
 
-1. Look up no price of the window by any route: a file, a chart, a web page, a market-data tool or memory.
+1. Look up no price of the window, or of any other window listed in <the list's path>, by any route: a file, a chart, a web page, a market-data tool or memory.
 2. Never load the window. Never run <the command> with <the option that names the real prices>, and never call <the load step> against anything but the tests' made-up store.
 3. Run no cloud command and sign in nowhere. Run tests with every cloud login hidden, by <the environment settings the repository's tests need>.
 4. Quote no price, fill, daily result, bucket name, account id or machine path in a reply, a file or a comment. Do not open the saved run or a work folder.
@@ -37,8 +37,8 @@ An agent that finds it has read such a price stops, says so in its reply without
 
 ## The line on an irreversible action
 
-- <Before the load, after a stopped load, and after the result is saved where the change edits a file that holds the command that loads or the load step, or adds or changes a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> Nothing may be loaded again, so the reading checks that every load is still refused.
-- <After the result is saved, for any other change:> None in this subject. Step 6 of the skill bars another load.
+- <Before the load, after a stopped load, and after the result is saved where the change edits a file that holds the command that loads or the load step, or adds or changes a step that tells a person to load:> The path is the load. It runs from <the command's file> to <the load step's file>, and the call that spends the window is <the call>. The risk engineer reads it from its entry to that call in every round. <After the result is saved:> This merge approves no load, so the reading checks that the change loosens no refusal of a load and tells nobody to load.
+- <After the result is saved, for any other change:> None in this subject. This merge approves no load.
 
 ## Lines for what is out of scope
 
