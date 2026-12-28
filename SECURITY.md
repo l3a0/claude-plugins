@@ -189,3 +189,12 @@ exact access). Reports of particular interest:
   script changes To Do, changes or deletes a reminder it did not create, or writes outside the run
   folder, and any way `compare` reports no differences when a field it checks
   differs.
+- `held-out-test` ships no script. It tells a session how to load a data
+  vendor's prices once, under an account the owner signs in to, and how to
+  keep the saved run private. That agents stay off those prices is an
+  instruction in the skill and in each prompt, not an enforced boundary, so
+  an agent runs with the session's own permissions. In scope is any guidance
+  that could lead a session to load the window before the owner merges the
+  written test, to load it again beside a saved result, to sign in or run a
+  cloud command from a review, or to put a price, a store's name or an
+  account's id in a tracked file, an issue or a comment.

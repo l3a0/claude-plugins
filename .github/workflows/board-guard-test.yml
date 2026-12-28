@@ -66,6 +66,8 @@ jobs:
         run: python3 tests/test_push_body.py
       - name: todo-to-reminders reader and planner tests
         run: python3 tests/test_todo_to_reminders.py
+      - name: held-out-test's limits and links hold
+        run: python3 tests/test_held_out_test.py
       - name: Test the sync-prune-next worktree loop
         run: python3 tests/test_prune_loop.py
   removed-tests-on-python-3-9:
