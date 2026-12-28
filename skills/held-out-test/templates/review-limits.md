@@ -4,7 +4,7 @@ Copy these into the brief that the `ask-team` skill's `templates/review-brief.md
 
 1. **Before the load** is the pull request with the rules and the command, or a change to either before any run.
 2. **After a stopped load** is a mend, or another change to the written test, that adds the line approving a load, where no result is saved.
-3. **After the result is saved** is the pull request with the report, or a change after a run that adds no such line. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
+3. **After the result is saved** is any other change after a run, the pull request with the report included. A result saved on the machine and not yet sent counts as saved. Where there is no saved result, leave out only the fact about the printed figures.
 
 The hard limit goes right after `## Subject and anchors`, before `## Facts not to re-derive`. The other three sections add lines to the facts, to the brief's line on the path to an irreversible action, and to `## Out of scope`.
 
@@ -20,7 +20,7 @@ The window is <instruments> from <first session> to <last session>.
 
 Four things hold in every round.
 
-1. Look up no price of the window, or of any other window listed in <the list's path>, by any route: a file, a chart, a web page, a market-data tool or memory. Search for a number only in Markdown and code files, because a wider search can print rows of a price file.
+1. Look up no price of the window, or of any other window listed in <the list's path>, by any route: a file, a chart, a web page, a market-data tool or memory. Search for a number, a date or a ticker only in files named one by one that hold no prices, because a search across a repository can print rows of a price file.
 2. Never load the window. Never run <the command> with <the option that names the real prices>, and never call <the load step> against anything but the tests' made-up store.
 3. Run no cloud command and sign in nowhere. Run tests with every cloud login hidden, by <the environment settings the repository's tests need>.
 4. Quote no price, fill, daily result, bucket name, account id or machine path in a reply, a file or a comment. Do not open the saved run or a work folder.
@@ -30,7 +30,7 @@ An agent that finds it has read such a price stops, says so in its reply without
 ## Lines for the facts
 
 - <The written test's path, the pull request that merged its rules, and that commit.>
-- <The owner's rulings that the test runs, on what follows each outcome, and on the bar, each with its link.>
+- <The owner's rulings that the test runs, on what follows each outcome, and on the bar, each with its link, and the list of counted tests.>
 - <After the result is saved:> <The label every figure carries, how many earlier reads are listed, and the settings that came from them.>
 - <After the result is saved:> A script copied the command's printed figures into <the figures file>. No check in CI can work them out again, because the saved run holds the vendor's prices and stays private. The session checked them against that run once, with a script that shares no code with the repository, and <what it found>.
 - <How many planted mistakes ran, what they covered and what survived.>
