@@ -42,13 +42,11 @@ revision line GitHub already shows is not sent, and a NEW_BRIEF already written
 for this round and HEAD stays as it is. `review_post.py` writes a mark in DIR
 just before it sends each of the three. Where a mark stands and GitHub does not
 show that text, the earlier post may have landed unseen, or the text was edited
-since, so the run stops, names the mark and posts nothing. The price is that a
-post that never landed takes a person's look and a deleted file before a rerun
-sends it. Nothing here can see that an earlier run, or a `review_post.py` or
-`gh` it left behind, is still sending, and a mark deleted then lets the post
-land twice, so the look covers that too. A rerun with another DIR sees no mark.
-The filled comment is kept in DIR, and once its mark stands a rerun uses that
-text, even where another check has since registered.
+since, so the run stops, names the mark and posts nothing. The message says
+when a person may delete the mark. The price is that a post that never landed
+waits for that person. A rerun with another DIR sees no mark. The filled
+comment is kept in DIR, and once its mark stands a rerun uses that text, even
+where another check has since registered.
 
 --dry-run reads GitHub and the files, posts nothing, and writes nothing that
 outlives the run. It reads CI once rather than waiting, so it can check the
@@ -77,7 +75,8 @@ import brief_anchors  # noqa: E402
 import review_post  # noqa: E402
 
 if sys.stdout:  # it is None where a caller closed it
-    sys.stdout.reconfigure(errors="backslashreplace")  # a character the terminal lacks prints as an escape
+    # A character the terminal lacks prints as an escape, and a line reaches a log while the run still waits.
+    sys.stdout.reconfigure(errors="backslashreplace", line_buffering=True)
 
 TOKEN = "{{ci}}"
 LATE = 300  # seconds a finished but short list of checks may still grow
@@ -175,7 +174,8 @@ def judge_ci(head, rows, anchor, anchor_rows, expect):
     if bad:
         sys.exit(f"posting nothing, because not every check on {head[:7]} passed: {brief_anchors.named(bad)}. "
                  "Read each log and fix the cause, as review-round.md's step 5 says. This round posts with review_post.py, and its "
-                 "comment names the check and the cause. Where a line above names a mark, do what it says first")
+                 "comment names the check and the cause. Where a line above names a mark, send that post by hand "
+                 f"{review_post.CLEAR}")
     count, missing = len(ran(rows)), gone(anchor_rows, rows)
     if (count < expect) if expect else missing:
         sys.exit(f"posting nothing, because {count} checks ran on {head[:7]}"
@@ -215,9 +215,9 @@ def mark_path(folder, m, round_no, step, issue=""):
     return os.path.join(folder, f"sent-{pull}-r{round_no}-{m['anchor'][:7]}-{'-'.join([step, *more])}.txt")
 
 
-def stop(step, out, left):
-    sys.exit(f"{out}\nstopped at the {step}, so these did not run or were not checked: {', '.join(left) or 'nothing else'}. Do what the "
-             "message above says first. A rerun of this command skips what GitHub already shows")
+def stop(step, out, left=()):
+    sys.exit(f"{out}\nstopped at the {step}{', so these did not run: ' if left else ''}{', '.join(left)}. Do what the message "
+             "above says first. A rerun of this command skips what GitHub already shows")
 
 
 def parse():
@@ -286,9 +286,7 @@ def close(args, work):
         marks["revision"] = mark_path(args.scratch, m, args.round, "revision")
     for step, mark in marks.items():
         if os.path.exists(mark):
-            print(f"an earlier run may have sent the {step}, or be sending it still, by the mark {mark}. Post it by hand "
-                  "only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, and no version of the "
-                  "text has shown some minutes after that")
+            print(f"an earlier run may have sent the {step}, or be sending it still, by the mark {mark}")
     head, why = review_post.head_check(repo, num, m["head"])
     if why:
         sys.exit(f"posting nothing, because {why}")
@@ -344,13 +342,10 @@ def close(args, work):
     names = [step for step, _ in steps] + (["next brief"] if args.next_brief else [])
 
     link, shown = None, {"next brief"} if written else set()
-
-    def left(steps):
-        return [step for step in steps if step not in shown]
     for step, argv in steps:
         code, out = tool("review_post.py", *argv, "--dry-run")
         if code:
-            stop(f"check of the {step} before anything posted", out, left(names))
+            stop(f"check of the {step}, before this run posted anything", out)
         print(f"{step}: {out}")
         there = f"{repo}#{num}: {review_post.SECTION} already holds this text"  # at the start, since a new line prints too
         if out.startswith(there) if step == "revision" else ": would post " not in out:
@@ -360,7 +355,7 @@ def close(args, work):
         with tempfile.TemporaryDirectory() as trial:
             code, out = tool("brief_anchors.py", *brief[:3], os.path.join(trial, "brief.md"), *brief[4:])
         if code:
-            stop("check of the next brief before anything posted", out, left(names))
+            stop("check of the next brief, before this run posted anything", out)
     if args.dry_run:
         print("dry run: posted nothing and wrote no brief")
         return
@@ -370,7 +365,7 @@ def close(args, work):
             continue
         code, out = tool("review_post.py", *argv)
         if code:
-            stop(step, out, left(names[i + 1:]))
+            stop(step, out, [name for name in names[i + 1:] if name not in shown])
         print(out)
         link = LINK.search(out) if step == "comment" else link
 
@@ -379,10 +374,10 @@ def close(args, work):
         print(f"{args.next_brief} already holds round {args.round + 1}'s brief at {head[:7]}, so it stays as it is")
     elif args.next_brief:
         if not link:
-            stop("next brief", "review_post.py printed no link to the round's comment", [])
+            stop("next brief", "review_post.py printed no link to the round's comment")
         code, out = tool("brief_anchors.py", *brief[:-1], "--comment", link[0], brief[-1])
         if code:
-            stop("next brief", out, [])
+            stop("next brief", out)
         print(out)
     print(f"round {args.round} is closed on {repo}#{num}: {', '.join(names)} done")
 

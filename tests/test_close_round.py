@@ -10,7 +10,7 @@ order shows in that list. It is a stand-in, so these tests say nothing about wha
 
 Each case has a folder and a pull request of its own, so the cases run at the same time, a few at once.
 """
-import concurrent.futures, json, os, stat, subprocess, sys, tempfile, traceback, types
+import concurrent.futures, json, os, stat, subprocess, sys, tempfile, time, traceback, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, '..', 'skills', 'ask-team', 'scripts', 'close_round.py')
@@ -153,6 +153,8 @@ LOG = DECOY + ('scan\tRun x\t2026 Findings: critical:0, high:0, info:18\n'
 GOOD = [['test', 'completed', 'success'], ['test', 'completed', 'success'], ['scan', 'completed', 'success'],
         ['apply', 'completed', 'skipped']]
 # The unfinished check comes last, where the read strips the empty conclusion from the end of the list.
+CLEAR = ('only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, and either no version of '
+         'the text has shown on GitHub some minutes after that or a person deleted it')
 WAITING = GOOD[:2] + [GOOD[3], ['scan', 'in_progress', '']]
 LATE = GOOD + [['CodeQL', 'completed', 'success']]
 SENTENCE = (f'CI on `{HEAD}`: every check that ran passed, 3 in all, and 1 was skipped. '
@@ -225,13 +227,21 @@ class Round:
             if not os.path.getsize(os.path.join(self.scratch, name)):
                 os.remove(os.path.join(self.scratch, name))
 
-    def run(self, *extra, drop=(), round_no='2', timeout='5', target=None):
+    def argv(self, *extra, drop=(), round_no='2', timeout='5', target=None):
         parts = {'--cost': 'o/r#9=' + self.path('cost.md'), '--revision': self.path('line.md'), '--next-brief': self.next}
         argv = [target or f"o/r#5={HEAD}={ANCHOR}={self.path('comment.md')}", '--round', round_no, '--brief', self.path('brief.md'),
                 '--scratch', self.scratch, '--timeout', timeout, '--poll', '0.02']
         argv += [part for name, value in parts.items() if name not in drop for part in (name, value)]
         env = dict(os.environ, PATH=BIN + os.pathsep + os.environ['PATH'], STUB_STATE=self.path('state.json'))
-        done = subprocess.run([sys.executable, SCRIPT, *argv, *extra], capture_output=True, encoding='utf-8', env=env)
+        return [sys.executable, SCRIPT, *argv, *extra], env
+
+    def start(self, log, **how):
+        argv, env = self.argv(**how)
+        return subprocess.Popen(argv, stdout=log, stderr=log, env=env)
+
+    def run(self, *extra, **how):
+        argv, env = self.argv(*extra, **how)
+        done = subprocess.run(argv, capture_output=True, encoding='utf-8', env=env)
         return done.returncode, done.stdout + done.stderr
 
     def untouched(self):
@@ -580,18 +590,19 @@ def last_round():
 
 # A failure part way, then the same command again.
 
-BROKEN = (('pr', []), ('issue', ['pr']), ('body', ['pr', 'issue']))
+BROKEN = (('pr', [], 'cost, revision, next brief'), ('issue', ['pr'], 'revision, next brief'),
+          ('body', ['pr', 'issue'], 'next brief'))
 
 
-def refused_write(broken, first):
+def refused_write(broken, first, left):
     r = Round(refuse=broken)
     code, out = r.run()
     check(f'a refused {broken} write stops the steps after it', code != 0 and r.state()['writes'] == first
           and not os.path.exists(r.next), out)
     check(f'the message after a refused {broken} write says a rerun stops at the mark',
           'a rerun that finds no copy stops at' in out, out)
-    check(f'the message after a refused {broken} write names what did not run', 'or were not checked: ' in out
-          and ('next brief' in out.split('or were not checked: ')[-1]), out)
+    check(f'the message after a refused {broken} write names what did not run', ', so these did not run: ' in out
+          and out.split('these did not run: ')[-1].startswith(left + '. '), out)
     r.state(refuse=None)
     for how in (('--dry-run',), ()):
         code, out = r.run(*how)
@@ -720,8 +731,7 @@ def edited_line():
     code, out = r.run()
     check('a revision line edited after it posted stops the rerun', code != 0 and r.state()['writes'] == ['pr', 'issue', 'body']
           and '-revision.txt says another run sent this' in out and "make this command's input and GitHub's text match, and keep the mark" in out
-          and 'only once no earlier run, nor a `review_post.py` or `gh` it started, is still running' in out
-          and 'did not run or were not checked: revision, next brief' in out, out)
+          and 'Delete the mark and rerun ' + CLEAR in out and 'stopped at the check of the revision, before this run posted anything. ' in out, out)
     r.write('line.md', REVISION)
     code, out = r.run()
     check('and once the file matches GitHub again the rerun finishes', code == 0
@@ -734,17 +744,34 @@ def what_is_left():
     r.run()
     r.state(late_fail=False)
     code, out = r.run('--reads', '')
-    check('a stop at the next brief lists no post GitHub shows', code != 0 and 'were not checked: next brief. ' in out, out)
     r.run()
-    r.write('cost.md', COST + '\nA corrected line.\n')
-    code, out = r.run()
-    check('a stop after a finished round lists no brief already written', code != 0
-          and 'were not checked: cost, revision. ' in out, out)
-    r.write('cost.md', COST)
+    check('a stop before a run posts names no step', code != 0 and 'before this run posted anything. ' in out
+          and 'did not run' not in out, out)
     os.remove(os.path.join(r.scratch, next(n for n in r.marks() if n.endswith('-comment.txt'))))
     r.state(pr=[], refuse='pr')
     code, out = r.run()
-    check('a stop at a post lists no later one GitHub shows', code != 0 and 'were not checked: nothing else. ' in out, out)
+    check('a stop at a post names no later one GitHub shows, nor a brief already written', code != 0
+          and 'stopped at the comment. ' in out, out)
+
+
+@case
+def said_while_waiting():
+    r = Round(lag='pr')
+    r.run()
+    r.checks(WAITING)
+    log = r.path('log.txt')
+    with open(log, 'w', encoding='utf-8') as f:
+        done = r.start(f, timeout='30')
+        for _ in range(500):
+            with open(log, encoding='utf-8') as g:
+                said = g.read()
+            if said or done.poll() is not None:
+                break
+            time.sleep(0.02)
+        waiting = done.poll() is None
+        done.kill()
+        done.wait()
+    check('a mark that stands is named while the run still waits', waiting and 'may have sent the comment' in said, said)
 
 
 @case
@@ -794,7 +821,7 @@ def stopped_after_lag():
               and r.state()['writes'] == ['pr', 'issue', 'body']
               and all(f'may have sent the {step}, or be sending it still, by the mark' in out
                       for step in ('comment', 'cost', 'revision'))
-              and out.count('by hand only once no earlier run, nor a `review_post.py` or `gh`') == 3, out)
+              and ('send that post by hand ' + CLEAR in out) == (why == 'a failed check'), out)
 
 
 @case

@@ -256,9 +256,9 @@ creates that file just before it sends, writes the link `gh` prints in it
 after, and sends nothing where the file already stands and GitHub does not show
 the text. So once it stands, a rerun with the same PATH cannot double a
 comment, or send an older body over a later edit, while the read lags. A file
-that stands with nothing to show on GitHub takes a person's look before it is
-deleted. The tests run against a stand-in `gh`, so no test covers what the real
-one prints.
+that stands with nothing to show on GitHub stops the run, and the message says
+when a person may delete it. The tests run against a stand-in `gh`, so no test
+covers what the real one prints.
 """
 
 import argparse
@@ -327,6 +327,11 @@ def write(*args, where=""):
     return done.stdout.strip()
 
 
+# When a person may send again what a mark stands for.
+CLEAR = ("only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, and either no version of "
+         "the text has shown on GitHub some minutes after that or a person deleted it")
+
+
 def marked(mark):
     """Return why nothing is sent where the file mark stands. It holds the link `gh` printed, or nothing where no answer came."""
     with open(mark, encoding="utf-8") as f:
@@ -334,8 +339,7 @@ def marked(mark):
     return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and holds no link back yet'}, "
             "and GitHub shows no such text, which its read can do for a while. Read it again later. Where the text was "
             "edited since it was sent, make this command's input and GitHub's text match, and keep the mark. Delete the mark "
-            "and rerun only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, "
-            "and either no version of the text has shown some minutes after that or a person deleted it")
+            f"and rerun {CLEAR}")
 
 
 def send(mark, *args, where=""):
