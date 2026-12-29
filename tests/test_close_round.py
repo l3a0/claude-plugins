@@ -95,6 +95,8 @@ elif args[1] == 'comment' and (args[0], args[2], arg('-R')) in (('pr', '5', 'o/r
     if s.get('no_link') != kind: print(url)
 elif args[:3] == ['pr', 'edit', '5'] and arg('-R') == 'o/r':
     if s.get('refuse') == 'body': fail('refused')
+    if not any(n.endswith('-revision.txt') for n in os.listdir(s['scratch'])): fail('sent with no mark')
+    if s.get('lag') == 'body': s.update(old_body=s['body'], body_read=True)
     s['body'] = open(arg('--body-file')).read()
     s['writes'].append('body')
     save()
@@ -217,6 +219,12 @@ class Round:
         found = os.listdir(self.scratch) if os.path.isdir(self.scratch) else []
         return sorted(name for name in found if name.startswith('sent-'))
 
+    def unmark(self):
+        """Delete each mark that holds no link, as a person does who has seen that the post did not land."""
+        for name in self.marks():
+            if not os.path.getsize(os.path.join(self.scratch, name)):
+                os.remove(os.path.join(self.scratch, name))
+
     def run(self, *extra, drop=(), round_no='2', timeout='5', target=None):
         parts = {'--cost': 'o/r#9=' + self.path('cost.md'), '--revision': self.path('line.md'), '--next-brief': self.next}
         argv = [target or f"o/r#5={HEAD}={ANCHOR}={self.path('comment.md')}", '--round', round_no, '--brief', self.path('brief.md'),
@@ -314,6 +322,10 @@ def long_name():
     r.checks([[f'job {n}', 'completed', 'failure'] for n in range(9)])
     code, out = r.run()
     check('nine failed checks print as five names and a count', "'job 4' failure; and 4 more." in out and 'job 5' not in out, out)
+    for state in ('completed', 'failure'), ('queued', ''):
+        r.checks([[f'job {n}', *state] for n in range(5)])
+        code, out = r.run('--dry-run')
+        check(f'five {state[0]} checks print with no count', "'job 4'" in out and ' more' not in out, out)
     r.checks([[f'job {n}', 'queued', ''] for n in range(9)])
     code, out = r.run('--dry-run')
     check('and so do nine unfinished ones', "'job 4' and 4 more" in out and 'job 5' not in out, out)
@@ -576,17 +588,16 @@ def refused_write(broken, first):
     code, out = r.run()
     check(f'a refused {broken} write stops the steps after it', code != 0 and r.state()['writes'] == first
           and not os.path.exists(r.next), out)
+    check(f'the message after a refused {broken} write says a rerun stops at the mark',
+          'a rerun that finds no copy stops at' in out, out)
     check(f'the message after a refused {broken} write names what did not run', 'did not run: ' in out
           and ('next brief' in out.split('did not run: ')[-1]), out)
     r.state(refuse=None)
-    if broken != 'body':
-        for how in (('--dry-run',), ()):
-            code, out = r.run(*how)
-            check(f'a rerun {how} after an unanswered {broken} post stops at its mark', code != 0
-                  and r.state()['writes'] == first and 'holds no link back yet' in out, out)
-        for name in r.marks():
-            if not open(os.path.join(r.scratch, name)).read():
-                os.remove(os.path.join(r.scratch, name))
+    for how in (('--dry-run',), ()):
+        code, out = r.run(*how)
+        check(f'a rerun {how} after an unanswered {broken} post stops at its mark', code != 0
+              and r.state()['writes'] == first and 'holds no link back yet' in out, out)
+    r.unmark()
     code, out = r.run()
     check(f'the rerun after a refused {broken} write posts only what is missing', code == 0
           and r.state()['writes'] == ['pr', 'issue', 'body'] and os.path.exists(r.next), out)
@@ -621,6 +632,7 @@ def stale_read(kind, same_scratch):
     """The rerun's first read shows the post and every later one hides it, as an older copy of GitHub's answer would."""
     r = Round(refuse='body')
     r.run()
+    r.unmark()
     r.state(refuse=None, hide_after={kind: 1 if kind == 'pr' else 2})  # review_post.py reads the issue twice in a run
     if not same_scratch:
         r.scratch = r.path('other')
@@ -653,6 +665,7 @@ def two_runs_at_once():
 def edited_after_post():
     r = Round(refuse='body')
     r.run()
+    r.unmark()
     r.state(refuse=None)
     r.write('comment.md', COMMENT + '\nA corrected line.\n')
     code, out = r.run()
@@ -685,6 +698,49 @@ def stale_body():
 
 
 @case
+def lagging_body():
+    r = Round(lag='body')
+    code, out = r.run()
+    r.state(body=r.state()['body'].replace('Because.', 'A person wrote this.'))
+    code2, out2 = r.run()
+    check('a revision line GitHub does not show yet is not sent again', code != 0 and code2 != 0
+          and r.state()['writes'] == ['pr', 'issue', 'body'] and '-revision.txt says another run sent this' in out2, out2)
+    r.state(old_body=r.state()['body'])
+    code, out = r.run()
+    check("once GitHub shows it the rerun finishes, and a person's later edit stays", code == 0
+          and r.state()['writes'] == ['pr', 'issue', 'body'] and 'A person wrote this.' in r.state()['body'], out)
+
+
+@case
+def edited_line():
+    r = Round(late_fail=True)
+    r.run()
+    r.state(late_fail=False)
+    r.write('line.md', REVISION.replace('The review comments', 'The comments'))
+    code, out = r.run()
+    check('a revision line edited after it posted stops the rerun', code != 0 and r.state()['writes'] == ['pr', 'issue', 'body']
+          and '-revision.txt says another run sent this' in out and "make this command's input and GitHub's text match" in out, out)
+    r.write('line.md', REVISION)
+    code, out = r.run()
+    check('and once the file matches GitHub again the rerun finishes', code == 0
+          and r.state()['writes'] == ['pr', 'issue', 'body'], out)
+
+
+@case
+def closes_at_a_later_head():
+    r = Round()
+    later = 'e' * 40
+    args, drop = ('--no-cost', '--no-revision', '--no-next-brief', '--no-scanner'), ('--cost', '--revision', '--next-brief')
+    r.write('comment.md', COMMENT.replace('## Review, round 2', '## Review complete'))
+    first = r.run(*args, drop=drop)
+    r.write('comment.md', COMMENT.replace('## Review, round 2', '## Review complete').replace(HEAD, later))
+    r.state(head=later, checks={ANCHOR: [GOOD], later: [GOOD]})
+    code, out = r.run(*args, drop=drop, target=f"o/r#5={later}={ANCHOR}={r.path('comment.md')}")
+    check('a closing comment at a later head posts too', first[0] == 0 and code == 0
+          and r.state()['writes'] == ['pr', 'pr'], first[1] + out)
+
+
+@case
 def quoting_line():
     r = Round()
     line = '`aaaaaaa` answers round 2. A rerun skips o/r#5: ## Revision already holds this text.'
@@ -695,13 +751,16 @@ def quoting_line():
 
 
 @case
-def red_after_lag():
-    r = Round(lag='pr')
+def stopped_after_lag():
+    r = Round(lag='issue')
     r.run()
-    r.checks([['test', 'completed', 'failure']] + GOOD[1:])
-    code, out = r.run()
-    check('a failed check on a rerun still names the mark that stands', code != 0 and r.state()['writes'] == ['pr']
-          and 'an earlier run may have sent the comment, by the mark' in out and 'comment.txt' in out, out)
+    for why, change in (('a failed check', {'checks': {HEAD: [[['test', 'completed', 'failure']]], ANCHOR: [GOOD]}}),
+                        ('a moved head', {'head': 'e' * 40})):
+        r.state(**change)
+        code, out = r.run()
+        check(f'a rerun stopped by {why} still names each mark that stands', code != 0
+              and r.state()['writes'] == ['pr', 'issue'] and 'may have sent the comment, by the mark' in out
+              and 'may have sent the cost, by the mark' in out, out)
 
 
 @case
@@ -710,6 +769,7 @@ def two_heads():
     later = 'e' * 40
     r.write('comment.md', COMMENT + f'\nThen {later}.\n')
     r.run()
+    r.unmark()
     r.state(refuse=None, head=later, checks={HEAD: [GOOD], ANCHOR: [GOOD], later: [LATE]})
     code, out = r.run('--no-next-brief', '--no-scanner', drop=('--next-brief',),
                       target=f"o/r#5={later}={ANCHOR}={r.path('comment.md')}")
@@ -779,6 +839,7 @@ def no_link():
 def new_check_between_runs():
     r = Round(refuse='body')
     r.run()
+    r.unmark()
     r.state(refuse=None)
     r.checks(LATE, anchor=GOOD)
     code, out = r.run()

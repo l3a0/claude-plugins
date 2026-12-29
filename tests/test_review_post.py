@@ -507,6 +507,20 @@ with tempfile.TemporaryDirectory() as ROOT:
     check('the retry after a lost reply edits nothing', code == 0 and state(5)['edits'] == 1 and 'nothing changed' in out)
 
     seed(5)
+    line_mark = os.path.join(ROOT, 'line-mark.txt')
+    code, out = revise('--line', '`ccccccc` answers round 3.', '--mark', line_mark, '--dry-run')
+    check('a dry run of a revision line writes no mark', code == 0 and not os.path.exists(line_mark))
+    code, out = revise('--line', '`ccccccc` answers round 3.', '--mark', line_mark)
+    check('a revision line leaves its mark', code == 0 and os.path.exists(line_mark) and state(5)['edits'] == 1)
+    code, out = revise('--line', '`ccccccc` answers round 3.', '--mark', line_mark)
+    check('a line already there needs no look at its mark', code == 0 and 'nothing changed' in out)
+    for extra in ((), ('--dry-run',)):
+        seed(5)
+        code, out = revise('--line', '`ccccccc` answers round 3.', '--mark', line_mark, *extra)
+        check(f'a standing mark stops a line GitHub does not show {extra}', code != 0 and state(5).get('edits') is None
+              and 'another run sent this' in out)
+
+    seed(5)
     code, out = revise('--line', '`ccccccc` answers round 3.', STUB_READ_FAIL='after edit')
     check('a failed read-back says the edit may have landed', code != 0 and 'may have landed' in out and 'As sent' in out)
 

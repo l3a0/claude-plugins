@@ -92,8 +92,9 @@ does not document. The run changes up to seven things and keeps every other line
    or the run adds that line at the end of the facts. It first asks GitHub for
    the check runs on that head, and stops, writing nothing, when there are
    none or any one has not finished as a success, neutral or skipped, naming
-   each. It reads check runs only, not the older commit statuses, so a
-   repository whose CI reports only statuses cannot use it. The move of "at"
+   the first five and counting the rest. It reads check runs only, not the
+   older commit statuses, so a repository whose CI reports only statuses
+   cannot use it. The move of "at"
    mentions in change 5 skips these lines, and so does the scan for lines that
    still name an old head, because each lists earlier heads on purpose. It
    stops on a brief with no facts section before it calls GitHub. After it

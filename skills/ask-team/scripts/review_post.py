@@ -2,7 +2,7 @@
 """Post a review round's comments and its cost on the issue, check a comment posted by hand, and edit a pull request's Revision section, another named section, or one passage that may close an issue.
 
 Usage:
-    review_post.py revision OWNER/REPO#N --scratch DIR --file PATH [--replace ITEM] [--dry-run]
+    review_post.py revision OWNER/REPO#N --scratch DIR --file PATH [--replace ITEM] [--mark PATH] [--dry-run]
     review_post.py section OWNER/REPO#N --heading HEADING --scratch DIR --file PATH [--dry-run]
     review_post.py reword OWNER/REPO#N --old PATH --new PATH --closes REFS --scratch DIR [--wait SECS] [--dry-run]
     review_post.py comment --round R OWNER/REPO#N=HEAD=ANCHOR=FILE [...] [--mark PATH] [--dry-run]
@@ -250,13 +250,15 @@ run over several pull requests, a failed write or a failed read after a post
 ends the run with only its own message, and drops every finding the run held
 on any pull request, such as a double already there on one after it, or a
 read after posting that showed none on one before it. l3a0/claude-plugins#117
-owns reruns that a lagging read cannot double. `comment` on one pull request
-and `cost` take --mark PATH, which close_round.py passes. The script creates
-that file just before it sends, writes the comment's link in it after, and
-sends nothing where the file already stands, so a rerun with the same PATH
-cannot double a post while the read lags. A file that stands without a comment
-on GitHub takes a person's look before it is deleted. The tests run
-against a stand-in `gh`, so no test covers what the real one prints.
+owns reruns that a lagging read cannot double. `comment` on one pull request,
+`cost` and `revision` take --mark PATH, which close_round.py passes. The script
+creates that file just before it sends, writes the link `gh` prints in it
+after, and sends nothing where the file already stands and GitHub does not show
+the text. So once it stands, a rerun with the same PATH cannot double a
+comment, or send an older body over a later edit, while the read lags. A file
+that stands with nothing to show on GitHub takes a person's look before it is
+deleted. The tests run against a stand-in `gh`, so no test covers what the real
+one prints.
 """
 
 import argparse
@@ -326,22 +328,23 @@ def write(*args, where=""):
 
 
 def marked(mark):
-    """Return why nothing is sent where the file mark stands. It holds the comment's link, or nothing where no answer came."""
+    """Return why nothing is sent where the file mark stands. It holds the link `gh` printed, or nothing where no answer came."""
     with open(mark, encoding="utf-8") as f:
         link = f.read().strip()
     return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and holds no link back yet'}, "
-            "and GitHub shows no copy, which its read can do for a while. Read the comments again later. Where none has "
-            "shown after some minutes, or a person deleted it, delete that file and rerun")
+            "and GitHub shows no such text, which its read can do for a while. Read it again later. Where the text was "
+            "edited since it was sent, make this command's input and GitHub's text match, and keep the mark. Only where no "
+            "version of it has shown after some minutes, or a person deleted it, delete the mark and rerun")
 
 
-def send(mark, *args):
+def send(mark, *args, where=""):
     """Write, creating the file mark first where there is one, so no rerun that names it sends the same post again."""
     if mark:
         try:
             open(mark, "x", encoding="utf-8").close()
         except FileExistsError:
             sys.exit(marked(mark))
-    link = write(*args, where=f"With --mark, a rerun that finds no copy stops at {mark}. " if mark else "")
+    link = write(*args, where=where + (f"With --mark, a rerun that finds no copy stops at {mark}. " if mark else ""))
     if mark:
         with open(mark, "w", encoding="utf-8") as f:
             f.write(link)
@@ -517,12 +520,14 @@ def revision(args):
     if added:
         sys.exit(f"{repo}#{num}: refusing to send, the line holds {added[0]!r}, which may close an issue, and a "
                  f"{SECTION} line closes nothing, even inside a code span. Remove the closing words from {args.file}")
+    if args.mark and os.path.exists(args.mark):
+        sys.exit(marked(args.mark))
     if args.dry_run:
         old = set(body.split("\n"))
         print("".join(f"+{line}\n" for line in new.split("\n") if line not in old))
         return
     sent = keep("sent-" + name, args.scratch, new)
-    write("gh", "pr", "edit", num, "-R", repo, "--body-file", sent, where=f"As read: {saved}. As sent: {sent}. ")
+    send(args.mark, "gh", "pr", "edit", num, "-R", repo, "--body-file", sent, where=f"As read: {saved}. As sent: {sent}. ")
     try:
         back = view(repo, num, "body")
     except (SystemExit, KeyboardInterrupt) as failed:
@@ -1517,6 +1522,7 @@ def main():
     edit.add_argument("--scratch", required=True)
     edit.add_argument("--file", required=True)
     edit.add_argument("--replace", type=int)
+    edit.add_argument("--mark", metavar="PATH")
     edit.add_argument("--dry-run", action="store_true")
     edit.set_defaults(handler=revision)
 

@@ -15,11 +15,11 @@ the first that fails.
 
 1. CI. It waits until every check run on HEAD has finished and two reads in a
    row agree. It stops when one did not pass, or when one that ran on ANCHOR
-   did not run on HEAD, naming each. A skipped check did not run. A check can
-   register late, so it gives a short list up to five minutes to grow. --expect
-   compares the count alone, for a change that removes a check on purpose or an
-   ANCHOR no check ran on. It is needed where HEAD is ANCHOR, because a
-   commit's own count shows nothing missing.
+   did not run on HEAD, naming the first five and counting the rest. A skipped
+   check did not run. A check can register late, so it gives a short list up to
+   five minutes to grow. --expect compares the count alone, for a change that
+   removes a check on purpose or an ANCHOR no check ran on. It is needed where
+   HEAD is ANCHOR, because a commit's own count shows nothing missing.
 2. The scanner. Where HEAD has a passed check named `scan`, it reads the plugin
    scanner's score and its count of findings at each severity from that job's
    log, and stops when the log holds no score from 0 to 100. The reviewed
@@ -39,15 +39,14 @@ skipping a step.
 
 A rerun of the same command posts only what is missing. A comment, a cost or a
 revision line GitHub already shows is not sent, and a NEW_BRIEF already written
-for this round and HEAD stays as it is. A revision line edited since goes in as
-another item, so correct a posted one with `review_post.py revision --replace`
-before the rerun. `review_post.py` writes a mark in DIR just before it sends
-the comment or the cost. Where a mark stands and GitHub shows no such comment,
-the earlier post may have landed unseen, so the run stops, names the mark and
-posts nothing. The price is that a post that never landed takes a person's look
-and a deleted file before a rerun sends it. A rerun with another DIR sees no
-mark. The filled comment is kept in DIR, and once its mark stands a rerun uses
-that text, even where another check has since registered.
+for this round and HEAD stays as it is. `review_post.py` writes a mark in DIR
+just before it sends each of the three. Where a mark stands and GitHub does not
+show that text, the earlier post may have landed unseen, or the text was edited
+since, so the run stops, names the mark and posts nothing. The price is that a
+post that never landed takes a person's look and a deleted file before a rerun
+sends it. A rerun with another DIR sees no mark. The filled comment is kept in
+DIR, and once its mark stands a rerun uses that text, even where another check
+has since registered.
 
 --dry-run reads GitHub and the files, posts nothing, and writes nothing that
 outlives the run. It reads CI once rather than waiting, so it can check the
@@ -277,10 +276,12 @@ def close(args, work):
     written = args.next_brief and os.path.exists(args.next_brief)
     if written:
         check_brief(args.next_brief, args.round + 1, m, m["head"], "the head")
-    marks = {"comment": mark_path(args.scratch, m, args.round, "closing" if review_post.first_line(text) == review_post.FINAL
-                                  else "comment")}
+    closing = review_post.first_line(text) == review_post.FINAL
+    marks = {"comment": mark_path(args.scratch, m, args.round, f"closing-{m['head'][:7]}" if closing else "comment")}
     if args.cost:
         marks["cost"] = mark_path(args.scratch, m, args.round, "cost", issue)
+    if args.revision:
+        marks["revision"] = mark_path(args.scratch, m, args.round, "revision")
     for step, mark in marks.items():
         if os.path.exists(mark):
             print(f"an earlier run may have sent the {step}, by the mark {mark}")
@@ -291,7 +292,8 @@ def close(args, work):
     # Step 1, CI, and step 2, the scanner.
     if args.expect is None and review_post.same_commit(head, anchor):
         sys.exit(f"posting nothing, because the head is the anchor {anchor[:7]}, so no other commit's checks say how many "
-                 "should run. Pass --expect with the count that ran on the last head before it")
+                 "should run. Pass --expect with the count that ran on the last head before it, or on another recent pull "
+                 "request's head where this is the first")
     anchor_rows = brief_anchors.check_runs(repo, anchor)
     if args.expect is None and not ran(anchor_rows):
         sys.exit(f"posting nothing, because GitHub shows no check that ran on the anchor {anchor[:7]}, so nothing says how "
@@ -328,7 +330,8 @@ def close(args, work):
         steps.append(("cost", ["cost", "--round", str(args.round), issue, "--pull", f"{repo}#{num}", "--anchor", anchor,
                                "--file", cost_file, "--mark", marks["cost"]]))
     if args.revision:
-        steps.append(("revision", ["revision", f"{repo}#{num}", "--scratch", work, "--file", args.revision]))
+        steps.append(("revision", ["revision", f"{repo}#{num}", "--scratch", work, "--file", args.revision,
+                                   "--mark", marks["revision"]]))
     brief = ["--next", args.brief, "--out", args.next_brief]
     for option, values in (("--fix", [args.fix]), ("--reads", [args.reads]), ("--reads-file", [args.reads_file]),
                            ("--left", args.left)):
@@ -343,7 +346,7 @@ def close(args, work):
             stop(f"check of the {step} before anything posted", out, names)
         print(f"{step}: {out}")
         there = f"{repo}#{num}: {review_post.SECTION} already holds this text"  # at the start, since a new line prints too
-        if (": would post " not in out) if step in marks else out.startswith(there):
+        if out.startswith(there) if step == "revision" else ": would post " not in out:
             shown.add(step)  # GitHub shows it, so nothing runs that could send it again on an older read
             link = LINK.search(out) if step == "comment" else link
     if args.next_brief and not written:
