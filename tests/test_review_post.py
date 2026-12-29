@@ -1357,7 +1357,7 @@ with tempfile.TemporaryDirectory() as ROOT:
     for extra in ((), ('--dry-run',)):
         code, out = price('--mark', cost_mark, *extra)
         check(f'a standing mark stops a cost GitHub does not show {extra}', code != 0 and issue(40) == []
-              and 'got no answer yet' in out)
+              and 'holds no link back yet' in out)
     code, out = price('--dry-run')
     check('a cost dry run posts nothing', issue(40) == [] and 'would post' in out)
     code, out = price(pull='not-a-pull')

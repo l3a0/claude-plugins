@@ -33,20 +33,21 @@ the first that fails.
 
 Before the wait it checks what needs no CI: that each file exists, that BRIEF
 is round R's and anchors at ANCHOR, that HEAD is the pull request's head, and
-that COMMENT names HEAD and holds `{{ci}}` once. A step the round does not need is named with
-its --no- option, so a forgotten file stops the run rather than skipping a
-step.
+that COMMENT names HEAD and holds `{{ci}}` once. A step the round does not need
+is named with its --no- option, so a forgotten file stops the run rather than
+skipping a step.
 
-A rerun of the same command posts only what is missing. A comment or a cost
-GitHub already shows is not sent, `review_post.py` leaves a revision line that
-is already there, and a NEW_BRIEF already written for this round and HEAD stays
-as it is. `review_post.py` writes a mark in DIR just before it sends the
-comment or the cost. Where a mark stands and GitHub shows no such comment, the
-earlier post may have landed unseen, so the run stops, names the mark and posts
-nothing. The price is that a post that never landed takes a person's look and a
-deleted file before a rerun sends it. A rerun with another DIR sees no mark.
-The filled comment is kept in DIR, and once its mark stands a rerun uses that
-text, even where another check has since registered.
+A rerun of the same command posts only what is missing. A comment, a cost or a
+revision line GitHub already shows is not sent, and a NEW_BRIEF already written
+for this round and HEAD stays as it is. A revision line edited since goes in as
+another item, so correct a posted one with `review_post.py revision --replace`
+before the rerun. `review_post.py` writes a mark in DIR just before it sends
+the comment or the cost. Where a mark stands and GitHub shows no such comment,
+the earlier post may have landed unseen, so the run stops, names the mark and
+posts nothing. The price is that a post that never landed takes a person's look
+and a deleted file before a rerun sends it. A rerun with another DIR sees no
+mark. The filled comment is kept in DIR, and once its mark stands a rerun uses
+that text, even where another check has since registered.
 
 --dry-run reads GitHub and the files, posts nothing, and writes nothing that
 outlives the run. It reads CI once rather than waiting, so it can check the
@@ -134,8 +135,9 @@ def gone(anchor_rows, rows):
 
 
 def quoted(names):
-    """Quote the names and cut long ones, because the reviewed branch can choose a check's name."""
-    return ", ".join(repr(name[:60]) for name in names)
+    """Quote the names, cut long ones and count those past the fifth, because the reviewed branch chooses them."""
+    more = f" and {len(names) - 5} more" if len(names) > 5 else ""
+    return ", ".join(repr(name[:60]) for name in names[:5]) + more
 
 
 def wait_for_ci(repo, head, enough, timeout, poll):
@@ -168,11 +170,11 @@ def wait_for_ci(repo, head, enough, timeout, poll):
 
 def judge_ci(head, rows, anchor, anchor_rows, expect):
     """Stop where a check did not pass or did not run, and return the sentence for the comment."""
-    bad = [f"{quoted([r[0]])} {r[2] or 'gave no conclusion'}" for r in rows if r[2] not in brief_anchors.PASSED]
+    bad = [[r[0], r[2] or "gave no conclusion"] for r in rows if r[2] not in brief_anchors.PASSED]
     if bad:
-        sys.exit(f"posting nothing, because not every check on {head[:7]} passed: {'; '.join(bad)}. Read each log and "
-                 "fix the cause, as review-round.md's step 5 says. This round posts with review_post.py, and its "
-                 "comment names the check and the cause")
+        sys.exit(f"posting nothing, because not every check on {head[:7]} passed: {brief_anchors.named(bad)}. "
+                 "Read each log and fix the cause, as review-round.md's step 5 says. This round posts with review_post.py, and its "
+                 "comment names the check and the cause. Where a line above names a mark, look for that post on GitHub first")
     count, missing = len(ran(rows)), gone(anchor_rows, rows)
     if (count < expect) if expect else missing:
         sys.exit(f"posting nothing, because {count} checks ran on {head[:7]}"
@@ -275,6 +277,13 @@ def close(args, work):
     written = args.next_brief and os.path.exists(args.next_brief)
     if written:
         check_brief(args.next_brief, args.round + 1, m, m["head"], "the head")
+    marks = {"comment": mark_path(args.scratch, m, args.round, "closing" if review_post.first_line(text) == review_post.FINAL
+                                  else "comment")}
+    if args.cost:
+        marks["cost"] = mark_path(args.scratch, m, args.round, "cost", issue)
+    for step, mark in marks.items():
+        if os.path.exists(mark):
+            print(f"an earlier run may have sent the {step}, by the mark {mark}")
     head, why = review_post.head_check(repo, num, m["head"])
     if why:
         sys.exit(f"posting nothing, because {why}")
@@ -282,11 +291,11 @@ def close(args, work):
     # Step 1, CI, and step 2, the scanner.
     if args.expect is None and review_post.same_commit(head, anchor):
         sys.exit(f"posting nothing, because the head is the anchor {anchor[:7]}, so no other commit's checks say how many "
-                 "should run. Pass --expect with the count the workflows define")
+                 "should run. Pass --expect with the count that ran on the last head before it")
     anchor_rows = brief_anchors.check_runs(repo, anchor)
     if args.expect is None and not ran(anchor_rows):
         sys.exit(f"posting nothing, because GitHub shows no check that ran on the anchor {anchor[:7]}, so nothing says how "
-                 "many to wait for. Pass --expect with the count the workflows define")
+                 "many to wait for. Pass --expect with the count that ran on the last commit whose checks all finished")
 
     def enough(rows):
         return len(ran(rows)) >= args.expect if args.expect else not gone(anchor_rows, rows)
@@ -305,8 +314,6 @@ def close(args, work):
         print(said)
 
     # Step 3, the posts. Once a comment was sent, a rerun takes the text that was sent, whatever CI shows since.
-    marks = {"comment": mark_path(args.scratch, m, args.round, "closing" if review_post.first_line(text) == review_post.FINAL
-                                  else "comment")}
     key = hashlib.sha256("\0".join([text, head]).encode()).hexdigest()
     filled = os.path.join(args.scratch, f"comment-{repo.replace('/', '-')}-{num}-r{args.round}-{key[:12]}.md")
     if not (os.path.exists(filled) and os.path.exists(marks["comment"])):
@@ -318,7 +325,6 @@ def close(args, work):
     target = f"{repo}#{num}={m['head']}={anchor}={filled}"
     steps = [("comment", ["comment", "--round", str(args.round), target, "--mark", marks["comment"]])]
     if args.cost:
-        marks["cost"] = mark_path(args.scratch, m, args.round, "cost", issue)
         steps.append(("cost", ["cost", "--round", str(args.round), issue, "--pull", f"{repo}#{num}", "--anchor", anchor,
                                "--file", cost_file, "--mark", marks["cost"]]))
     if args.revision:
@@ -336,7 +342,8 @@ def close(args, work):
         if code:
             stop(f"check of the {step} before anything posted", out, names)
         print(f"{step}: {out}")
-        if step in marks and ": would post " not in out:
+        there = f"{repo}#{num}: {review_post.SECTION} already holds this text"  # at the start, since a new line prints too
+        if (": would post " not in out) if step in marks else out.startswith(there):
             shown.add(step)  # GitHub shows it, so nothing runs that could send it again on an older read
             link = LINK.search(out) if step == "comment" else link
     if args.next_brief and not written:

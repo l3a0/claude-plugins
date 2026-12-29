@@ -403,8 +403,14 @@ def check_runs(repo, sha):
     answer = run("gh", "api", "--paginate", f"repos/{repo}/commits/{sha}/check-runs",
                  "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
     # run() strips the tab that ends the last line of a run with no conclusion, so each short row is filled up again.
-    rows = [line.split("\t") for line in answer.splitlines() if line.strip()]
+    rows = [line.split("\t") for line in answer.split("\n") if line.strip()]
     return [row + [""] * (3 - len(row)) for row in rows]
+
+
+def named(rows):
+    """Name the first five of the checks and count the rest. The reviewed branch chooses a name, so it is quoted and cut."""
+    more = f"; and {len(rows) - 5} more" if len(rows) > 5 else ""
+    return "; ".join(" ".join([repr(r[0][:60])] + [part for part in r[1:] if part]) for r in rows[:5]) + more
 
 
 def ci_passed(repo, sha):
@@ -415,9 +421,7 @@ def ci_passed(repo, sha):
                  f"Writing nothing")
     bad = [r for r in runs if r[1] != "completed" or r[2] not in PASSED]
     if bad:
-        # The reviewed branch can choose a check's name, so it prints quoted and cut.
-        named = "; ".join(" ".join([repr(r[0][:60])] + [part for part in r[1:] if part]) for r in bad)
-        sys.exit(f"--ci-passed: not every check run on {repo} at {sha} passed: {named}. Writing nothing")
+        sys.exit(f"--ci-passed: not every check run on {repo} at {sha} passed: {named(bad)}. Writing nothing")
 
 
 def and_list(shas):

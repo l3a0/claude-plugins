@@ -76,7 +76,8 @@ exact access). Reports of particular interest:
   finding counts from the plugin scanner's log. On a pull request that changes
   a workflow, those say only what that branch's own jobs reported. In scope is
   any path where a check's name or a job's log puts other text there, or where a
-  rerun from the same scratch folder posts what an earlier run posted.
+  rerun posts again what GitHub already shows or what a mark in its scratch
+  folder records.
 - `diagram_words.py`, in `ask-team`, writes a local page that draws a
   repository's diagrams, whoever wrote them, with Mermaid loaded from
   `cdn.jsdelivr.net`. A content security policy on the page confines it. In

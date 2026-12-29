@@ -329,7 +329,7 @@ def marked(mark):
     """Return why nothing is sent where the file mark stands. It holds the comment's link, or nothing where no answer came."""
     with open(mark, encoding="utf-8") as f:
         link = f.read().strip()
-    return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and got no answer yet'}, "
+    return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and holds no link back yet'}, "
             "and GitHub shows no copy, which its read can do for a while. Read the comments again later. Where none has "
             "shown after some minutes, or a person deleted it, delete that file and rerun")
 
@@ -341,7 +341,7 @@ def send(mark, *args):
             open(mark, "x", encoding="utf-8").close()
         except FileExistsError:
             sys.exit(marked(mark))
-    link = write(*args)
+    link = write(*args, where=f"With --mark, a rerun that finds no copy stops at {mark}. " if mark else "")
     if mark:
         with open(mark, "w", encoding="utf-8") as f:
             f.write(link)

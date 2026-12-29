@@ -46,8 +46,8 @@ elif args[0] == 'api' and 'check-runs?check_name=' in args[1]:
 elif args[:2] == ['run', 'view']:
     if arg('-R') != 'o/r' or args[-1] != '--log': fail()
     print(s['logs'][arg('--job')])
-elif args[0] == 'api' and args[1] == 'repos/o/r/compare/' + ANCHOR + '...' + HEAD + '?per_page=100':
-    print('ahead\\n1\\n' + HEAD)
+elif args[0] == 'api' and args[1] == 'repos/o/r/compare/' + ANCHOR + '...' + s['head'] + '?per_page=100':
+    print('ahead\\n1\\n' + s['head'])
 elif args[0] == 'api' and args[1] == 'repos/o/r/compare/main...' + HEAD:
     # Only brief_anchors.py asks this: first in the trial, after the checks of the posts, and then for the brief itself.
     if 'race' in s: open(os.path.join(s['scratch'], s['race']), 'x').close()
@@ -71,8 +71,14 @@ elif args[1] == 'view' and args[0] in ('pr', 'issue') and '--json' in args:
         if fields == ['headRefOid'] and 'heads' in s:
             s['head'] = s['heads'].pop(0) if len(s['heads']) > 1 else s['heads'][0]
             save()
+        body = s['body']
+        if fields == ['body'] and 'old_body' in s:
+            # The first read shows the body as it is, and each later one an older copy.
+            body = s['old_body'] if s.get('body_read') else body
+            s['body_read'] = True
+            save()
         known = {'headRefOid': s['head'], 'headRefName': 'feat', 'baseRefName': 'main', 'state': 'OPEN',
-                 'body': s['body'], 'closingIssuesReferences': []}
+                 'body': body, 'closingIssuesReferences': []}
         print(json.dumps({f: known[f] for f in fields}))
 elif args[1] == 'comment' and (args[0], args[2], arg('-R')) in (('pr', '5', 'o/r'), ('issue', '9', 'o/r'), ('issue', '8', 'o/r')):
     kind = 'wrong' if args[2] == '8' else args[0]
@@ -305,13 +311,30 @@ def long_name():
     r = Round().checks([['x' * 80, 'completed', 'failure']] + GOOD[1:])
     code, out = r.run()
     check("a check's name is quoted and cut", code != 0 and f"'{'x' * 60}' failure" in out, out)
+    r.checks([[f'job {n}', 'completed', 'failure'] for n in range(9)])
+    code, out = r.run()
+    check('nine failed checks print as five names and a count', "'job 4' failure; and 4 more." in out and 'job 5' not in out, out)
+    r.checks([[f'job {n}', 'queued', ''] for n in range(9)])
+    code, out = r.run('--dry-run')
+    check('and so do nine unfinished ones', "'job 4' and 4 more" in out and 'job 5' not in out, out)
+    r.checks(GOOD, anchor=GOOD + [['one\u2028two', 'completed', 'success']])
+    code, out = r.run('--dry-run')
+    check('a name that holds a line separator stays one check', code != 0 and "not here: 'one\\u2028two'" in out, out)
+
+
+@case
+def red_and_short():
+    r = Round().checks([['test', 'completed', 'failure']])
+    code, out = r.run(timeout='30')
+    check('a failed check does not wait for a short list to grow', code != 0 and "'test' failure" in out
+          and r.state()['ci_reads'] == 2, out)
 
 
 @case
 def swapped_check():
     swapped = GOOD[:2] + [['noop', 'completed', 'success'], GOOD[3]]
     r = Round().checks(swapped)
-    code, out = r.run(timeout='1.5')
+    code, out = r.run(timeout='4')
     check('another check in place of one the anchor ran stops it', code != 0 and r.untouched()
           and "not here: 'scan'" in out, out)
     r.checks(swapped, swapped, swapped, swapped + [GOOD[2]])
@@ -352,10 +375,10 @@ def same_commit():
 
 @case
 def failed_anchor():
-    r = Round().checks(GOOD, anchor=GOOD + [['do this', 'completed', 'failure']])
+    r = Round().checks(GOOD, anchor=GOOD + [['x' * 80, 'completed', 'failure']])
     code, out = r.run('--ci-passed', '--expect', '3')
-    check("a failed check on the anchor is quoted where --ci-passed names it", code != 0 and r.untouched()
-          and "'do this' completed failure" in out, out)
+    check("a failed check on the anchor is quoted and cut where --ci-passed names it", code != 0 and r.untouched()
+          and f"'{'x' * 60}' completed failure" in out, out)
 
 
 @case
@@ -370,7 +393,7 @@ def same_commit_closes():
 @case
 def short_list():
     r = Round().checks(GOOD, anchor=LATE)
-    code, out = r.run(timeout='1.5')
+    code, out = r.run(timeout='4')
     check('fewer checks than the anchor stop it, naming the missing one', code != 0 and r.untouched()
           and '3 checks ran' in out and "not here: 'CodeQL'" in out, out)
 
@@ -386,7 +409,7 @@ def anchor_running():
 def skipped_check():
     skipped = GOOD[:2] + [['scan', 'completed', 'skipped'], GOOD[3]]
     r = Round().checks(skipped)
-    code, out = r.run(timeout='1.5')
+    code, out = r.run(timeout='4')
     check('a check that was skipped did not run', code != 0 and r.untouched() and '2 checks ran' in out, out)
 
 
@@ -396,8 +419,11 @@ def expect_fewer():
     code, out = r.run('--expect', '3')
     check('--expect accepts a shorter list and the comment says so', code == 0
           and 'Of the 4 that ran on the anchor `bbbbbbb`, 1 did not run here.' in r.state()['pr'][0]['body'], out)
+    r = Round().checks(LATE)
+    code, out = r.run('--expect', '3')
+    check('--expect accepts a longer list', code == 0 and '4 in all' in r.state()['pr'][0]['body'], out)
     r = Round().checks(GOOD)
-    code, out = r.run('--expect', '4', timeout='1.5')
+    code, out = r.run('--expect', '4', timeout='4')
     check('--expect stops a list shorter than it says', code != 0 and r.untouched() and '4 were expected' in out, out)
     code, out = r.run('--expect', '0')
     check('--expect 0 is refused', code == 2 and r.untouched() and 'at least 1' in out, out)
@@ -408,6 +434,9 @@ def empty_anchor():
     r = Round().checks(GOOD, anchor=[])
     code, out = r.run()
     check('an anchor with no checks asks for --expect', code != 0 and r.untouched() and 'Pass --expect' in out, out)
+    r = Round().checks(GOOD, anchor=[['test', 'completed', 'skipped']])
+    code, out = r.run()
+    check('and so does one whose checks were all skipped', code != 0 and r.untouched() and 'Pass --expect' in out, out)
 
 
 @case
@@ -431,7 +460,7 @@ def two_scores():
 @case
 def no_score():
     r = Round()
-    for log in ('no score here', 'Final Score: 987654321/100', 'Final Score: 101/100', 'Final Score: best/100'):
+    for log in ('no score here', 'Final Score: 987654321/100', 'Final Score: 101/100', 'Final Score: 100/1000', 'Final Score: best/100'):
         r.state(logs={'71': log + '\n'})
         code, out = r.run()
         check(f'a scan log with no score stops the round: {log}', code != 0 and r.untouched() and "no 'Final Score'" in out, out)
@@ -554,7 +583,7 @@ def refused_write(broken, first):
         for how in (('--dry-run',), ()):
             code, out = r.run(*how)
             check(f'a rerun {how} after an unanswered {broken} post stops at its mark', code != 0
-                  and r.state()['writes'] == first and 'got no answer yet' in out, out)
+                  and r.state()['writes'] == first and 'holds no link back yet' in out, out)
         for name in r.marks():
             if not open(os.path.join(r.scratch, name)).read():
                 os.remove(os.path.join(r.scratch, name))
@@ -578,10 +607,10 @@ def lost_answer(kind):
 def lagging_read(kind):
     r = Round(lag=kind)
     code, out = r.run()
-    landed = r.state()['writes']
+    landed, url = r.state()['writes'], r.state()[kind][0]['url']
     code2, out2 = r.run()
     check(f'a {kind} post GitHub does not show yet is not sent again', code != 0 and code2 != 0
-          and r.state()['writes'] == landed and 'issuecomment-' in out2.split('sent the')[-1], out2)
+          and r.state()['writes'] == landed and f'another run sent this as {url}, ' in out2, out2)
     r.state(hide=[], lag=None)
     code, out = r.run()
     check(f'once GitHub shows the {kind} post the rerun finishes', code == 0
@@ -617,7 +646,7 @@ def two_runs_at_once():
     r = Round(race='sent-o-r-5-r2-bbbbbbb-comment.txt')
     code, out = r.run()
     check('a mark another run writes after the checks stops the post', code != 0 and r.untouched()
-          and 'got no answer yet' in out, out)
+          and 'holds no link back yet' in out, out)
 
 
 @case
@@ -638,9 +667,54 @@ def brief_fails_late():
     check('a next brief that fails after the posts is not reported as done', code != 0 and 'is closed' not in out
           and r.state()['writes'] == ['pr', 'issue', 'body'] and not os.path.exists(r.next), out)
     r.state(late_fail=False)
-    code, out = r.run()
+    code, out = r.run('--reads', 'It touches two functions.')
+    check('--reads reaches the next brief', 'It touches two functions.' in open(r.next, encoding='utf-8').read(), out)
     check('the rerun writes only the brief', code == 0 and r.state()['writes'] == ['pr', 'issue', 'body']
           and os.path.exists(r.next), out)
+
+
+@case
+def stale_body():
+    r = Round(late_fail=True)
+    r.run()
+    body = r.state()['body']
+    r.state(late_fail=False, old_body=BODY, body=body.replace('Because.', 'A person wrote this.'))
+    code, out = r.run()
+    check("a revision line GitHub showed once is not sent over a person's later edit", code == 0
+          and r.state()['writes'] == ['pr', 'issue', 'body'] and 'A person wrote this.' in r.state()['body'], out)
+
+
+@case
+def quoting_line():
+    r = Round()
+    line = '`aaaaaaa` answers round 2. A rerun skips o/r#5: ## Revision already holds this text.'
+    r.write('line.md', line + '\n')
+    code, out = r.run()
+    check("a revision line that quotes the skip's own words still posts", code == 0
+          and r.state()['writes'] == ['pr', 'issue', 'body'] and '2. ' + line in r.state()['body'], out)
+
+
+@case
+def red_after_lag():
+    r = Round(lag='pr')
+    r.run()
+    r.checks([['test', 'completed', 'failure']] + GOOD[1:])
+    code, out = r.run()
+    check('a failed check on a rerun still names the mark that stands', code != 0 and r.state()['writes'] == ['pr']
+          and 'an earlier run may have sent the comment, by the mark' in out and 'comment.txt' in out, out)
+
+
+@case
+def two_heads():
+    r = Round(refuse='body')
+    later = 'e' * 40
+    r.write('comment.md', COMMENT + f'\nThen {later}.\n')
+    r.run()
+    r.state(refuse=None, head=later, checks={HEAD: [GOOD], ANCHOR: [GOOD], later: [LATE]})
+    code, out = r.run('--no-next-brief', '--no-scanner', drop=('--next-brief',),
+                      target=f"o/r#5={later}={ANCHOR}={r.path('comment.md')}")
+    check("a rerun at a later head does not take the first head's result as its own", code != 0
+          and r.state()['writes'] == ['pr', 'issue'] and 'different text' in out, out)
 
 
 @case
@@ -771,6 +845,9 @@ def no_answer():
             why = str(stopped)
         module.ANSWER = limit
         check(f"a read in {module.__name__} that gives no answer ends", 'gave no answer in 0.2 s' in why and limit == 120, why)
+    direct = [line for line in open(review_post.__file__, encoding='utf-8') if 'subprocess.run(' in line]
+    check('review_post.py starts a command in two places, one read with the limit and one write', len(direct) == 2
+          and sum('timeout=ANSWER, **how' in line for line in direct) == 1, str(direct))
 
 
 def clock():
