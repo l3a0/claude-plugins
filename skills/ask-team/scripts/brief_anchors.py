@@ -92,8 +92,9 @@ does not document. The run changes up to seven things and keeps every other line
    or the run adds that line at the end of the facts. It first asks GitHub for
    the check runs on that head, and stops, writing nothing, when there are
    none or any one has not finished as a success, neutral or skipped, naming
-   each. It reads check runs only, not the older commit statuses, so a
-   repository whose CI reports only statuses cannot use it. The move of "at"
+   the first five and counting the rest. It reads check runs only, not the
+   older commit statuses, so a repository whose CI reports only statuses
+   cannot use it. The move of "at"
    mentions in change 5 skips these lines, and so does the scan for lines that
    still name an old head, because each lists earlier heads on purpose. It
    stops on a brief with no facts section before it calls GitHub. After it
@@ -152,6 +153,7 @@ CI_LIST = re.compile(r"`[0-9a-f]{7,40}`(?:(?:, | and |, and )`[0-9a-f]{7,40}`)*"
 # The conclusions a finished check run may have and still count as passed. GitHub documents the others, such as
 # failure, cancelled, timed_out, action_required, stale and startup_failure, and each counts as not passed.
 PASSED = ("success", "neutral", "skipped")
+ANSWER = 120  # seconds one call to gh may take
 # The bullet the script reads, which round 1 may have worded more briefly, as `- Left for a follow-up issue:`. A
 # bullet such as "- Left for a follow-up issue already filed" is another one.
 LEFT_BULLET = re.compile(r"- Left for a follow-up issue[,:]")
@@ -184,7 +186,10 @@ def ref(name):
 
 
 def run(*args):
-    done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace")
+    try:
+        done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=ANSWER)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"{' '.join(args)} gave no answer in {ANSWER} s")
     if done.returncode:
         sys.exit(f"{' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -394,18 +399,30 @@ def sections(lines):
     return found
 
 
-def ci_passed(repo, sha):
-    """Stop unless GitHub shows check runs on sha and every one of them finished as passed."""
+def check_runs(repo, sha):
+    """Return the name, status and conclusion of every check run GitHub shows on sha."""
     answer = run("gh", "api", "--paginate", f"repos/{repo}/commits/{sha}/check-runs",
                  "--jq", '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv')
-    runs = [line.split("\t") for line in answer.splitlines() if line.strip()]
+    # run() strips the tab that ends the last line of a run with no conclusion, so each short row is filled up again.
+    rows = [line.split("\t") for line in answer.split("\n") if line.strip()]
+    return [row + [""] * (3 - len(row)) for row in rows]
+
+
+def named(rows):
+    """Name the first five of the checks and count the rest. The reviewed branch chooses a name, so it is quoted and cut."""
+    more = f"; and {len(rows) - 5} more" if len(rows) > 5 else ""
+    return "; ".join(" ".join([repr(r[0][:60])] + [part for part in r[1:] if part]) for r in rows[:5]) + more
+
+
+def ci_passed(repo, sha):
+    """Stop unless GitHub shows check runs on sha and every one of them finished as passed."""
+    runs = check_runs(repo, sha)
     if not runs:
         sys.exit(f"--ci-passed: GitHub shows no check run on {repo} at {sha}, so nothing shows CI passed there. "
                  f"Writing nothing")
-    bad = [r for r in runs if len(r) != 3 or r[1] != "completed" or r[2] not in PASSED]
+    bad = [r for r in runs if r[1] != "completed" or r[2] not in PASSED]
     if bad:
-        named = "; ".join(" ".join(part for part in r if part) for r in bad)
-        sys.exit(f"--ci-passed: not every check run on {repo} at {sha} passed: {named}. Writing nothing")
+        sys.exit(f"--ci-passed: not every check run on {repo} at {sha} passed: {named(bad)}. Writing nothing")
 
 
 def and_list(shas):

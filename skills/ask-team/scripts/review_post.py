@@ -2,12 +2,12 @@
 """Post a review round's comments and its cost on the issue, check a comment posted by hand, and edit a pull request's Revision section, another named section, or one passage that may close an issue.
 
 Usage:
-    review_post.py revision OWNER/REPO#N --scratch DIR --file PATH [--replace ITEM] [--dry-run]
+    review_post.py revision OWNER/REPO#N --scratch DIR --file PATH [--replace ITEM] [--mark PATH] [--dry-run]
     review_post.py section OWNER/REPO#N --heading HEADING --scratch DIR --file PATH [--dry-run]
     review_post.py reword OWNER/REPO#N --old PATH --new PATH --closes REFS --scratch DIR [--wait SECS] [--dry-run]
-    review_post.py comment --round R OWNER/REPO#N=HEAD=ANCHOR=FILE [...] [--dry-run]
+    review_post.py comment --round R OWNER/REPO#N=HEAD=ANCHOR=FILE [...] [--mark PATH] [--dry-run]
     review_post.py check OWNER/REPO#N=HEAD=ANCHOR=FILE | OWNER/REPO@BRANCH=ANCHOR=FILE [...]
-    review_post.py cost --round R OWNER/REPO#ISSUE --pull OWNER/REPO#N --anchor ANCHOR --file PATH [--dry-run]
+    review_post.py cost --round R OWNER/REPO#ISSUE --pull OWNER/REPO#N --anchor ANCHOR --file PATH [--mark PATH] [--dry-run]
 
 `revision` adds the one line in PATH to the body's `## Revision` section as a
 numbered item, or replaces item ITEM, and adds the section before the closing lines and footer
@@ -250,8 +250,15 @@ run over several pull requests, a failed write or a failed read after a post
 ends the run with only its own message, and drops every finding the run held
 on any pull request, such as a double already there on one after it, or a
 read after posting that showed none on one before it. l3a0/claude-plugins#117
-owns reruns that a lagging read cannot double. The tests run
-against a stand-in `gh`, so no test covers what the real one prints.
+owns reruns that a lagging read cannot double. `comment` on one pull request,
+`cost` and `revision` take --mark PATH, which close_round.py passes. The script
+creates that file just before it sends, writes the link `gh` prints in it
+after, and sends nothing where the file already stands and GitHub does not show
+the text. So once it stands, a rerun with the same PATH cannot double a
+comment, or send an older body over a later edit, while the read lags. A file
+that stands with nothing to show on GitHub stops the run, and the message says
+when a person may delete it. The tests run against a stand-in `gh`, so no test
+covers what the real one prints.
 """
 
 import argparse
@@ -285,12 +292,21 @@ COST_LINE = re.compile(r"^Review round (?P<round>\d+), of `?(?P<anchor>[0-9a-f]{
 PULL_LINK = re.compile(r"^(?:\[[^\]\n]*\]\()?https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<num>\d+)(?!\d)", re.IGNORECASE)
 CLOSING = re.compile(r"^(close[sd]?|fix(es|ed)?|resolve[sd]?|part of)\s+(no issue|([\w.-]+/[\w.-]+)?#\d+)", re.IGNORECASE)
 SECTION = "## Revision"
+ANSWER = 120  # seconds one read of GitHub may take. A write has no limit, since its outcome would be unknown
+
+
+def answer(args, **how):
+    """Run one read. One that hangs would hold the run open with nothing said, so it stops after ANSWER seconds."""
+    try:
+        return subprocess.run(args, capture_output=True, timeout=ANSWER, **how)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"{' '.join(args[:3])} gave no answer in {ANSWER} s")
 
 
 def run(*args):
     """Run a command and return what it printed. A body read here is edited and sent back, so text that is not UTF-8
     stops the run. The machine's own encoding would garble the body, and an escape would be posted in it."""
-    done = subprocess.run(args, capture_output=True)
+    done = answer(args)
     if done.returncode:
         sys.exit(f"{' '.join(args)} failed: {done.stderr.decode('utf-8', 'backslashreplace').strip()}")
     try:
@@ -309,6 +325,35 @@ def write(*args, where=""):
         sys.exit(f"{' '.join(args[:3])} exited {done.returncode}, so the outcome is unknown. "
                  f"Rerun this command, which looks before it writes. {where}{done.stderr.strip()}")
     return done.stdout.strip()
+
+
+# When a person may send again what a mark stands for.
+CLEAR = ("only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, and either no version of "
+         "the text has shown on GitHub some minutes after that or a person deleted it")
+
+
+def marked(mark):
+    """Return why nothing is sent where the file mark stands. It holds the link `gh` printed, or nothing where no answer came."""
+    with open(mark, encoding="utf-8") as f:
+        link = f.read().strip()
+    return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and holds no link back yet'}, "
+            "and GitHub shows no such text, which its read can do for a while. Read it again later. Where the text was "
+            "edited since it was sent, make this command's input and GitHub's text match, and keep the mark. Delete the mark "
+            f"and rerun {CLEAR}")
+
+
+def send(mark, *args, where=""):
+    """Write, creating the file mark first where there is one, so no rerun that names it sends the same post again."""
+    if mark:
+        try:
+            open(mark, "x", encoding="utf-8").close()
+        except FileExistsError:
+            sys.exit(marked(mark))
+    link = write(*args, where=where + (f"With --mark, a rerun that finds no copy stops at {mark}. " if mark else ""))
+    if mark:
+        with open(mark, "w", encoding="utf-8") as f:
+            f.write(link)
+    return link
 
 
 def view(repo, num, field, kind="pr"):
@@ -480,12 +525,14 @@ def revision(args):
     if added:
         sys.exit(f"{repo}#{num}: refusing to send, the line holds {added[0]!r}, which may close an issue, and a "
                  f"{SECTION} line closes nothing, even inside a code span. Remove the closing words from {args.file}")
+    if args.mark and os.path.exists(args.mark):
+        sys.exit(marked(args.mark))
     if args.dry_run:
         old = set(body.split("\n"))
         print("".join(f"+{line}\n" for line in new.split("\n") if line not in old))
         return
     sent = keep("sent-" + name, args.scratch, new)
-    write("gh", "pr", "edit", num, "-R", repo, "--body-file", sent, where=f"As read: {saved}. As sent: {sent}. ")
+    send(args.mark, "gh", "pr", "edit", num, "-R", repo, "--body-file", sent, where=f"As read: {saved}. As sent: {sent}. ")
     try:
         back = view(repo, num, "body")
     except (SystemExit, KeyboardInterrupt) as failed:
@@ -1051,9 +1098,8 @@ def compare_status(repo, anchor, head):
     # GitHub's compare API says "ahead" when the second commit descends from the first, and answers 404 for a
     # commit the repository does not hold. Unpaged, it lists at most 250 commits, so the call pages through
     # them 100 at a time, and --jq then prints the status and the count again at the top of each page.
-    done = subprocess.run(("gh", "api", f"repos/{repo}/compare/{anchor}...{head}?per_page=100", "--paginate",
-                           "--jq", ".status, .ahead_by, .commits[].sha"), capture_output=True,
-                          encoding="utf-8", errors="backslashreplace")
+    done = answer(("gh", "api", f"repos/{repo}/compare/{anchor}...{head}?per_page=100", "--paginate",
+                   "--jq", ".status, .ahead_by, .commits[].sha"), encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         return f"GitHub could not compare {anchor[:7]} with the head {head[:7]}: {done.stderr.strip()}", [], None
     statuses, counts, later = [], [], []
@@ -1104,10 +1150,10 @@ def replaced_head(repo, num, anchor):
     owner, name = repo.split("/", 1)
     # GitHub records each force push on the pull request's timeline, with the head it replaced. A commit GitHub no
     # longer holds has no beforeCommit, and the jq filter skips it.
-    done = subprocess.run(("gh", "api", "graphql", "--paginate", "-f", f"query={FORCE_PUSHES}", "-f", f"owner={owner}",
-                           "-f", f"name={name}", "-F", f"num={num}", "--jq",
-                           ".data.repository.pullRequest.timelineItems.nodes[].beforeCommit.oid // empty"),
-                          capture_output=True, encoding="utf-8", errors="backslashreplace")
+    done = answer(("gh", "api", "graphql", "--paginate", "-f", f"query={FORCE_PUSHES}", "-f", f"owner={owner}",
+                   "-f", f"name={name}", "-F", f"num={num}", "--jq",
+                   ".data.repository.pullRequest.timelineItems.nodes[].beforeCommit.oid // empty"),
+                  encoding="utf-8", errors="backslashreplace")
     if done.returncode:
         return None, f"GitHub's record of force pushes on {repo}#{num} could not be read: {done.stderr.strip()}"
     befores = list(dict.fromkeys(line.strip() for line in done.stdout.split("\n") if line.strip()))
@@ -1199,6 +1245,8 @@ def head_check(repo, num, named):
 
 
 def comment(args):
+    if args.mark and len(args.targets) != 1:
+        sys.exit("posting nothing, because --mark names one post, and this command names more than one pull request")
     targets, seen = [], set()
     for spec in args.targets:
         m = TARGET.match(spec)
@@ -1284,14 +1332,17 @@ def comment(args):
         if len(mine) > 1:
             doubled.append(settle(name, mine, text))
         elif mine:
-            print(f"{name}: already carries this comment, so skipped")
+            # The link lets close_round.py name the comment in the next brief on a rerun.
+            print(f"{name}: already carries this comment, so skipped {mine[0].get('url') or ''}".rstrip())
         else:
             pending.append((name, m, text, heading))
     for name, m, text, heading in pending:
         if args.dry_run:
+            if args.mark and os.path.exists(args.mark):
+                sys.exit(marked(args.mark))
             print(f"{name}: would post {m['file']}")
             continue
-        link = write("gh", "pr", "comment", m["num"], "-R", m["repo"], "--body-file", m["file"])
+        link = send(args.mark, "gh", "pr", "comment", m["num"], "-R", m["repo"], "--body-file", m["file"])
         print(f"{name}: posted {link}")
         found = copies(m, heading, args.round, by_login(m, login))
         if len(found) != 1:
@@ -1304,8 +1355,8 @@ def branch_tip(repo, branch):
     """Return the branch's tip on GitHub, and why it could not be read, or None when it could."""
     # A raw "#" or "?" would end the path, and GitHub resolves "..", so the name is encoded and the name
     # GitHub answers for must be the one asked for.
-    done = subprocess.run(("gh", "api", f"repos/{repo}/branches/{urllib.parse.quote(branch, safe='/')}",
-                           "--jq", ".name, .commit.sha"), capture_output=True, encoding="utf-8", errors="backslashreplace")
+    done = answer(("gh", "api", f"repos/{repo}/branches/{urllib.parse.quote(branch, safe='/')}",
+                   "--jq", ".name, .commit.sha"), encoding="utf-8", errors="backslashreplace")
     lines = done.stdout.strip().split("\n")
     if done.returncode or len(lines) != 2 or not re.fullmatch(r"[0-9a-f]{40}", lines[1]):
         return None, f"GitHub did not give the tip of {branch} in {repo}: {done.stderr.strip() or done.stdout.strip()!r}"
@@ -1448,9 +1499,11 @@ def cost(args):
         print(f"{name}: already carries this comment, so skipped")
         return
     if args.dry_run:
+        if args.mark and os.path.exists(args.mark):
+            sys.exit(marked(args.mark))
         print(f"{name}: would post {args.file}")
         return
-    link = write("gh", "issue", "comment", num, "-R", repo, "--body-file", args.file)
+    link = send(args.mark, "gh", "issue", "comment", num, "-R", repo, "--body-file", args.file)
     print(f"{name}: posted {link}")
     found = cost_copies(repo, num, key, login)
     if len(found) != 1:
@@ -1474,6 +1527,7 @@ def main():
     edit.add_argument("--scratch", required=True)
     edit.add_argument("--file", required=True)
     edit.add_argument("--replace", type=int)
+    edit.add_argument("--mark", metavar="PATH")
     edit.add_argument("--dry-run", action="store_true")
     edit.set_defaults(handler=revision)
 
@@ -1498,6 +1552,7 @@ def main():
     post = commands.add_parser("comment")
     post.add_argument("targets", nargs="+")
     post.add_argument("--round", type=round_number, required=True)
+    post.add_argument("--mark", metavar="PATH")
     post.add_argument("--dry-run", action="store_true")
     post.set_defaults(handler=comment)
 
@@ -1511,6 +1566,7 @@ def main():
     price.add_argument("--pull", required=True)
     price.add_argument("--anchor", required=True)
     price.add_argument("--file", required=True)
+    price.add_argument("--mark", metavar="PATH")
     price.add_argument("--dry-run", action="store_true")
     price.set_defaults(handler=cost)
 

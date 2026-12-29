@@ -58,6 +58,12 @@ skill5 = SKILL.split("### 5. Apply what survives")[1].split("### 6. ")[0]
 check("SKILL.md's step 4 names that fix", "whose fix changed to read an existing record" in skill4)
 check("SKILL.md's step 5 sends a fix that adds a record to the round", "a fix that adds a new kind of record or stored state" in skill5)
 
+closing = ROUND.split("## Close a round in one call")[1].split("## A round after a merge")[0]
+CLOSER = (ROOT / "skills/ask-team/scripts/close_round.py").read_text(encoding="utf-8")
+check("review-round.md's closing command names only options the script takes",
+      all(f'"{option}"' in CLOSER for option in re.findall(r"--[a-z][a-z-]+", closing)))
+check("the comment template and the closing script name the same token", "`{{ci}}`" in TEMPLATE and 'TOKEN = "{{ci}}"' in CLOSER)
+
 step1 = ROUND.split("## 1. Write the brief")[1].split("## 2. ")[0]
 step2 = ROUND.split("## 2. Choose the lenses")[1].split("## 3. ")[0]
 step6 = ROUND.split("## 6. Price the round")[1].split("## 7. ")[0]
