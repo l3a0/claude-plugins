@@ -333,8 +333,9 @@ def marked(mark):
         link = f.read().strip()
     return (f"posting nothing, because {mark} says another run sent this{f' as {link}' if link else ' and holds no link back yet'}, "
             "and GitHub shows no such text, which its read can do for a while. Read it again later. Where the text was "
-            "edited since it was sent, make this command's input and GitHub's text match, and keep the mark. Only where no "
-            "version of it has shown after some minutes, or a person deleted it, delete the mark and rerun")
+            "edited since it was sent, make this command's input and GitHub's text match, and keep the mark. Delete the mark "
+            "and rerun only once no earlier run, nor a `review_post.py` or `gh` it started, is still running, "
+            "and either no version of the text has shown some minutes after that or a person deleted it")
 
 
 def send(mark, *args, where=""):

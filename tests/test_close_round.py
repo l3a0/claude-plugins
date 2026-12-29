@@ -590,8 +590,8 @@ def refused_write(broken, first):
           and not os.path.exists(r.next), out)
     check(f'the message after a refused {broken} write says a rerun stops at the mark',
           'a rerun that finds no copy stops at' in out, out)
-    check(f'the message after a refused {broken} write names what did not run', 'did not run: ' in out
-          and ('next brief' in out.split('did not run: ')[-1]), out)
+    check(f'the message after a refused {broken} write names what did not run', 'or were not checked: ' in out
+          and ('next brief' in out.split('or were not checked: ')[-1]), out)
     r.state(refuse=None)
     for how in (('--dry-run',), ()):
         code, out = r.run(*how)
@@ -719,11 +719,32 @@ def edited_line():
     r.write('line.md', REVISION.replace('The review comments', 'The comments'))
     code, out = r.run()
     check('a revision line edited after it posted stops the rerun', code != 0 and r.state()['writes'] == ['pr', 'issue', 'body']
-          and '-revision.txt says another run sent this' in out and "make this command's input and GitHub's text match" in out, out)
+          and '-revision.txt says another run sent this' in out and "make this command's input and GitHub's text match, and keep the mark" in out
+          and 'only once no earlier run, nor a `review_post.py` or `gh` it started, is still running' in out
+          and 'did not run or were not checked: revision, next brief' in out, out)
     r.write('line.md', REVISION)
     code, out = r.run()
     check('and once the file matches GitHub again the rerun finishes', code == 0
           and r.state()['writes'] == ['pr', 'issue', 'body'], out)
+
+
+@case
+def what_is_left():
+    r = Round(late_fail=True)
+    r.run()
+    r.state(late_fail=False)
+    code, out = r.run('--reads', '')
+    check('a stop at the next brief lists no post GitHub shows', code != 0 and 'were not checked: next brief. ' in out, out)
+    r.run()
+    r.write('cost.md', COST + '\nA corrected line.\n')
+    code, out = r.run()
+    check('a stop after a finished round lists no brief already written', code != 0
+          and 'were not checked: cost, revision. ' in out, out)
+    r.write('cost.md', COST)
+    os.remove(os.path.join(r.scratch, next(n for n in r.marks() if n.endswith('-comment.txt'))))
+    r.state(pr=[], refuse='pr')
+    code, out = r.run()
+    check('a stop at a post lists no later one GitHub shows', code != 0 and 'were not checked: nothing else. ' in out, out)
 
 
 @case
@@ -741,6 +762,17 @@ def closes_at_a_later_head():
 
 
 @case
+def lagging_close():
+    r = Round(lag='pr')
+    args, drop = ('--no-cost', '--no-revision', '--no-next-brief'), ('--cost', '--revision', '--next-brief')
+    r.write('comment.md', COMMENT.replace('## Review, round 2', '## Review complete'))
+    r.run(*args, drop=drop)
+    code, out = r.run(*args, drop=drop, target=f"o/r#5={HEAD[:9]}={ANCHOR}={r.path('comment.md')}")
+    check('a closing comment GitHub hides is not sent again under a shorter head', code != 0
+          and r.state()['writes'] == ['pr'] and 'says another run sent this' in out, out)
+
+
+@case
 def quoting_line():
     r = Round()
     line = '`aaaaaaa` answers round 2. A rerun skips o/r#5: ## Revision already holds this text.'
@@ -752,15 +784,17 @@ def quoting_line():
 
 @case
 def stopped_after_lag():
-    r = Round(lag='issue')
+    r = Round(lag='body')
     r.run()
     for why, change in (('a failed check', {'checks': {HEAD: [[['test', 'completed', 'failure']]], ANCHOR: [GOOD]}}),
                         ('a moved head', {'head': 'e' * 40})):
         r.state(**change)
         code, out = r.run()
         check(f'a rerun stopped by {why} still names each mark that stands', code != 0
-              and r.state()['writes'] == ['pr', 'issue'] and 'may have sent the comment, by the mark' in out
-              and 'may have sent the cost, by the mark' in out, out)
+              and r.state()['writes'] == ['pr', 'issue', 'body']
+              and all(f'may have sent the {step}, or be sending it still, by the mark' in out
+                      for step in ('comment', 'cost', 'revision'))
+              and out.count('by hand only once no earlier run, nor a `review_post.py` or `gh`') == 3, out)
 
 
 @case
@@ -805,12 +839,14 @@ def two_rounds():
     r.write('comment.md', COMMENT.replace('ound 2', 'ound 3'))
     r.write('cost.md', COST.replace('round 2', 'round 3'))
     r.write('brief.md', BRIEF.replace(', round 2\n', ', round 3\n'))
+    r.write('line.md', REVISION.replace('ound 2', 'ound 3'))
     r.state(pr=[], issue=[])
-    code, out = r.run('--no-revision', '--no-next-brief', drop=('--revision', '--next-brief'), round_no='3')
-    check('two rounds share one folder', code == 0 and r.state()['writes'][4:] == ['pr', 'issue'], out)
+    code, out = r.run('--no-next-brief', drop=('--next-brief',), round_no='3')
+    check('two rounds share one folder', code == 0 and r.state()['writes'][4:] == ['pr', 'issue', 'body'], out)
     r.state(pr=[], issue=[])
-    code, out = r.run('--no-revision', '--no-next-brief', drop=('--revision', '--next-brief'), round_no='3')
-    check('while a mark stands, the round is not sent twice', code != 0 and r.state()['writes'][4:] == ['pr', 'issue'], out)
+    code, out = r.run('--no-next-brief', drop=('--next-brief',), round_no='3')
+    check('while a mark stands, the round is not sent twice', code != 0
+          and r.state()['writes'][4:] == ['pr', 'issue', 'body'], out)
 
 
 @case
