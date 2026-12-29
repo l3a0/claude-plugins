@@ -152,6 +152,7 @@ CI_LIST = re.compile(r"`[0-9a-f]{7,40}`(?:(?:, | and |, and )`[0-9a-f]{7,40}`)*"
 # The conclusions a finished check run may have and still count as passed. GitHub documents the others, such as
 # failure, cancelled, timed_out, action_required, stale and startup_failure, and each counts as not passed.
 PASSED = ("success", "neutral", "skipped")
+ANSWER = 120  # seconds one call to gh may take
 # The bullet the script reads, which round 1 may have worded more briefly, as `- Left for a follow-up issue:`. A
 # bullet such as "- Left for a follow-up issue already filed" is another one.
 LEFT_BULLET = re.compile(r"- Left for a follow-up issue[,:]")
@@ -184,7 +185,10 @@ def ref(name):
 
 
 def run(*args):
-    done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace")
+    try:
+        done = subprocess.run(args, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=ANSWER)
+    except subprocess.TimeoutExpired:
+        sys.exit(f"{' '.join(args)} gave no answer in {ANSWER} s")
     if done.returncode:
         sys.exit(f"{' '.join(args)} failed: {done.stderr.strip()}")
     return done.stdout.strip()
@@ -409,9 +413,10 @@ def ci_passed(repo, sha):
     if not runs:
         sys.exit(f"--ci-passed: GitHub shows no check run on {repo} at {sha}, so nothing shows CI passed there. "
                  f"Writing nothing")
-    bad = [r for r in runs if len(r) != 3 or r[1] != "completed" or r[2] not in PASSED]
+    bad = [r for r in runs if r[1] != "completed" or r[2] not in PASSED]
     if bad:
-        named = "; ".join(" ".join(part for part in r if part) for r in bad)
+        # The reviewed branch can choose a check's name, so it prints quoted and cut.
+        named = "; ".join(" ".join([repr(r[0][:60])] + [part for part in r[1:] if part]) for r in bad)
         sys.exit(f"--ci-passed: not every check run on {repo} at {sha} passed: {named}. Writing nothing")
 
 

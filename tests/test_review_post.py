@@ -718,11 +718,32 @@ with tempfile.TemporaryDirectory() as ROOT:
     code, out = post(MAIN, COMP)
     check('the retry posts only what is missing', len(state(5)['comments']) == 1 and len(state(6, 'o-s')['comments']) == 1)
 
+    stale_mark = os.path.join(ROOT, 'stale-mark.md')
+    with open(stale_mark, 'w') as f:
+        f.write(f'## Review, round 3\n\nRound 3, of `{A}`, fixed in `{"e" * 7}`.\n')
     seed(5, head=head5)
     code, out = post(MAIN, STUB_LOST='comment')
     check('a lost reply on a post says the outcome is unknown', code != 0 and 'outcome is unknown' in out)
     code, out = post(MAIN)
     check('the retry after a lost reply posts nothing more', len(state(5)['comments']) == 1 and 'skipped' in out)
+
+    # A mark names one post, and stands from just before the send, so a read that hides the post cannot double it.
+    mark = os.path.join(ROOT, 'mark.txt')
+    seed(5, head=head5)
+    code, out = post(MAIN, '--mark', mark, '--dry-run')
+    check('a dry run with a mark writes none', code == 0 and not os.path.exists(mark) and 'would post' in out)
+    code, out = post(f'o/r#5={"e" * 40}={A}={stale_mark}', '--mark', mark)
+    check('a post refused before it is sent writes no mark', code != 0 and not os.path.exists(mark))
+    code, out = post(MAIN, '--mark', mark)
+    with open(mark) as f:
+        check('a post writes its link in the mark', code == 0 and f.read() == state(5)['comments'][0]['url'])
+    seed(5, head=head5)
+    for extra in ((), ('--dry-run',)):
+        code, out = post(MAIN, '--mark', mark, *extra)
+        check(f'a standing mark stops a post GitHub does not show {extra}', code != 0 and state(5)['comments'] == []
+              and 'another run sent this as https' in out)
+    code, out = post(MAIN, COMP, '--mark', mark)
+    check('a mark takes one pull request', code != 0 and state(5)['comments'] == [] and 'names one post' in out)
 
     code, out = post(f'o/r#5={head5}={A}={os.path.join(ROOT, "missing.md")}')
     check('refuses a comment file that does not exist', code != 0 and 'no comment file' in out)
@@ -1329,6 +1350,14 @@ with tempfile.TemporaryDirectory() as ROOT:
     code, out = price()
     check('the retry after a lost cost reply posts nothing more', code == 0 and len(issue(40)) == 1 and 'skipped' in out)
     seed_issue(40)
+    cost_mark = os.path.join(ROOT, 'cost-mark.txt')
+    code, out = price('--mark', cost_mark, STUB_LOST='comment')
+    check('a cost post with no answer leaves an empty mark', code != 0 and os.path.getsize(cost_mark) == 0)
+    seed_issue(40)
+    for extra in ((), ('--dry-run',)):
+        code, out = price('--mark', cost_mark, *extra)
+        check(f'a standing mark stops a cost GitHub does not show {extra}', code != 0 and issue(40) == []
+              and 'got no answer yet' in out)
     code, out = price('--dry-run')
     check('a cost dry run posts nothing', issue(40) == [] and 'would post' in out)
     code, out = price(pull='not-a-pull')
