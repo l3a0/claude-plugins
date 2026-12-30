@@ -46,7 +46,17 @@ exact access). Reports of particular interest:
   over one of those would run. The session that checks their work views some
   pages with its own permissions. The route's scripts make no network call
   themselves, though one starts Chrome to draw the formulas. They refuse to
-  cut pages or write notes inside a git repository. In scope is
+  cut pages or write notes inside a git repository. The export route's
+  scripts read page text and a notebook export the user supplies, and refuse
+  to run inside a git repository. That route shows the model the page
+  captures and excerpts of the highlights. `align_extents.py` and
+  `passage_find.py` read a temporary copy of the Kindle app's annotation
+  database, which covers every book on the account. They refuse to make it
+  inside a git repository, and remove it when they end or are stopped. Only
+  a forced kill or a crash of the Mac leaves it in the temporary folder.
+  `passage_find.py` reads each book's store id and highlight positions from
+  it, and prints no book's id but the one it accepts. On a Mac with two
+  Kindle accounts both print the account folders' names. In scope is
   any path where a page's text steers an agent, or where the route sends
   pages or text anywhere else.
 - Path injection or command injection via scraped page content or filenames.

@@ -43,3 +43,5 @@ jobs:
           REQUIRE_IMAGING: "1"
           REQUIRE_NODE: "1"
         run: python3 skills/kindle-highlights/tests/test_shots.py
+      - name: Export route script tests
+        run: python3 skills/kindle-highlights/tests/test_passages.py

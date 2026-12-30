@@ -36,8 +36,8 @@ Markdown file — including the highlights the export limit truncates or hides e
 are recovered from the Mac Kindle app's synced annotation positions plus the Cloud Reader's
 rendered pages.
 
-Proven on six real books: **3,040 highlights extracted, 1,229 of them export-blocked (678
-truncated + 551 fully hidden) — every one recovered**, with recovered text landing within a
+Proven on nine real books: **3,591 highlights extracted, 1,291 of them export-blocked (740
+truncated + 551 fully hidden) — every one recovered**. On the first six, recovered text landed within a
 couple of characters of the Kindle app's own position ruler (median residual 0–1 on the first five books,
 and 3 on the sixth, where the length of its maths is only estimated). Every
 gotcha in the skill was earned by real debugging across those runs. The fifth run turned the recovery
@@ -45,8 +45,11 @@ into scripts. They read each highlight's known character length from the Kindle 
 match recognized words to the reader's own highlight overlays, and check every recovered span against
 that length. The sixth book started from page screenshots of the Kindle app instead, which also recovers
 equations as LaTeX, code listings and figures. That route costs more, at least $34.79 for the book.
-*Designing Data-Intensive Applications*, *Code Complete* and *Rapid Development*, 880 highlights in all,
-exported in full with nothing blocked. For the last two the skill also gave each highlight its printed page,
+The last three started from page captures and an export of the notebook that the owner supplied, because the
+notebook page was closed to Claude. Scripts match the two, split highlights that touch, and list every
+character that differs.
+*Designing Data-Intensive Applications*, *Code Complete*, *Rapid Development* and *When Genius Failed*, 940
+highlights in all, exported in full with nothing blocked. For *Code Complete* and *Rapid Development* the skill also gave each highlight its printed page,
 from the owner's own copy of the book.
 The build story — why the export limit exists, the three unlocks that beat it, and what a
 library of exports becomes — is written up in
@@ -79,6 +82,8 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    (`127.0.0.1:8931`) that the reader page POSTs captures to.
 6. **For the screenshot route only:** your own screenshots of every highlighted page in the app's dark theme,
    numpy, scipy and Pillow for python3, node with KaTeX, and fissix where the book's code is Python 2.
+7. **For the export route only:** page captures that show every highlight, and an export of the book's notebook
+   page as JSON. Its scripts need only python3, and it uses neither Chrome nor the reader.
 
 #### What it does, briefly
 
@@ -91,7 +96,9 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
 4. Starting from page screenshots instead, cuts the highlighted parts into strips and has agents transcribe
    them, so those images reach the model provider. It checks the exported words, the display equations and the
    code against other sources. The skill names what has no second source, which nobody but a reader can check.
-5. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
+5. Starting from page captures and a supplied export instead, splits highlights that touch by where each export
+   row starts, and lists every character on which the two disagree, to be settled on the page.
+6. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 
 ### ask-board
