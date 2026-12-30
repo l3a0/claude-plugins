@@ -9,7 +9,8 @@ Run from the RUN DIRECTORY, with passages.json made from the page captures (pass
 The database holds each highlight's start and end position under a dataset named for the book's ASIN, and no title. The
 script takes the length of every passage in book order. For each dataset it counts how many of those lengths appear in the
 same order, within 2% or 3 characters. Highlights that touch in the database are joined first, because a passage shows them
-as one. It reads each book's store id and highlight positions, never a note or any text, and prints no id but the one it accepts.
+as one. It reads each book's store id and highlight positions, never a note or any text, and prints no book's id but the one it accepts.
+On a Mac with two Kindle accounts it prints both account folders.
 
 A long dataset matches many lengths by chance. So the script shuffles the passages 200 times and matches each shuffle too.
 It accepts a dataset only where both of these hold, and exits 1 with nothing written where none does:
@@ -31,6 +32,7 @@ import argparse
 import json
 import os
 import random
+import signal
 import sqlite3
 import statistics
 import sys
@@ -89,6 +91,9 @@ def main():
     outside_git('.')
     lengths = [] if o.asin else [sum(len(words(t)) for t in p['paras']) for p in load_passages()]
     found = {}
+    for name in 'SIGTERM', 'SIGHUP':  # so that a stopped run removes its copy too
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: sys.exit('stopped'))
     with tempfile.TemporaryDirectory() as folder:
         db = sqlite3.connect(copy_db(o.db or find_db(), folder))
         try:

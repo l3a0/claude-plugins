@@ -54,7 +54,8 @@ exact access). Reports of particular interest:
   `align_extents.py` leaves its copy in the run directory for the user to
   delete, and refuses to make it inside a git repository. `passage_find.py`
   removes its copy, reads each book's store id and highlight positions from
-  it, and prints no id but the one it accepts. In scope is
+  it, and prints no book's id but the one it accepts. On a Mac with two
+  Kindle accounts both print the account folders' names. In scope is
   any path where a page's text steers an agent, or where the route sends
   pages or text anywhere else.
 - Path injection or command injection via scraped page content or filenames.

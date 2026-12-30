@@ -7,7 +7,8 @@ the form extract_highlights.js gives, so that align_extents.py can read it:
 
     python3 passages.py export.json   # -> pages/<asin>_highlights.json
 
-export.json is the user's copy of the notebook page. SKILL.md, under "Export route", gives its fields. A list of rows on its own is read too, and so is a scrape by extract_highlights.js.
+export.json is the user's copy of the notebook page. SKILL.md, under "Export route", gives its fields. A list of rows on its
+own is read too, and so is a scrape by extract_highlights.js.
 
 passages.json is what the session writes from the page captures:
 
@@ -88,7 +89,9 @@ def load_export(path):
         sys.exit(f'{path} holds no list of highlights')
     top = data if isinstance(data, dict) else {}
     book = {k: (top.get('book') or top).get(k) for k in ('asin', 'title', 'author')}
-    if book['asin'] and not re.fullmatch(r'[A-Z0-9]{10}', str(book['asin'])):
+    if book['asin']:
+        book['asin'] = str(book['asin'])
+    if book['asin'] and not re.fullmatch(r'[A-Z0-9]{10}', book['asin']):
         sys.exit(f"{path} gives {book['asin']!r} as the ASIN, which is ten capital letters and digits")
     rows = []
     for n, r in enumerate(raw, 1):
@@ -99,6 +102,8 @@ def load_export(path):
                 sys.exit(f'{path}: row {n} needs "{flag}" as true or false')
         if not isinstance(r.get('color'), str) or not r['color'].strip():
             sys.exit(f'{path}: row {n} needs "color"')
+        if 'note' not in r or not isinstance(r['note'], (str, type(None))):  # a note is on no page, so nothing else shows it
+            sys.exit(f'{path}: row {n} needs "note", as text or null')
         place = PLACE.fullmatch(str(r.get('location', r.get('loc'))).strip())
         if not place:
             sys.exit(f"{path}: row {n} has location {r.get('location', r.get('loc'))!r}, which is not a number such as "
@@ -111,7 +116,7 @@ def load_export(path):
         if not r['hidden'] and not r['truncated'] and text.rstrip().endswith('…'):
             print(f'CHECK row {n} ends with … and is not marked truncated. If the page cuts it there, mark it.')
         rows.append({'unit': 'Page' if (place[1] or '').lower() == 'page' else 'Location', 'loc': place[2].replace(',', ''),
-                     'color': r['color'].strip().lower(), 'text': text or None, 'note': r.get('note') or '',
+                     'color': r['color'].strip().lower(), 'text': text or None, 'note': re.sub(r'\r\n?', '\n', r['note'] or '').strip(),
                      'truncated': r['truncated'], 'hidden': r['hidden']})
     last = 0
     for n, r in enumerate(rows, 1):
@@ -119,9 +124,11 @@ def load_export(path):
             if int(r['loc']) < last:
                 sys.exit(f"{path}: row {n} is at {r['loc']}, before the row above it at {last}. Put the rows in book order.")
             last = int(r['loc'])
-    for what, got in ('highlights', len(rows)), ('notes', sum(bool(r['note'].strip()) for r in rows)):
+    for what, got in ('highlights', len(rows)), ('notes', sum(bool(r['note']) for r in rows)):
         said = (top.get('header_count') or {}).get(what)
-        if said is not None and said != got:
+        if said is None:
+            print(f'CHECK the export has no count of {what} from the page header, so nothing here shows whether one is missing')
+        elif said != got:
             print(f'CHECK the page header says {said} {what} and the export has {got}. Ask the user to compare both with the '
                   'page.')
     return book, rows

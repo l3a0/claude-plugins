@@ -829,11 +829,11 @@ Ask the user for one JSON file with every highlight on the book's notebook page,
 | `location` | The number as the page prints it. Some books show page numbers instead, written `page 15` |
 | `color` | The highlight's colour |
 | `text` | The text as shown, ending in `…` where the page cuts it |
-| `note` | The user's own note, or `null` |
+| `note` | The user's own note, or `null` where there is none |
 | `truncated` | Whether the export limit cut the text |
 | `hidden` | Whether the page shows the location with no text |
 
-Ask for `color`, `truncated` and `hidden` on every row. The scripts refuse a row without them, because a cut highlight would then pass for a whole one. Ask for the count of notes too. The user's notes are on no page capture, so that count is the only sign that one is missing. A page number is no key: in one book the last 37 highlights all say page 328. So the scripts match by text and order.
+Ask for `color`, `note`, `truncated` and `hidden` on every row. The scripts refuse a row without them, because a cut highlight would then pass for a whole one, or a note would go missing. Ask for the count of notes too. The user's notes are on no page capture, so that count is the only other sign that one is missing, and the scripts print a `CHECK` line without it. A page number is no key: in one book the last 37 highlights all say page 328. So the scripts match by text and order.
 
 Where the book shows locations and its ASIN is in the app's database, the older steps can use the export too. `python3 "$SKILL/scripts/passages.py" export.json` writes it as `pages/<asin>_highlights.json`, the file Step 2 would have made, and Step 4 reads that.
 
@@ -867,7 +867,7 @@ Two highlights that touch show no seam on the page. The script finds where each 
 
 The script stops where a row is not on the pages, or a passage has no row. Either a screen was missed or a text was misread, so go back to the captures. Where one highlight runs on after a gap in the colour, make its two passages one. Read every `CHECK` line, such as one for a whole row that the page runs past, which may hide a missing row.
 
-A hidden row is placed only where it has a passage of its own. Where it touches another highlight, only the stored positions can cut it: with `extents.json` from step 3, run `passage_split.py stored` instead. The script cannot see whether a hidden row touches a truncated one before it, so it prints a `CHECK` line for each such pair. Look at the page, and use the stored positions if the colour does not break.
+A hidden row is placed only where the page holds one stretch of text there that no other row has. Otherwise only the stored positions can cut it: with `extents.json` from step 3, run `passage_split.py stored` instead. The script cannot see whether a hidden row touches a truncated one before it, so it prints a `CHECK` line for each such pair. Look at the page, and use the stored positions if the colour does not break.
 
 ### 5. Compare, and settle each difference on the page
 

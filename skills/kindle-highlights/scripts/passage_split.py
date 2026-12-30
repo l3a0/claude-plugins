@@ -15,8 +15,9 @@ passage, a paragraph or a sentence does, and leaves no highlighted text over.
 
 stored cuts each passage at the stored lengths, moved to the nearest start of a paragraph, a sentence or a word.
 
-Every highlighted character goes to one highlight. The script exits 1 and writes nothing where a row is not found, or
-where a passage has no row. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
+Every highlighted character goes to one highlight, and the script compares the two before it writes. It exits 1 and writes
+nothing where one is lost, where a row is not found, or where a passage has no row. A passage with no letters, such as a figure,
+goes with the highlight before it. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
 row look alike there. Read each CHECK line against the page capture. sections.json holds one entry per
 highlight, and passage_pair.py compares it with the export.
 """
@@ -32,9 +33,11 @@ from passage_find import close, joined  # noqa: E402
 from passages import (LIST, digest, letters, load_export, load_passages, outside_git, read_json, uncut, words,  # noqa: E402
                       write_text, UNREAD)
 
-# A tag, a formula, a figure or an equation is never cut inside. A formula has no space inside its dollar signs and no digit
-# after them, so that two prices in one sentence are not one.
-SPAN = re.compile(r'<(su[bp])>.*?</\1>|(?<![\\$])\$(?![\s$])[^$]*?(?<![\\\s])\$(?![\d$])|' + UNREAD.pattern, re.S)
+# A tag, a formula, a figure or an equation is never cut inside. Text between two dollar signs is no formula where a space
+# stands just inside either one, or where it holds the end of a sentence or two words in a row, as between two prices. So a
+# formula with words in it, such as \\text{two words}, is not seen as one.
+FORMULA = r'(?<![\\$])\$(?![\s$])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,}|[.?!]\s)[^$])*?(?<![\\\s])\$(?!\$)'
+SPAN = re.compile(r'<(su[bp])>.*?</\1>|' + FORMULA + '|' + UNREAD.pattern, re.S)
 OPENING = '“‘"\'([{*$\\¿¡'  # what may stand before the first letter of a highlight, and belongs to it
 WINDOW = 24  # letters in a row that must match exactly to suggest a place for text with a misread letter
 
@@ -194,9 +197,10 @@ def begin(text, k):
     spans = [m.span() for m in SPAN.finditer(t)]
     while i:
         inside = [s for s, e in spans if s < i < e]
-        # a formula with no letter to match, such as $\beta$, belongs to the text after it where a sentence starts with it
-        before = [s for s, e in spans if t[e:i].strip() == '' and e <= i and not letters(t[s:e])[0]
-                  and re.search(r'(^|[.?!:][”’")\]]*)\s*$', t[:s])]
+        # a formula with no letter to match, such as $\beta$, belongs to the text after it where a sentence starts with it,
+        # and so does a raised mark where a paragraph does. After a sentence, that mark is the last one's footnote.
+        before = [s for s, e in spans if t[e:i].strip() == '' and e <= i and not UNREAD.match(t, s) and not letters(t[s:e])[0]
+                  and (not t[:s].strip() or t[s] == '$' and re.search(r'[.?!:][”’")\]]*\s*$', t[:s]))]
         if inside or before:
             i = (inside or before)[0]
         elif t[i - 1] in OPENING:
@@ -221,12 +225,7 @@ def by_export(passages, rows):
         # the passages that start after this row's known text and before the next row
         last = text.passage(where[i][1] - 1)
         loose = [p for p in range(last + 1, len(passages)) if (of[p][0], 0) < stop]
-        silent = [p for p in loose if p not in text.first]
-        loose = [p for p in loose if p in text.first]
         stay = min(stop, (of[loose[0]][0], 0)) if loose else stop
-        if silent:
-            print(f"CHECK passage {', '.join(str(p + 1) for p in silent)} has no text that the export could show, so it stays "
-                  'with the highlight before it')
         if hidden:
             place_hidden(rows, spans, faults, hidden, loose, of, stop)
             if rows[i]['truncated']:
@@ -234,7 +233,7 @@ def by_export(passages, rows):
                       f"follows it at {rows[i + 1]['loc']}. Nothing here shows whether the two touch. If they do, only the stored "
                       'positions can split them.')
         elif loose:
-            faults += [f'passage {p + 1} has no row in the export: {passages[p]["paras"][0][:60]!r}. If the row before it runs on '
+            faults += [f'passage {passages[p]["at"]} has no row in the export: {passages[p]["paras"][0][:60]!r}. If the row before it runs on '
                        'there, make the two passages one.' for p in loose]
         touching = n + 1 < len(known) and last == text.passage(where[known[n + 1]][0]) and not hidden
         spans[i] = a, stay, 'next' if touching else 'passage'
@@ -245,9 +244,7 @@ def by_export(passages, rows):
     if known:
         lead = [p for p in range(len(passages)) if (of[p][0], 0) < starts[known[0]]]
         if known[0]:
-            place_hidden(rows, spans, faults, list(range(known[0])),
-                         [p for p in lead if (of[p][1], 0) <= starts[known[0]] and p in text.first], of,
-                         starts[known[0]])
+            place_hidden(rows, spans, faults, list(range(known[0])), lead, of, starts[known[0]])
         elif lead:
             faults.append(f'the text before row 1 has no row in the export: {passages[0]["paras"][0][:60]!r}')
     else:
@@ -258,20 +255,22 @@ def by_export(passages, rows):
         a, b, how = spans[i]
         got = slices(text, a, b)
         sections.append({'loc': r['loc'], 'unit': r['unit'], 'paras': [t for _, t in got],
-                         'passages': sorted({p + 1 for p, _ in got}), 'end': how})
+                         'passages': sorted({passages[p]['at'] for p, _ in got}), 'end': how})
     return sections
 
 
 def place_hidden(rows, spans, faults, hidden, loose, of, stop):
-    """Give each hidden row a passage of its own. Its text is on no other surface, so nothing else could split one."""
+    """Give each hidden row the rest of one passage that no other row has. Its text is on no other surface, so nothing else
+    could split a passage between two."""
     if len(hidden) != len(loose):
         names = ', '.join(rows[h]['loc'] for h in hidden)
-        faults.append(f'{len(hidden)} hidden row(s), at {names}, and {len(loose)} passage(s) with no row there. Only the stored '
+        faults.append(f'{len(hidden)} hidden row(s), at {names}, and {len(loose)} passage(s) there with text that no row has. Only the stored '
                       'positions can split those: run passage_find.py, with --asin where '
                       'the ASIN is known, and then passage_split.py stored.')
         return
-    for h, p, after in zip(hidden, loose, [*loose[1:], None]):
-        spans[h] = (of[p][0], 0), min((of[p][1], 0) if after is None else (of[after][0], 0), stop), 'passage'
+    for h, p in zip(hidden, loose):
+        ends = of[p][1], 0
+        spans[h] = (of[p][0], 0), min(ends, stop), 'next' if stop < ends else 'passage'
 
 
 def by_stored(passages, stored):
@@ -279,7 +278,7 @@ def by_stored(passages, stored):
     lengths = [sum(len(words(t)) for t in p['paras']) for p in passages]
     for k, (length, (s, e)) in enumerate(zip(lengths, groups), 1):
         if not close(length, e - s + 1):
-            sys.exit(f'passage {k} is {length} characters and the stored one is {e - s + 1}: {passages[k - 1]["paras"][0][:60]!r}'
+            sys.exit(f'passage {passages[k - 1]["at"]} is {length} characters and the stored one is {e - s + 1}: {passages[k - 1]["paras"][0][:60]!r}'
                      '\nA passage before it may be missing, or cut in two.')
     if len(groups) != len(passages):
         sys.exit(f'{len(passages)} passages and {len(groups)} stored stretches: one side lacks the last ones')
@@ -291,20 +290,21 @@ def by_stored(passages, stored):
             n += 1
         cuts = [(0, 0)]
         for a, _ in rows[1:]:
-            cut, word = nearest(p['paras'], a - s, cuts[-1])
+            cut, word, off = nearest(p['paras'], a - s, cuts[-1])
+            if cut is None:
+                sys.exit(f'passage {p["at"]} holds {len(rows)} stored highlights, and it has no start of a word for each one')
             cuts.append(cut)
-            if cut != word:
-                print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, where a sentence does, and its '
-                      f'stored position is nearer to {opening(p["paras"], word)!r}')
-        if None in cuts:
-            sys.exit(f'passage {k} holds {len(rows)} stored highlights, and it has no start of a word for each one')
+            if not -cut[0] <= off <= 0 or cut != word:  # the database counts a character for each paragraph break
+                print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, {abs(off)} characters '
+                      f'{"after" if off > 0 else "before"} its stored position' + ('' if cut == word else
+                      f', because a sentence starts there. The nearest word is {opening(p["paras"], word)!r}'))
         text = Text([p])
         for (a, b), here, stop in zip(rows, cuts, [*cuts[1:], (len(p['paras']), 0)]):
             paras = [t for _, t in slices(text, here, stop)]
             off = sum(len(words(t)) for t in paras) - (b - a + 1)
             if abs(off) > max(6, 0.02 * (b - a + 1)):
                 print(f'CHECK the highlight at position {a} is {off:+d} characters from its stored length: {paras[0][:60]!r}')
-            sections.append({'start': a, 'stop': b, 'paras': paras, 'passages': [k],
+            sections.append({'start': a, 'stop': b, 'paras': paras, 'passages': [p['at']],
                              'end': 'next' if stop != (len(p['paras']), 0) else 'passage'})
     return sections
 
@@ -314,10 +314,11 @@ def opening(paras, place):
 
 
 def nearest(paras, want, after):
-    """Return (the likeliest start, the nearest start of a word) for a highlight want characters into a passage.
+    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place) for a highlight
+    want characters into a passage.
 
-    A start of a paragraph or a sentence is likelier than another word a few characters nearer. Both are None at the end."""
-    best, word, seen = None, None, 0
+    A start of a paragraph or a sentence is likelier than another word a few characters nearer. All are None at the end."""
+    best, word, seen = (None, None, None), (None, None), 0
     for q, t in enumerate(paras):
         if not letters(t)[0]:
             continue  # a figure or an equation is no part of the stored lengths
@@ -327,31 +328,62 @@ def nearest(paras, want, after):
             if (q, i) <= after or any(s < i < e for s, e in spans):
                 continue
             rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
-            far = abs(seen + len(words(t[:i])) - want)
-            if best is None or far + rare < best[0]:
-                best = far + rare, (q, i)
-            if word is None or far < word[0]:
-                word = far, (q, i)
+            off = seen + len(words(t[:i])) - want
+            if best[0] is None or abs(off) + rare < best[0]:
+                best = abs(off) + rare, (q, i), off
+            if word[0] is None or abs(off) < word[0]:
+                word = abs(off), (q, i)
         seen += len(words(t))
-    return best and best[1], word and word[1]
+    return best[1], word[1], best[2]
+
+
+def attach(passages):
+    """Return the passages, each with its number in passages.json as "at", and with each one that has no letters made part of
+    the one before it, or of the first with letters."""
+    out, early = [], []
+    for n, p in enumerate(passages, 1):
+        if any(letters(words(t))[0] for t in p['paras']):
+            out.append({'paras': early + p['paras'], 'at': n})
+            early = []
+            continue
+        print(f'CHECK passage {n} has no text that the export could show, so it goes with the highlight '
+              + ('before it' if out else 'after it'))
+        if out:
+            out[-1]['paras'] = out[-1]['paras'] + p['paras']
+        else:
+            early += p['paras']
+    if not out:
+        sys.exit('no passage holds any text')
+    return out
+
+
+def joint(paras):
+    return re.sub(r'\s+', '', ''.join(paras))
 
 
 def main():
     if sys.argv[1:2] == ['export'] and len(sys.argv) == 3:
         outside_git('.')
-        sections = by_export(load_passages(), load_export(sys.argv[2])[1])
+        rows = load_export(sys.argv[2])[1]
+        passages = attach(load_passages())
+        sections = by_export(passages, rows)
     elif sys.argv[1:] == ['stored']:
         outside_git('.')
         got = read_json('extents.json', 'run passage_find.py first')
-        sections = by_stored(load_passages(), [tuple(r) for r in got['rows']])
+        passages = attach(load_passages())
+        sections = by_stored(passages, [tuple(r) for r in got['rows']])
     else:
         sys.exit(__doc__)
+    if joint(t for s in sections for t in s['paras']) != joint(t for p in passages for t in p['paras']) or not all(
+            s['paras'] for s in sections):
+        sys.exit('the split would lose or repeat highlighted text, or leave a highlight empty, so it writes nothing. This is a '
+                 'fault in the script.')
     for n, s in enumerate(sections, 1):
-        if s['end'] == 'next' and not letters(s['paras'][-1])[0]:
+        if s['end'] == 'next' and re.search(f'(?:{UNREAD.pattern})\\s*$', s['paras'][-1], re.S):
             print(f'CHECK highlight {n} touches the next one with a figure or an equation between them. See which one holds it.')
         for t in s['paras']:
             for mark, pattern in ('*', r'(?<!\\)\*'), ('<sup>', r'</?sup>'), ('<sub>', r'</?sub>'):
-                if len(re.findall(pattern, t)) % 2:
+                if len(re.findall(pattern, SPAN.sub('', t))) % 2:
                     print(f'CHECK highlight {n} was cut inside a pair, so a {mark} is left alone: {t[:60]!r}')
     write_text('sections.json', json.dumps({'passages': digest(), 'sections': sections}, ensure_ascii=False, indent=1) + '\n')
     print(f"wrote sections.json: {len(sections)} highlights from {len({p for s in sections for p in s['passages']})} passages, "

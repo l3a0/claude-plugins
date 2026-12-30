@@ -36,8 +36,8 @@ def longer(paras, row):
 
 
 def odd_breaks(paras):
-    """Return the paragraph breaks that look like the middle of a sentence."""
-    texts = [t for t in (words(p).strip() for p in paras) if t]
+    """Return the paragraph breaks that look like the middle of a sentence. One with an equation or a figure in it is right."""
+    texts = [words(p).strip() for p in paras]
     return [(a[-25:], b[:25]) for a, b in zip(texts, texts[1:]) if b[:1].islower() and re.search(r'[\w,—–-]$', a)]
 
 

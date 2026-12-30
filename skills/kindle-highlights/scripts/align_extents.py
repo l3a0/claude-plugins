@@ -40,21 +40,27 @@ def copy_db(db_path, folder):
     """Copy the database and its write-ahead log into a folder, so that nothing opens the app's own file."""
     outside_git(RUN_DIR)  # the copy holds the notes and highlights of every book on the account
     os.makedirs(folder, exist_ok=True)
+    outside_git(folder)  # it can be a link into one
     local = os.path.join(folder, 'ksdk_annotation_v1.db')
     if os.path.exists(local) and os.path.samefile(db_path, local):
         return local
-    shutil.copy(db_path, local)
-    for old in (local + '-wal', local + '-shm'):  # an earlier copy's log would be replayed into this one
-        if os.path.exists(old):
-            os.remove(old)
-    if os.path.exists(db_path + '-wal'):
-        shutil.copy(db_path + '-wal', local + '-wal')
+    try:
+        shutil.copy(db_path, local)
+        for old in (local + '-wal', local + '-shm'):  # an earlier copy's log would be replayed into this one
+            if os.path.exists(old):
+                os.remove(old)
+        if os.path.exists(db_path + '-wal'):
+            shutil.copy(db_path + '-wal', local + '-wal')
+    except OSError as e:  # the path names the user's Amazon account, so leave it out
+        sys.exit(f'cannot copy the annotation database: {e.strerror}')
     return local
 
 
 def load_db_rows(db_path, asin):
     rows = []
-    for (aid, payload) in sqlite3.connect(copy_db(db_path, os.path.join(RUN_DIR, 'db'))).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
+    local = copy_db(db_path, os.path.join(RUN_DIR, 'db'))
+    print('note: db/ now holds a copy of the account annotation database, which covers every book. Delete it when the run is done.')
+    for (aid, payload) in sqlite3.connect(local).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
         j = json.loads(payload)
         if j.get('type') != 'HIGHLIGHT':
             continue
@@ -108,7 +114,6 @@ def main():
         print(f"  cluster start {c[0]['start']} (loc {c[0]['loc']}) .. end {c[-1]['end']} (loc {c[-1]['loc']}): {len(c)} highlights, {sum(1 for h in c if h['hidden'])} hidden")
     write_text(os.path.join(RUN_DIR, 'aligned.json'), json.dumps({'book': payload.get('book', {}), 'highlights': H}, indent=0, ensure_ascii=False))
     print('wrote aligned.json')
-    print('note: db/ now holds a copy of the account annotation database, which covers every book. Delete it when the run is done.')
 
 
 if __name__ == '__main__':

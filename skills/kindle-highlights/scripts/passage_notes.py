@@ -44,8 +44,8 @@ def heading(r):
 
 def body(s):
     """Return a section's quotation: its paragraphs, then the user's note with its own lines."""
-    parts = s['paras'] + (['**Note:** ' + s['note'].strip()] if s['note'].strip() else [])
-    return '\n'.join('> ' + line if line.strip() else '>' for line in '\n\n'.join(parts).replace('\r\n', '\n').split('\n'))
+    parts = s['paras'] + (['**Note:** ' + s['note']] if s['note'] else [])
+    return '\n'.join('> ' + line if line.strip() else '>' for line in '\n\n'.join(parts).split('\n'))
 
 
 def write_notes(o, book, sections):
