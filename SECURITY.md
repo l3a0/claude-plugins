@@ -33,6 +33,22 @@ exact access). Reports of particular interest:
   (the pipeline is designed to be local-only; the capture receiver binds
   `127.0.0.1`, validates paths, refuses any request whose `Origin` is not
   `https://read.amazon.com`, and never replaces a file it already saved).
+- `kindle-highlights` shows page images to the model, which is the limit of
+  local-only. The Cloud Reader route shows it the crops it inspects, and
+  whole captured screens on its small-scale path. The screenshot route shows
+  it every highlighted part of the page screenshots,
+  and whole screens where a check calls for one. Those reach the model
+  provider as anything a session views does. The screenshot route's
+  `strip-reader` agents have Read and Write and no shell, so they cannot run
+  a command themselves. That they read only in the run directory and write
+  only their batch files is an instruction, not an enforced boundary. The run
+  directory also holds the packages that later steps load, so a file written
+  over one of those would run. The session that checks their work views some
+  pages with its own permissions. The route's scripts make no network call
+  themselves, though one starts Chrome to draw the formulas. They refuse to
+  cut pages or write notes inside a git repository. In scope is
+  any path where a page's text steers an agent, or where the route sends
+  pages or text anywhere else.
 - Path injection or command injection via scraped page content or filenames.
 - Prompt-injection vectors in skill instructions that could cause unintended
   actions.
