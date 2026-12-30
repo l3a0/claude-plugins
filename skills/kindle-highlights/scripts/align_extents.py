@@ -19,6 +19,7 @@ import argparse, collections, glob, json, os, shutil, sqlite3, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
+from shot_blocks import outside_git  # noqa: E402
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -35,14 +36,17 @@ def find_db():
     return hits[0]
 
 
-def copy_db(db_path):
-    """Copy the database and its write-ahead log into db/, so that nothing opens the app's own file."""
-    os.makedirs(os.path.join(RUN_DIR, 'db'), exist_ok=True)
-    local = os.path.join(RUN_DIR, 'db', 'ksdk_annotation_v1.db')
+def copy_db(db_path, folder):
+    """Copy the database and its write-ahead log into a folder, so that nothing opens the app's own file."""
+    outside_git(RUN_DIR)  # the copy holds the notes and highlights of every book on the account
+    os.makedirs(folder, exist_ok=True)
+    local = os.path.join(folder, 'ksdk_annotation_v1.db')
+    if os.path.exists(local) and os.path.samefile(db_path, local):
+        return local
+    shutil.copy(db_path, local)
     for old in (local + '-wal', local + '-shm'):  # an earlier copy's log would be replayed into this one
         if os.path.exists(old):
             os.remove(old)
-    shutil.copy(db_path, local)
     if os.path.exists(db_path + '-wal'):
         shutil.copy(db_path + '-wal', local + '-wal')
     return local
@@ -50,7 +54,7 @@ def copy_db(db_path):
 
 def load_db_rows(db_path, asin):
     rows = []
-    for (aid, payload) in sqlite3.connect(copy_db(db_path)).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
+    for (aid, payload) in sqlite3.connect(copy_db(db_path, os.path.join(RUN_DIR, 'db'))).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
         j = json.loads(payload)
         if j.get('type') != 'HIGHLIGHT':
             continue

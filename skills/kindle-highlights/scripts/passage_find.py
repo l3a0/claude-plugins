@@ -4,11 +4,12 @@
 Run from the RUN DIRECTORY, with passages.json made from the page captures (passages.py gives its form):
 
     python3 passage_find.py [--db <ksdk_annotation_v1.db>]
+    python3 passage_find.py --asin <ASIN>   # take a known book's positions, with no search
 
 The database holds each highlight's start and end position under a dataset named for the book's ASIN, and no title. The
 script takes the length of every passage in book order. For each dataset it counts how many of those lengths appear in the
 same order, within 2% or 3 characters. Highlights that touch in the database are joined first, because a passage shows them
-as one. It reads positions alone, never a note or any text.
+as one. It reads each book's store id and highlight positions, never a note or any text, and prints no id but the one it accepts.
 
 A long dataset matches many lengths by chance. So the script shuffles the passages 200 times and matches each shuffle too.
 It accepts a dataset only where both of these hold, and exits 1 with nothing written where none does:
@@ -16,13 +17,15 @@ It accepts a dataset only where both of these hold, and exits 1 with nothing wri
   1. At least half the passages match.
   2. The count is at least 8 standard deviations above the shuffles' average.
 
-Measured on 13 finished books against 25 datasets, no wrong dataset rose more than 4 standard deviations above chance. The
-database held 10 of the 13, and the right dataset passed both tests for 8. The other two are older e-books whose stored
-positions do not count characters, and the script refused them. So a refusal says that the database lacks the book, or that
+The rule was measured on 13 finished books against 25 datasets. The passages of 12 were rebuilt from the finished notes, with
+touching highlights joined by the stored positions, and one book was also run from its page captures. No wrong dataset rose more
+than 4 standard deviations above chance. The database held 10 of the 13, and the right dataset passed both tests for 8. The other
+two are older e-books whose stored positions do not count characters, and the script refused them. About a dozen passages or fewer
+cannot pass even when every one matches, and the script then says so. So a refusal says that the database lacks the book, or that
 its lengths cannot show it. It never means "take the best of these".
 
 extents.json holds the ASIN and the stored positions. passage_split.py stored uses them to split touching highlights. The
-copy of the database goes in db/. It holds every book's highlights for the account, so delete it when the run is done.
+script reads a copy of the database, which covers every book on the account, in a temporary folder that it removes as it ends.
 """
 import argparse
 import json
@@ -31,6 +34,7 @@ import random
 import sqlite3
 import statistics
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from align_extents import copy_db, find_db  # noqa: E402
@@ -80,37 +84,49 @@ def score(lengths, stored):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--db')
+    ap.add_argument('--asin')
     o = ap.parse_args()
     outside_git('.')
-    lengths = [sum(len(words(t)) for t in p['paras']) for p in load_passages()]
+    lengths = [] if o.asin else [sum(len(words(t)) for t in p['paras']) for p in load_passages()]
     found = {}
-    db = sqlite3.connect(copy_db(o.db or find_db()))
-    for name, s, e in db.execute(
-            "select dataset_id, json_extract(serialized_payload, '$.start_position.shortPosition'), "
-            "json_extract(serialized_payload, '$.end_position.shortPosition') from server_view "
-            "where json_extract(serialized_payload, '$.type') = 'HIGHLIGHT'"):
-        if s is not None and e is not None:
-            found.setdefault(name, set()).add((int(s), int(e)))
-    db.close()
+    with tempfile.TemporaryDirectory() as folder:
+        db = sqlite3.connect(copy_db(o.db or find_db(), folder))
+        try:
+            for name, s, e in db.execute(
+                    "select dataset_id, json_extract(serialized_payload, '$.start_position.shortPosition'), "
+                    "json_extract(serialized_payload, '$.end_position.shortPosition') from server_view "
+                    "where json_extract(serialized_payload, '$.type') = 'HIGHLIGHT'"):
+                if s is not None and e is not None:
+                    found.setdefault(name, set()).add((int(s), int(e)))
+        finally:
+            db.close()
+    if o.asin:
+        names = [n for n in found if n[:10] == o.asin]
+        if len(names) != 1:
+            sys.exit(f'{len(names)} datasets in the database for {o.asin}. Check the ASIN, and open the book in the Kindle app so '
+                     'that it syncs.')
+        return write(names[0], found[names[0]])
     table = []
     for name, rows in found.items():
         got, best, z = score(lengths, [e - s + 1 for s, e in joined(rows)])
         table.append((z, got, best, len(rows), name))
     table.sort(reverse=True)
     print(f'{len(lengths)} passages against {len(table)} datasets')
-    for z, got, best, n, name in table[:4]:
-        print(f'  {name[:10]}: {got} of {len(lengths)} match, best shuffle {best}, {z:.1f} standard deviations above chance, '
+    for k, (z, got, best, n, name) in enumerate(table[:4], 1):
+        print(f'  number {k}: {got} of {len(lengths)} match, best shuffle {best}, {z:.1f} standard deviations above chance, '
               f'{n} stored highlights')
     good = [t for t in table if t[0] >= BAR and t[1] >= len(lengths) / 2]
     if len(good) != 1:
-        sys.exit('REFUSED: ' + ('no dataset clearly beats chance, so the database does not show this book. Ask the user for '
-                                'the ASIN or a notebook export.' if not good else
-                                'more than one dataset clearly beats chance. Ask the user for the ASIN.'))
-    name = good[0][4]
-    write_text('extents.json', json.dumps({'asin': name[:10], 'rows': sorted(found[name])}) + '\n')
-    print(f'wrote extents.json: {name[:10]}, {len(found[name])} highlights')
-    print("note: db/ now holds a copy of the account's annotation database, which covers every book. Delete it when the run "
-          'is done.')
+        why = ('more than one dataset clearly beats chance' if good else 'there are too few passages to tell, since even a perfect '
+               'match would not clearly beat chance' if score(lengths, lengths)[2] < BAR else
+               'no dataset clearly beats chance, so the database does not show this book')
+        sys.exit(f'REFUSED: {why}. Ask the user for the ASIN, and pass it with --asin.')
+    write(good[0][4], found[good[0][4]])
+
+
+def write(name, rows):
+    write_text('extents.json', json.dumps({'asin': name[:10], 'rows': sorted(rows)}) + '\n')
+    print(f'wrote extents.json: {name[:10]}, {len(rows)} highlights')
 
 
 if __name__ == '__main__':

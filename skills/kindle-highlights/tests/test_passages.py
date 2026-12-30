@@ -83,7 +83,7 @@ def test_export_form(d):
     check('an export with page numbers does not become a scrape', r.returncode == 1 and 'page numbers' in r.out, r.out)
     put(d / 'export.json', export([row(1, ONE)], asin='../../x'))
     r = run(d, 'passages.py', 'export.json')
-    check('an ASIN that is not one never names a file', r.returncode == 1 and 'names no ASIN' in r.out, r.out)
+    check('an ASIN that is not one never names a file', r.returncode == 1 and 'as the ASIN' in r.out, r.out)
 
     lacks = row(1, ONE)
     del lacks['truncated']
@@ -92,13 +92,15 @@ def test_export_form(d):
             ('a hidden row with text', [row(1, ONE, hidden=True)], 'marked hidden and has text'),
             ('a row with no text that is not hidden', [row(1, '')], 'not marked hidden'),
             ('a location that is no number', [row('near the end', ONE)], 'not a number'),
+            ('a row with no colour', [row(1, ONE, color=None)], 'needs "color"'),
             ('rows out of book order', [row('1,211', ONE), row('153', TWO)], 'book order')]:
         r, got = split(d, [[ONE], [TWO]], rows)
         check(f'the export is refused for {name}', r.returncode == 1 and want in r.out and got is None, r.out)
     put(d / 'passages.json', {'passages': [{'paras': [ONE]}]})
-    put(d / 'export.json', export([row(1, ONE)], header_count={'highlights': 2}))
+    put(d / 'export.json', export([row(1, ONE)], header_count={'highlights': 2, 'notes': 3}))
     r = run(d, 'passage_split.py', 'export', 'export.json')
-    check('a header count that differs from the rows is reported', r.returncode == 0 and 'header says 2' in r.out, r.out)
+    check('a header count of highlights or notes that differs from the rows is reported', r.returncode == 0
+          and 'header says 2 highlights' in r.out and 'header says 3 notes and the export has 0' in r.out, r.out)
     put(d / 'export.json', [row(1, ONE)])
     r = run(d, 'passage_split.py', 'export', 'export.json')
     check('a list of rows on its own is read', r.returncode == 0, r.out)
@@ -138,12 +140,61 @@ def test_split_by_export(d):
 
     r, got = split(d, [[ONE], [TWO]], [row(1, ONE), row(2, TWO), row(3, THREE)])
     check('a row the pages lack stops the split', r.returncode == 1 and got is None and 'row 3' in r.out, r.out)
+    r, got = split(d, [[ONE[:40] + TWO]], [row(1, ONE)])
+    check('a row whose second half is other text is not found', r.returncode == 1 and got is None and 'is not in the' in r.out,
+          r.out)
+    r, got = split(d, [[ONE + ' ' + TWO]], [row(1, ONE + ' ' + TWO[:35]), row(2, TWO)])
+    check('rows that overlap stop the split', r.returncode == 1 and got is None and 'may overlap' in r.out, r.out)
+    for extra, told in ('abc', False), ('abcd', True):
+        r, got = split(d, [[f'{ONE} {extra}']], [row(1, ONE)])
+        check(f'{len(extra)} letters past a whole row are ' + ('reported' if told else 'no matter'),
+              got is not None and ('more highlighted letters' in r.out) == told, r.out)
     r, got = split(d, [[ONE], [TWO], [THREE]], [row(1, ONE), row(3, THREE)])
     check('a passage the export lacks stops the split', r.returncode == 1 and got is None and 'passage 2' in r.out, r.out)
     r, got = split(d, [[TWO], [ONE]], [row(1, ONE)])
     check('text before the first row stops the split', r.returncode == 1 and got is None and 'before row 1' in r.out, r.out)
-    r, got = split(d, [[ONE], [TWO]], [row(1, ONE[:30] + '…', True)])
-    check('a passage after a truncated row goes to it, and is reported', got == [[ONE, TWO]] and 'CHECK row 1' in r.out, r.out)
+    r, got = split(d, [[ONE], [TWO], [THREE]], [row(1, ONE[:30] + '…', True), row(3, THREE)])
+    check('so does one after a truncated row', r.returncode == 1 and got is None and 'passage 2' in r.out, r.out)
+
+
+def test_cuts(d):
+    """The cut never falls inside a tag or a formula, and goes no earlier than the row's own words."""
+    for name, start in [('a raised number', '<sup>1</sup> Rivers rise'), ('a fraction', '$\\frac{1}{2}$ of all herons'),
+                        ('a formula with no letters', '$\\beta$ is the share')]:
+        text = start + ' that a dry year leaves behind in the marsh.'
+        given = text.replace('<sup>1</sup>', '1').replace('$\\frac{1}{2}$', '12').replace('$\\beta$ ', '')
+        r, got = split(d, [[f'{ONE} {text}']], [row(1, ONE), row(2, given)])
+        check(f'a highlight that starts with {name} is not cut inside it', got == [[ONE], [text]], r.out)
+    r, got = split(d, [[f'A pint cost $5. {TWO[:-1]} for $7.']], [row(1, 'A pint cost $5.'), row(2, TWO[:-1] + ' for $7.')])
+    check('two prices are not the ends of a formula', got == [['A pint cost $5.'], [TWO[:-1] + ' for $7.']], r.out)
+    r, got = split(d, [[f'{ONE[:-1]} while {THREE} {TWO}', THREE + ' ' + FOUR]],
+                   [row(1, ONE[:30] + '…', True), row(2, THREE[:20] + '…', True), row(3, FOUR)])
+    check('a truncated row whose words stand twice is reported', 'CHECK row 2' in r.out, r.out)
+    short = THREE[:50] + '.'
+    r, got = split(d, [[f'{ONE} However, {short} {FOUR}']], [row(1, ONE[:30] + '…', True), row(2, short + '6'), row(3, FOUR)])
+    check('a note number at the end of a short row does not move its start', got == [[ONE + ' However,'], [short], [FOUR]], r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [f'{ONE} Then herons leave.']}]})
+    at = len(ONE) + 6
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at], [at + 1, at + 13]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a stored position moved to a sentence start is reported, with both places', 'CHECK the highlight at position' in r.out
+          and "'Then herons leave.'" in r.out and "'herons leave.'" in r.out, r.out)
+
+
+def test_equations(d):
+    eq = '$$\\frac{a}{b} = c_{max}$$'
+    r, got = split(d, [[ONE], [eq, TWO], [eq], [THREE]], [row(1, ONE), row(2, TWO), row(3, THREE)])
+    check('a display equation stays with its highlight, and one alone with the highlight before it',
+          got == [[ONE], [eq, TWO, eq], [THREE]] and 'CHECK passage 3' in r.out, r.out)
+    r = run(d, 'passage_pair.py', 'export.json')
+    check('a display equation is no difference', '3 of 3' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [ONE, eq, TWO]}]})
+    at = len(ONE)
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at], [at + 1, at + len(TWO)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('an equation between two highlights that touch is reported', 'an equation between them' in r.out, r.out)
+    check('nor does it count against a stored length', r.returncode == 0
+          and [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE, eq], [TWO]], r.out)
 
 
 def test_lists_and_figures(d):
@@ -170,8 +221,16 @@ def test_hidden_rows(d):
     r, got = split(d, [[ONE], [TWO]], [row(1, None, hidden=True), gone])
     check('a book whose rows are all hidden is split by passage', got == [[ONE], [TWO]], r.out)
     r, got = split(d, [[ONE + ' ' + TWO], [THREE]], [row(1, ONE), gone, row(3, THREE)])
-    check('a hidden row that touches another is refused, not guessed', r.returncode == 1 and got is None
+    check('a hidden row that touches a whole row is refused, not guessed', r.returncode == 1 and got is None
           and 'stored positions' in r.out, r.out)
+    r, got = split(d, [[ONE + ' ' + TWO], [FOUR], [THREE]], [row(1, ONE[:30] + '…', True), gone, row(3, THREE)])
+    check('a hidden row after a truncated one is reported, because the two may touch', got == [[ONE + ' ' + TWO], [FOUR], [THREE]]
+          and 'CHECK row 1' in r.out and 'whether the two touch' in r.out, r.out)
+    r, got = split(d, [[ONE], [TWO], [FOUR], [THREE]], [row(1, ONE), gone, row(3, THREE)])
+    check('one hidden row and two free passages are refused', r.returncode == 1 and got is None
+          and '2 passage(s)' in r.out, r.out)
+    r, got = split(d, [[ONE], ['![A boat](images/boat.png)'], [THREE]], [row(1, ONE), gone, row(3, THREE)])
+    check('a figure on its own is no hidden highlight', r.returncode == 1 and got is None, r.out)
 
 
 def database(path, books):
@@ -186,6 +245,46 @@ def database(path, books):
         db.execute('insert into server_view values (?, ?, ?)', (name + 'note', json.dumps({'type': 'NOTE'}), name))
     db.commit()
     db.close()
+
+
+def test_database_copy(d):
+    """The app keeps its latest highlights in a log beside the database, so both are copied and neither is touched."""
+    database(d / 'live.db', {ASIN: spread([len(ONE)])})
+    db = sqlite3.connect(d / 'live.db')
+    db.execute('pragma journal_mode=wal')
+    db.execute('insert into server_view values (?, ?, ?)', ('late', json.dumps(
+        {'type': 'HIGHLIGHT', 'start_position': {'shortPosition': 9000}, 'end_position': {'shortPosition': 8999 + len(TWO)}}),
+        ASIN))
+    db.commit()
+    for name in 'app.db', 'app.db-wal':
+        (d / name).write_bytes((d / name.replace('app', 'live')).read_bytes())
+    db.close()
+    before = {p.name: p.read_bytes() for p in d.glob('app.db*')}
+    r = run(d, 'passage_find.py', '--db', 'app.db', '--asin', ASIN)
+    check('the search reads the latest highlights from the log', r.returncode == 0 and len(get(d / 'extents.json')['rows']) == 2,
+          r.out)
+    check('the search never opens the original', len(before) == 2
+          and {p.name: p.read_bytes() for p in d.glob('app.db*')} == before,
+          list(d.glob('app.db*')))
+    put(d / 'scrape.json', {'highlights': [{'loc': n, 'text': t, 'truncated': False, 'hidden': False}
+                                           for n, t in enumerate((ONE, TWO), 1)]})
+    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db')
+    check('align_extents.py copies the log too', r.returncode == 0 and (d / 'aligned.json').exists(), r.out)
+    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'db/ksdk_annotation_v1.db')
+    check('naming the copy itself keeps it', r.returncode == 0, r.out)
+    # The same file without its log holds one highlight. An earlier log left beside the copy would bring back the second.
+    (d / 'app.db-wal').rename(d / 'db' / 'ksdk_annotation_v1.db-wal')
+    put(d / 'scrape.json', {'highlights': [{'loc': 1, 'text': ONE, 'truncated': False, 'hidden': False}]})
+    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db')
+    check('the log of an earlier copy is not read into a new one', r.returncode == 0 and 'highlights 1' in r.out, r.out)
+
+
+def test_close(d):
+    sys.path.insert(0, str(SCRIPTS))
+    from passage_find import close
+    for length, edge in (50, 3), (150, 3), (1000, 20):
+        got = [close(length, length + n) for n in (-edge - 1, -edge, edge, edge + 1)]
+        check(f'a length of {length} matches within {edge} characters and no more', got == [False, True, True, False], got)
 
 
 def invented(rng, letters):
@@ -220,8 +319,8 @@ def test_find(d):
     r, got = find({**others, ASIN: spread(lengths)})
     check('the search finds the book among larger ones', r.returncode == 0 and got and got['asin'] == ASIN
           and [tuple(x) for x in got['rows']] == spread(lengths), r.out)
-    check('the search copies the database and never opens the original', (d / 'db' / 'ksdk_annotation_v1.db').exists()
-          and 'Delete it' in r.out, r.out)
+    check('the search leaves no copy of the database, and names no other book', not (d / 'db').exists()
+          and 'OTHER' not in r.out, r.out)
     r, got = find(others)
     check('the search refuses where the book is missing', r.returncode == 1 and got is None and 'REFUSED' in r.out, r.out)
     best = max(int(line.split(':')[1].split()[0]) for line in r.out.splitlines() if 'match, best' in line)
@@ -230,11 +329,26 @@ def test_find(d):
     check('the same lengths in another order are refused', r.returncode == 1 and got is None, r.out)
     r, got = find({**others, ASIN: spread(lengths[:15] + [rng.randint(80, 900) for _ in range(25)])})
     check('a book that shares fewer than half the lengths is refused', r.returncode == 1 and got is None, r.out)
+    r, got = find({**others, ASIN: spread([round(n * 1.04) + 2 for n in lengths])})
+    check('lengths that are all 4% off are refused', r.returncode == 1 and got is None, r.out)
+    for right, want in (20, 0), (19, 1):
+        r, got = find({ASIN: spread(lengths[:right] + [5000] * 20)})
+        check(f'{right} of 40 lengths ' + ('are enough' if not want else 'are too few'), r.returncode == want, r.out)
     r, got = find({**others, ASIN: spread(lengths), 'B000TEST08': spread(lengths)})
     check('two datasets that both beat chance are refused', r.returncode == 1 and got is None and 'more than one' in r.out, r.out)
     put(d / 'passages.json', {'passages': [{'paras': [t]} for t in texts[:3]]})
     r, got = find({**others, ASIN: spread(lengths)})
-    check('three passages are too few to show a book', r.returncode == 1 and got is None, r.out)
+    check('three passages are too few to show a book, and the script says so', r.returncode == 1 and got is None
+          and 'too few passages' in r.out and '--asin' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [t]} for t in texts[:7]]})
+    r, got = find({ASIN: spread(lengths[:7])})
+    check('seven matching passages are too few as well', r.returncode == 1 and got is None and 'too few passages' in r.out, r.out)
+    find({**others, ASIN: spread(lengths)})
+    r = run(d, 'passage_find.py', '--db', 'app.db', '--asin', ASIN)
+    check('a known ASIN gives the positions with no search', r.returncode == 0
+          and [tuple(x) for x in get(d / 'extents.json')['rows']] == spread(lengths), r.out)
+    r = run(d, 'passage_find.py', '--db', 'app.db', '--asin', 'B000TEST99')
+    check('an ASIN that the database lacks is refused', r.returncode == 1 and '0 datasets' in r.out, r.out)
 
 
 def test_split_by_stored(d):
@@ -260,6 +374,10 @@ def test_split_by_stored(d):
     r = run(d, 'passage_split.py', 'stored')
     got = [s['paras'] for s in get(d / 'sections.json')['sections']] if r.returncode == 0 else None
     check('stored positions split highlights that touch', got == [[t] for t in texts], r.out)
+    moved = [rows[3][0], rows[3][1] + 8], [rows[4][0] + 8, rows[4][1]]
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [*rows[:3], *moved, *rows[5:]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a highlight far from its stored length is reported', 'characters from its stored length' in r.out, r.out)
     rows[4][0] += 2
     put(d / 'extents.json', {'asin': ASIN, 'rows': rows})
     r = run(d, 'passage_split.py', 'stored')
@@ -301,32 +419,46 @@ def test_pair(d):
     check('a new paragraph in the middle of a sentence is listed', lines.startswith('BREAK location 1'), r.out + lines)
     r, lines = pair(d, [[ONE.replace('mill', 'rnill')]], [row(1, ONE)])
     check('a misread letter is listed as LETTERS', lines.startswith('LETTERS location 1'), r.out + lines)
-    r, lines = pair(d, [['The rate is *r* × 10<sup>6</sup> at a cost of \\$5.']], [row(1, 'The rate is r × 106 at a cost of $5.')])
+    r, lines = pair(d, [['The rate is *r* × 10<sup>6</sup> at a cost of \\$5.']],
+                    [row(1, 'The rate is r × 106 at a cost of $5.')])
     check('Markdown and raised digits are not differences', r.returncode == 0 and not lines, r.out + lines)
     r, lines = pair(d, [[ONE + ' ' + TWO]], [row(1, ONE[:40] + '…', True)])
     check('a truncated row is compared as far as it goes', r.returncode == 0 and not lines and '1 truncated' in r.out,
           r.out + lines)
     r, lines = pair(d, [[ONE.replace('waits', 'wa1ts') + ' ' + TWO]], [row(1, ONE[:40] + '…', True)])
     check('a misread letter inside a truncated row is listed', 'LETTERS' in lines, r.out + lines)
+    cut = ONE[:40] + 'Q…'
+    r, lines = pair(d, [[ONE + ' ' + TWO]], [row(1, cut, True)])
+    check('so is one in its last letter', 'LETTERS' in lines, r.out + lines)
+    r, lines = pair(d, [[ONE, TWO]], [row(1, f'{ONE} Lost. {TWO}')])
+    check('a word missing at a paragraph break is listed', 'LETTERS' in lines and 'Lost' in lines, r.out + lines)
     r, lines = pair(d, [[ONE]], [row(1, ONE + '…', True)])
     check('a truncated row that the pages do not lengthen is reported', 'CHECK location 1' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [ONE + ' ' + FOUR]}]})
+    r = run(d, 'passage_pair.py', 'export.json')
+    check('a correction that is not split yet stops the pairing', r.returncode == 1 and 'changed after' in r.out, r.out)
     split(d, [[ONE], [THREE]], [row(1, ONE), row(2, THREE)])
     put(d / 'export.json', export([row(1, ONE), row(2, FOUR)]))
     r = run(d, 'passage_pair.py', 'export.json')
     check('a highlight that opens unlike its row stops the pairing', r.returncode == 1 and 'highlight 2' in r.out, r.out)
+    put(d / 'export.json', export([row(1, ONE), row(9, THREE)]))
+    r = run(d, 'passage_pair.py', 'export.json')
+    check('a location that changed after the split stops the pairing', r.returncode == 1 and 'highlight 2' in r.out, r.out)
     put(d / 'export.json', export([row(1, ONE)]))
     r = run(d, 'passage_pair.py', 'export.json')
     check('a different number of highlights stops the pairing', r.returncode == 1, r.out)
 
 
 def test_notes(d):
-    rows = [row('page 15', ONE[:30] + '…', True), row('page 15', TWO, note='Why there?', color='Blue'),
+    rows = [row('page 15', ONE[:30] + '…', True),
+            row('page 15', TWO, note='Why there?\n\n- first: buy\n- second: sell', color='Blue'),
             row('page 1,016', None, hidden=True)]
     pair(d, [[ONE + ' ' + TWO], [THREE, FOUR]], rows)
     out = d / 'notes.md'
     r = run(d, 'passage_notes.py', 'write', 'export.json', 'notes.md', '--year', '1901')
     text = out.read_text(encoding='utf-8') if out.exists() else ''
-    want = (f'### Page 15 · yellow · ↻ recovered\n\n> {ONE}\n\n### Page 15 · blue\n\n> {TWO}\n>\n> **Note:** Why there?\n\n'
+    want = (f'### Page 15 · yellow · ↻ recovered\n\n> {ONE}\n\n### Page 15 · blue\n\n> {TWO}\n>\n'
+            '> **Note:** Why there?\n>\n> - first: buy\n> - second: sell\n\n'
             f'### Page 1016 · yellow · ↻ recovered\n\n> {THREE}\n>\n> {FOUR}\n')
     check('the notes carry pages, colours, tags and notes', r.returncode == 0 and text.endswith(want), r.out + text)
     check('the notes say what the export cut and hid', 'cut off 1 ' in text and 'hid 1 entirely' in text and '1901' in text
@@ -334,22 +466,34 @@ def test_notes(d):
     r = run(d, 'passage_notes.py', 'write', 'export.json', 'notes.md')
     check('notes already there are not overwritten', r.returncode == 1 and out.read_text(encoding='utf-8') == text, r.out)
     for name, bad, say in [
-            ('a changed character', text.replace('the mill pond', 'the mill bond'), 'sections.json has'),
-            ('a changed mark', text.replace('once, and', 'once. and'), 'sections.json has'),
-            ('a paragraph joined to the next', text.replace(f'{THREE}\n>\n> ', f'{THREE} '), 'sections.json has'),
+            ('a changed character', text.replace('the mill pond', 'the mill bond'), 'sections.json and'),
+            ('a changed mark', text.replace('once, and', 'once. and'), 'sections.json and'),
+            ('a paragraph joined to the next', text.replace(f'{THREE}\n>\n> ', f'{THREE} '), 'sections.json and'),
             ('a missing tag', text.replace(' · ↻ recovered', '', 1), 'the heading is'),
             ('a wrong colour', text.replace('· blue', '· pink'), 'the heading is'),
             ('a missing section', text.split('### Page 1016')[0].rstrip() + '\n', '2 sections in the notes'),
-            ('a missing note', text.replace('>\n> **Note:** Why there?\n', ''), 'the note is'),
-            ('a line outside the quotation', text.replace('> **Note:**', '**Note:**'), 'outside the quotation'),
+            ('a missing line of a note', text.replace('> - first: buy\n', ''), 'the export give'),
+            ('a changed note', text.replace('Why there?', 'Why here?'), 'the export give'),
+            ('no newline at the end', text.rstrip('\n'), 'one newline'),
+            ('a line outside the quotation', text.replace(f'> {TWO}', f'Mine.\n\n> {TWO}'), 'the export give'),
             ('an image that is not there', text.rstrip() + '\n>\n> ![a boat](images/boat.png)\n', 'no image at'),
             ('a second newline at the end', text + '\n', 'one newline')]:
         put(out, bad)
         r = run(d, 'passage_notes.py', 'check', 'export.json', 'notes.md')
         check(f'the check fails on {name}', r.returncode == 1 and say in r.out and bad != text, r.out)
     put(out, text)
+    held = get(d / 'sections.json')
+    put(d / 'sections.json', {**held, 'sections': held['sections'][:-1]})
+    r = run(d, 'passage_notes.py', 'check', 'export.json', 'notes.md')
+    check('the check fails on a sections.json that lacks the last one', r.returncode == 1
+          and '2 in sections.json' in r.out, r.out)
+    put(d / 'sections.json', held)
     r = run(d, 'passage_notes.py', 'check', 'export.json', 'notes.md')
     check('the check passes on the notes as written', r.returncode == 0 and '3 sections match' in r.out, r.out)
+    remark = '**Note:** ' + TWO
+    pair(d, [[ONE, remark]], [row(1, ONE + ' Note: ' + TWO)])
+    r = run(d, 'passage_notes.py', 'write', 'export.json', 'remark.md')
+    check('a highlight that ends with a paragraph headed Note is not taken for the user\'s', r.returncode == 0, r.out)
     split(d, [[ONE]], [row(1, ONE)])
     r = run(d, 'passage_notes.py', 'write', 'export.json', 'more.md')
     check('unpaired highlights are not written', r.returncode == 1 and not (d / 'more.md').exists()
@@ -363,16 +507,20 @@ def test_notes(d):
 def test_outside_git(d):
     put(d / 'passages.json', {'passages': [{'paras': [ONE]}]})
     put(d / 'export.json', export([row(1, ONE)]))
+    put(d / 'scrape.json', {'highlights': [{'loc': 1, 'text': ONE, 'truncated': False, 'hidden': False}]})
+    database(d / 'app.db', {ASIN: spread([len(ONE)])})
     subprocess.run(['git', 'init', '-q', str(d)], check=True)
     for script, *args in [('passages.py', 'export.json'), ('passage_find.py',), ('passage_split.py', 'export', 'export.json'),
+                          ('align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db'),
                           ('passage_split.py', 'stored'), ('passage_pair.py', 'export.json'),
                           ('passage_notes.py', 'write', 'export.json', 'notes.md')]:
         r = run(d, script, *args)
         check(f"{script} {' '.join(args[:1])} refuses to run inside a repository",
-              r.returncode == 1 and 'inside a git repository' in r.out, r.out)
+              r.returncode == 1 and 'inside a git repository' in r.out and not (d / 'db').exists(), r.out)
 
 
-for test in (test_export_form, test_split_by_export, test_lists_and_figures, test_hidden_rows, test_find, test_split_by_stored, test_pair, test_notes,
+for test in (test_export_form, test_split_by_export, test_cuts, test_equations, test_lists_and_figures, test_hidden_rows,
+             test_database_copy, test_close, test_find, test_split_by_stored, test_pair, test_notes,
              test_outside_git):
     with tempfile.TemporaryDirectory() as folder:
         test(pathlib.Path(folder))

@@ -27,7 +27,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from passages import differences, letters, load_export, outside_git, read_json, uncut, words, write_text  # noqa: E402
+from passages import differences, letters, load_export, load_sections, outside_git, uncut, words, write_text  # noqa: E402
 
 
 def longer(paras, row):
@@ -50,7 +50,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     outside_git('.')
-    held = read_json('sections.json', 'run passage_split.py first')
+    held = load_sections()
     rows = load_export(sys.argv[1])[1]
     sections = held['sections']
     if len(sections) != len(rows):

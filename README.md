@@ -82,6 +82,8 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    (`127.0.0.1:8931`) that the reader page POSTs captures to.
 6. **For the screenshot route only:** your own screenshots of every highlighted page in the app's dark theme,
    numpy, scipy and Pillow for python3, node with KaTeX, and fissix where the book's code is Python 2.
+7. **For the export route only:** page captures that show every highlight, and an export of the book's notebook
+   page as JSON. Its scripts need only python3, and it uses neither Chrome nor the reader.
 
 #### What it does, briefly
 
@@ -94,7 +96,9 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
 4. Starting from page screenshots instead, cuts the highlighted parts into strips and has agents transcribe
    them, so those images reach the model provider. It checks the exported words, the display equations and the
    code against other sources. The skill names what has no second source, which nobody but a reader can check.
-5. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
+5. Starting from page captures and a supplied export instead, splits highlights that touch by where each export
+   row starts, and lists every character on which the two disagree, to be settled on the page.
+6. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 
 ### ask-board

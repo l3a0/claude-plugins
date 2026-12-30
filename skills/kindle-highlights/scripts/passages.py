@@ -7,8 +7,7 @@ the form extract_highlights.js gives, so that align_extents.py can read it:
 
     python3 passages.py export.json   # -> pages/<asin>_highlights.json
 
-export.json is the user's copy of the notebook page. SKILL.md, under "When the notebook export comes from the user", gives
-its fields. A list of rows on its own is read too, and so is a scrape by extract_highlights.js.
+export.json is the user's copy of the notebook page. SKILL.md, under "Export route", gives its fields. A list of rows on its own is read too, and so is a scrape by extract_highlights.js.
 
 passages.json is what the session writes from the page captures:
 
@@ -17,10 +16,12 @@ passages.json is what the session writes from the page captures:
 A PASSAGE is one unbroken stretch of highlight colour, in book order. It may hold several highlights that touch. Each
 paragraph is Markdown as the finished notes should show it, so a literal * or $ in the book has a backslash before it. A list
 item starts with its marker, `- ` or `1. `, which the colour and the export usually leave out. A figure is an image link such
-as `![A boat](images/boat.png)`. Neither counts as highlighted text. Any other key of a passage, such as the screen it is on,
-is left alone.
+as `![A boat](images/boat.png)`, and a display equation is a paragraph of its own such as `$$x + 1$$`. None of the three counts
+as highlighted text, because the export and the database leave them out. Any other key of a passage, such as the screen it is
+on, is left alone.
 """
 import difflib
+import hashlib
 import json
 import os
 import re
@@ -36,9 +37,9 @@ if sys.stdout:  # it is None where a caller closed it
 
 PLACE = re.compile(r'(?:(page|location)\s+)?([\d,]+|[ivxlcdm]+)', re.I)
 MARKUP = re.compile(r'\\([^\w\s])|\*|</?su[bp]>')
-IMAGE = re.compile(r'!\[[^]]*\]\([^)]*\)')
+UNREAD = re.compile(r'!\[[^]]*\]\([^)]*\)|(?<!\\)\$\$.+?(?<!\\)\$\$', re.S)  # images and display equations
 LIST = re.compile(r'\s*(?:[-•]|\d{1,3}[.)])\s+')
-COMMAND = re.compile(IMAGE.pattern + r'|\\[A-Za-z]+|</?su[bp]>')
+COMMAND = re.compile(UNREAD.pattern + r'|\\[A-Za-z]+|</?su[bp]>', re.S)
 RAISED = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉', '01234567890123456789')
 
 
@@ -50,6 +51,19 @@ def read_json(path, made_by):
             return json.load(f)
         except ValueError as e:
             sys.exit(f'{path} is not JSON: {e}')
+
+
+def digest(path='passages.json'):
+    """Return a digest of the passages, by which later steps see that a correction has not been split yet."""
+    with open(path, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def load_sections():
+    held = read_json('sections.json', 'run passage_split.py first')
+    if not os.path.exists('passages.json') or held.get('passages') != digest():
+        sys.exit('passages.json changed after sections.json was made: run passage_split.py and passage_pair.py again')
+    return held
 
 
 def load_passages(path='passages.json'):
@@ -74,6 +88,8 @@ def load_export(path):
         sys.exit(f'{path} holds no list of highlights')
     top = data if isinstance(data, dict) else {}
     book = {k: (top.get('book') or top).get(k) for k in ('asin', 'title', 'author')}
+    if book['asin'] and not re.fullmatch(r'[A-Z0-9]{10}', str(book['asin'])):
+        sys.exit(f"{path} gives {book['asin']!r} as the ASIN, which is ten capital letters and digits")
     rows = []
     for n, r in enumerate(raw, 1):
         if not isinstance(r, dict):
@@ -81,6 +97,8 @@ def load_export(path):
         for flag in ('truncated', 'hidden'):  # read as false, a missing flag would pass a cut highlight off as whole
             if not isinstance(r.get(flag), bool):
                 sys.exit(f'{path}: row {n} needs "{flag}" as true or false')
+        if not isinstance(r.get('color'), str) or not r['color'].strip():
+            sys.exit(f'{path}: row {n} needs "color"')
         place = PLACE.fullmatch(str(r.get('location', r.get('loc'))).strip())
         if not place:
             sys.exit(f"{path}: row {n} has location {r.get('location', r.get('loc'))!r}, which is not a number such as "
@@ -93,7 +111,7 @@ def load_export(path):
         if not r['hidden'] and not r['truncated'] and text.rstrip().endswith('…'):
             print(f'CHECK row {n} ends with … and is not marked truncated. If the page cuts it there, mark it.')
         rows.append({'unit': 'Page' if (place[1] or '').lower() == 'page' else 'Location', 'loc': place[2].replace(',', ''),
-                     'color': (r.get('color') or 'yellow').lower(), 'text': text or None, 'note': r.get('note') or '',
+                     'color': r['color'].strip().lower(), 'text': text or None, 'note': r.get('note') or '',
                      'truncated': r['truncated'], 'hidden': r['hidden']})
     last = 0
     for n, r in enumerate(rows, 1):
@@ -101,16 +119,17 @@ def load_export(path):
             if int(r['loc']) < last:
                 sys.exit(f"{path}: row {n} is at {r['loc']}, before the row above it at {last}. Put the rows in book order.")
             last = int(r['loc'])
-    said = (top.get('header_count') or {}).get('highlights')
-    if said is not None and said != len(rows):
-        print(f'CHECK the page header says {said} highlights and the export has {len(rows)}. The header can be wrong, and so '
-              'can the export, so compare both with the page.')
+    for what, got in ('highlights', len(rows)), ('notes', sum(bool(r['note'].strip()) for r in rows)):
+        said = (top.get('header_count') or {}).get(what)
+        if said is not None and said != got:
+            print(f'CHECK the page header says {said} {what} and the export has {got}. Ask the user to compare both with the '
+                  'page.')
     return book, rows
 
 
 def plain(text):
     """Return a paragraph's text without its Markdown, with raised and lowered digits as the notebook prints them."""
-    return MARKUP.sub(lambda m: m[1] or '', IMAGE.sub('', text)).translate(RAISED)
+    return MARKUP.sub(lambda m: m[1] or '', UNREAD.sub('', text)).translate(RAISED)
 
 
 def words(text):
@@ -178,7 +197,7 @@ def main():
         sys.exit(__doc__)
     outside_git('.')
     book, rows = load_export(sys.argv[1])
-    if not re.fullmatch(r'[A-Z0-9]{10}', book['asin'] or ''):
+    if not book['asin']:
         sys.exit(f"{sys.argv[1]} names no ASIN, which the output's name and align_extents.py need")
     if any(r['unit'] == 'Page' or not r['loc'].isdigit() for r in rows):
         sys.exit('this book shows page numbers, and align_extents.py and build_notes.py need locations. Use passage_split.py '
@@ -189,7 +208,7 @@ def main():
     os.makedirs('pages', exist_ok=True)
     held = [{**{k: v for k, v in r.items() if k != 'unit'}, 'loc': int(r['loc'])} for r in rows]
     write_text(out, json.dumps({'book': book, 'count': len(held), 'highlights': held}, ensure_ascii=False, indent=1) + '\n')
-    print(f"wrote {out}: {len(rows)} highlights, {sum(r['truncated'] for r in rows)} truncated, "
+    print(f"wrote {out}: {len(rows)} highlights, {sum(r['truncated'] and not r['hidden'] for r in rows)} truncated, "
           f"{sum(r['hidden'] for r in rows)} hidden")
 
 

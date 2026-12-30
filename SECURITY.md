@@ -48,9 +48,13 @@ exact access). Reports of particular interest:
   themselves, though one starts Chrome to draw the formulas. They refuse to
   cut pages or write notes inside a git repository. The export route's
   scripts read page text and a notebook export the user supplies, and refuse
-  to run inside a git repository. One of them copies the Kindle app's
-  annotation database, which covers every book on the account, into the run
-  directory, and reads only highlight positions from it. In scope is
+  to run inside a git repository. That route shows the model the page
+  captures and excerpts of the highlights. Two scripts copy the Kindle app's
+  annotation database, which covers every book on the account.
+  `align_extents.py` leaves its copy in the run directory for the user to
+  delete, and refuses to make it inside a git repository. `passage_find.py`
+  removes its copy, reads each book's store id and highlight positions from
+  it, and prints no id but the one it accepts. In scope is
   any path where a page's text steers an agent, or where the route sends
   pages or text anywhere else.
 - Path injection or command injection via scraped page content or filenames.
