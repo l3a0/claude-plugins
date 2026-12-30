@@ -185,6 +185,7 @@ def test_cuts(d):
                                 ('a price with a price after it', 'He sold it at “$5.”', '“$6 is the price.”'),
                                 ('a dollar sign before a price', 'He drew a $-sign.', '“$5 is the price.”'),
                                 ('a dollar sign in words', 'The $-sign and', 'the US$ rose.'),
+                                ('a dollar sign at the end of a sentence', 'He drew a $-sign.', 'US$ prices rose.'),
                                 ('a price in quotation marks', '“It cost $5.”', 'US$ prices rose.'),
                                 ('a price with a footnote', 'It cost $5.<sup>3</sup>', 'US$ prices rose.'),
                                 ('a price at the end of a sentence', 'It cost $5.', 'US$ prices rose.'),
@@ -196,6 +197,11 @@ def test_cuts(d):
     beta = f'{ONE[:-1]} by $\\beta$'
     r, got = split(d, [[f'{beta} {TWO}']], [row(1, ONE[:-1] + ' by'), row(2, TWO)])
     check('a formula in the middle of a sentence stays with it', got == [[beta], [TWO]] and 'formula or an equation between them' in r.out, r.out)
+    load = 'The load is $x$.'
+    for rows, doubt in ([row(1, 'The load is x.'), row(2, ONE)], False), ([row(1, 'The load…', True), row(2, ONE)], True):
+        r, got = split(d, [[f'{load} {ONE}']], rows)
+        check(f'a formula with letters at a seam is {"" if doubt else "not "}reported after a {"cut" if doubt else "whole"} row',
+              got == [[load], [ONE]] and ('between them' in r.out) == doubt, r.out)
     item = '- $\\beta$ is the share.'
     r, got = split(d, [[ONE, item]], [row(1, ONE), row(2, 'is the share.')])
     check('a list item that opens with a formula is not cut', got == [[ONE], [item]], r.out)
@@ -244,7 +250,29 @@ def test_cuts(d):
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [500, 500], [900, 899 + len(TWO)]]})
     r = run(d, 'passage_split.py', 'stored')
     check('a figure with a stored position of its own is a highlight of its own',
-          [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE], ['![A boat](images/boat.png)'], [TWO]], r.out)
+          [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE], ['![A boat](images/boat.png)'], [TWO]]
+          and 'CHECK passage 2 has no letters' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [ONE, f'- {TWO}']}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [len(ONE) + 1, len(ONE + TWO)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a list item that starts a highlight is no doubt', r.returncode == 0 and 'CHECK' not in r.out, r.out)
+    text = 'He waits in a heron house.'
+    for page, name in (text, ''), ('q' + text, 'one with a stray letter'):
+        put(d / 'passages.json', {'passages': [{'paras': [page]}]})
+        put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 12], [13, len(text)]]})
+        r = run(d, 'passage_split.py', 'stored')
+        check(f'{name or "a passage as long as its stored text"} is {"" if name else "not "}reported',
+              ('from its stored length, so' in r.out) == bool(name), r.out)
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 16], [17, len(text)]]})
+    put(d / 'passages.json', {'passages': [{'paras': [text]}]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a start two characters off is reported', "'heron house.', 2 characters before" in r.out, r.out)
+    lines = ['He rows.', 'He rests.', 'So it is', TWO]
+    put(d / 'passages.json', {'passages': [{'paras': lines}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 25], [26, 25 + len(TWO)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a start of a paragraph after a short word is no doubt', get(d / 'sections.json')['sections'][1]['paras'] == [TWO]
+          and 'CHECK' not in r.out, r.out)
     lines = ['He rows.', 'He rests.', 'They agreed on a rule they broke.']
     put(d / 'passages.json', {'passages': [{'paras': lines}]})
     for breaks in 0, 2:  # whether the database counts the breaks or not
@@ -408,53 +436,50 @@ def test_database_copy(d):
                                            for n, t in enumerate((ONE, TWO), 1)]})
     r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db')
     check('align_extents.py copies the log too', r.returncode == 0 and (d / 'aligned.json').exists(), r.out)
-    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'db/ksdk_annotation_v1.db')
-    check('naming the copy itself keeps it', r.returncode == 0, r.out)
-    # The same file without its log holds one highlight. An earlier log left beside the copy would bring back the second.
-    (d / 'app.db-wal').rename(d / 'db' / 'ksdk_annotation_v1.db-wal')
+    check('align_extents.py leaves the original alone too, and no copy', not (d / 'db').exists()
+          and {p.name: p.read_bytes() for p in d.glob('app.db*')} == before, list(d.iterdir()))
     put(d / 'scrape.json', {'highlights': [{'loc': 1, 'text': ONE, 'truncated': False, 'hidden': False}]})
     database(d / 'plain.db', {ASIN: spread([len(ONE)])})
-    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db')
-    check('the log of an earlier copy is not read into a new one', r.returncode == 0 and 'highlights 1' in r.out, r.out)
 
     (d / 'tmp').mkdir()
-    stopped = ("import os, runpy, signal, sqlite3, sys\n"
-               "sys.argv, real = sys.argv[1:], sqlite3.connect\n"
-               "name, ignore = getattr(signal, sys.argv.pop(1)), sys.argv.pop(1) == 'ignored'\n"
-               "if ignore: signal.signal(name, signal.SIG_IGN)\n"
+    tmp, aligned = d / 'tmp', ['align_extents.py', ASIN, '--highlights', 'scrape.json']
+    stopped = ("import os, runpy, shutil, signal, sqlite3, sys\n"
+               "sys.argv, real, remove = sys.argv[1:], sqlite3.connect, shutil.rmtree\n"
+               "name, how = getattr(signal, sys.argv.pop(1)), sys.argv.pop(1)\n"
+               # each signal starts from a known state, because a suite run in the background inherits an ignored SIGINT
+               "signal.signal(name, signal.SIG_IGN if how == 'ignored' else\n"
+               "              signal.default_int_handler if name == signal.SIGINT else signal.SIG_DFL)\n"
+               "if how == 'twice': signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
                "def connect(path):\n"
                "    print('copied', os.path.exists(path), flush=True)\n"
                "    os.kill(os.getpid(), name)\n"
                "    return real(path)\n"
+               "def twice(*a, **k):\n"
+               "    os.kill(os.getpid(), signal.SIGHUP)\n"
+               "    return remove(*a, **k)\n"
                "sqlite3.connect = connect\n"
+               "if how == 'twice': shutil.rmtree = twice\n"
                "runpy.run_path(sys.argv[0], run_name='__main__')")
-    for name, how in ('SIGTERM', 'sent'), ('SIGHUP', 'sent'), ('SIGHUP', 'ignored'):
-        r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / 'passage_find.py'), name, how, '--db', 'plain.db',
-                            '--asin', ASIN], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
-                           env={**os.environ, 'TMPDIR': str(d / 'tmp')})
-        check(f'a search with {name} {how} leaves no copy', 'copied True' in r.stdout and not list((d / 'tmp').iterdir()), r.stdout)
-        check(f'it {"runs on, as under nohup" if how == "ignored" else "stops"}', ('wrote extents.json' in r.stdout)
-              == (how == 'ignored'), r.stdout)
-    aligned = 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db'
-    for script in ('passage_find.py', '--asin', ASIN, '--db'), aligned:  # db/ holds an earlier copy here
-        r = run(d, *script, 'amzn1.account.X/none.db')
+    for script, wrote in (['passage_find.py', '--asin', ASIN], 'wrote extents.json'), (aligned, 'aligned.json'):
+        for name, how in ('SIGTERM', 'once'), ('SIGHUP', 'once'), ('SIGTERM', 'twice'), ('SIGINT', 'once'), ('SIGHUP', 'ignored'):
+            r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / script[0]), name, how, *script[1:], '--db', 'plain.db'],
+                               cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
+                               env={**os.environ, 'TMPDIR': str(tmp)})
+            check(f'{script[0]} leaves no copy with {name} {how}', 'copied True' in r.stdout and not list(tmp.iterdir()), r.stdout)
+            check(f'and it {"runs on, as under nohup" if how == "ignored" else "stops"}', (wrote in r.stdout) == (how == 'ignored'),
+                  r.stdout)
+        r = run(d, *script, '--db', 'amzn1.account.X/none.db', TMPDIR=str(tmp))
         check(f'{script[0]} refuses a database it cannot read without its path', r.returncode == 1 and 'cannot copy' in r.out
               and 'amzn1' not in r.out, r.out)
-    (d / 'half.db').write_bytes((d / 'plain.db').read_bytes())
-    (d / 'half.db-wal').mkdir()
-    r = run(d, *aligned, 'half.db')
-    check('a copy that fails part way is removed', r.returncode == 1 and 'cannot copy' in r.out and not list((d / 'db').iterdir()),
-          r.out)
-    (d / 'db' / 'ksdk_annotation_v1.db').symlink_to(d / 'elsewhere.db')
-    r = run(d, *aligned, 'plain.db')
-    copy = d / 'db' / 'ksdk_annotation_v1.db'
-    check('a link in the place of the copy is replaced, not followed', r.returncode == 0 and not (d / 'elsewhere.db').exists()
-          and not copy.is_symlink(), r.out)
-    copy.unlink()
-    copy.symlink_to(d / 'plain.db')
-    r = run(d, *aligned, 'plain.db')
-    check('a link to the original is no copy of it', r.returncode == 0 and not copy.is_symlink() and (d / 'plain.db').exists(), r.out)
-
+        (d / 'half.db').write_bytes((d / 'plain.db').read_bytes())
+        (d / 'half.db-wal').mkdir(exist_ok=True)
+        r = run(d, *script, '--db', 'half.db', TMPDIR=str(tmp))
+        check(f'{script[0]} leaves nothing of a copy that fails part way', r.returncode == 1 and 'cannot copy' in r.out
+              and not list(tmp.iterdir()), r.out)
+        subprocess.run(['git', 'init', '-q', str(d / 'repo')], check=True)
+        r = run(d, *script, '--db', 'plain.db', TMPDIR=str(d / 'repo'))
+        check(f'{script[0]} makes no copy where the temporary folder is in a repository', r.returncode == 1
+              and 'inside a git repository' in r.out and [p.name for p in (d / 'repo').iterdir()] == ['.git'], r.out)
 
 def test_close(d):
     sys.path.insert(0, str(SCRIPTS))
@@ -709,12 +734,6 @@ def test_outside_git(d):
     put(d / 'export.json', export([row(1, ONE)]))
     put(d / 'scrape.json', {'highlights': [{'loc': 1, 'text': ONE, 'truncated': False, 'hidden': False}]})
     database(d / 'app.db', {ASIN: spread([len(ONE)])})
-    subprocess.run(['git', 'init', '-q', str(d / 'repo')], check=True)
-    (d / 'db').symlink_to(d / 'repo')
-    r = run(d, 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db')
-    check('a db/ that links into a repository gets no copy', r.returncode == 1 and 'inside a git repository' in r.out
-          and [p.name for p in (d / 'repo').iterdir()] == ['.git'], r.out)
-    (d / 'db').unlink()
     subprocess.run(['git', 'init', '-q', str(d)], check=True)
     for script, *args in [('passages.py', 'export.json'), ('passage_find.py',), ('passage_split.py', 'export', 'export.json'),
                           ('align_extents.py', ASIN, '--highlights', 'scrape.json', '--db', 'app.db'),
@@ -722,7 +741,7 @@ def test_outside_git(d):
                           ('passage_notes.py', 'write', 'export.json', 'notes.md')]:
         r = run(d, script, *args)
         check(f"{script} {' '.join(args[:1])} refuses to run inside a repository",
-              r.returncode == 1 and 'inside a git repository' in r.out and not (d / 'db').exists(), r.out)
+              r.returncode == 1 and 'inside a git repository' in r.out, r.out)
 
 
 for test in (test_export_form, test_split_by_export, test_cuts, test_equations, test_lists_and_figures,

@@ -17,7 +17,8 @@ stored cuts each passage at the stored lengths, moved to the nearest start of a 
 
 Every highlighted character goes to one highlight, and the script compares the two before it writes. It exits 1 and writes
 nothing where one is lost, where a row is not found, or where a passage has no row. A passage with no letters, such as a figure,
-goes with the highlight before it, unless it has a stored position of its own. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
+goes with the highlight before it, or stays a highlight of its own where the database has as many
+stretches as there are passages. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
 row look alike there. Read each CHECK line against the page capture. sections.json holds one entry per
 highlight, and passage_pair.py compares it with the export.
 """
@@ -34,9 +35,9 @@ from passages import (LIST, digest, letters, load_export, load_passages, outside
                       write_text, UNREAD)
 
 # A tag, a formula, a figure or an equation is never cut inside. A dollar sign before a digit is a price. Neither is text between
-# two of them a formula with two words in a row, or with a space just inside either one. So `$2x$` and `$\text{two words}$` are
+# two of them a formula where a sentence ends or two words stand in a row, or with a space just inside either one. So `$2x$` and `$\text{two words}$` are
 # not seen as formulas.
-FORMULA = r'(?<![\\$])\$(?![\s$\d])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,})[^$])*?(?<![\\\s])\$(?![$\d])'
+FORMULA = r'(?<![\\$])\$(?![\s$\d])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,}|[.?!]\s)[^$])*?(?<![\\\s])\$(?![$\d])'
 SPAN = re.compile(r'<(su[bp])>.*?</\1>|' + FORMULA + '|' + UNREAD.pattern, re.S)
 OPENING = '“‘"\'([{*$\\¿¡'  # what may stand before the first letter of a highlight, and belongs to it
 WINDOW = 24  # letters in a row that must match exactly to suggest a place for text with a misread letter
@@ -279,7 +280,8 @@ def by_stored(passages, stored):
     for k, (length, (s, e)) in enumerate(zip(lengths, groups), 1):
         if not close(length, e - s + 1):
             sys.exit(f'passage {passages[k - 1]["at"]} is {length} characters and the stored one is {e - s + 1}: {passages[k - 1]["paras"][0][:60]!r}'
-                     '\nA passage before it may be missing, or cut in two.')
+                     '\nA passage before it may be missing, or cut in two. A figure or a line of symbols among them can throw the count off '
+                     'too.')
     if len(groups) != len(passages):
         sys.exit(f'{len(passages)} passages and {len(groups)} stored stretches: one side lacks the last ones')
     sections, stored = [], sorted(stored)
@@ -288,12 +290,17 @@ def by_stored(passages, stored):
         while n < len(stored) and stored[n][0] <= e:
             rows.append(stored[n])
             n += 1
+        over = lengths[k - 1] - (e - s + 1)
+        if len(rows) > 1 and not 1 - len(p['paras']) <= over <= 0:  # the database may count one for each paragraph break
+            print(f'CHECK passage {p["at"]} is {over:+d} characters from its stored length, so where it is cut may be a word off: '
+                  f'{p["paras"][0][:60]!r}')
         cuts = [(0, 0)]
         for a, _ in rows[1:]:
             cut, word, off, near = nearest(p['paras'], a - s, cuts[-1])
             if cut is None:
                 sys.exit(f'passage {p["at"]} holds {len(rows)} stored highlights, and it has no start of a word for each one')
             cuts.append(cut)
+            near = 1 if not cut[1] else near  # the start of a paragraph is no doubt
             if not -1 <= off <= 0 or cut != word or near > 1:
                 print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, {abs(off)} characters '
                       f'{"after" if off > 0 else "before"} its stored position' + (
@@ -369,16 +376,20 @@ def main():
         outside_git('.')
         rows = load_export(sys.argv[2])[1]
         passages = attach(load_passages())
-        sections = by_export(passages, rows)
+        sections, whole = by_export(passages, rows), [not r['truncated'] and not r['hidden'] for r in rows]
     elif sys.argv[1:] == ['stored']:
         outside_git('.')
         got = read_json('extents.json', 'run passage_find.py first')
         rows, passages = [tuple(r) for r in got['rows']], load_passages()
-        if len(joined(rows)) == len(passages):  # a figure highlighted on its own has a stored position of its own
+        if len(joined(rows)) == len(passages):  # every figure on its own has a stored position too
             passages = [{'paras': p['paras'], 'at': n} for n, p in enumerate(passages, 1)]
+            for p in passages:
+                if not any(letters(words(t))[0] for t in p['paras']):
+                    print(f'CHECK passage {p["at"]} has no letters, and is taken as a highlight of its own. Check that none is '
+                          f'missing beside it: {p["paras"][0][:60]!r}')
         else:
             passages = attach(passages)
-        sections = by_stored(passages, rows)
+        sections, whole = by_stored(passages, rows), [False] * len(rows)
     else:
         sys.exit(__doc__)
     if joint(t for s in sections for t in s['paras']) != joint(t for p in passages for t in p['paras']) or not all(
@@ -386,7 +397,9 @@ def main():
         sys.exit('the split would lose or repeat highlighted text, or leave a highlight empty, so it writes nothing. This is a '
                  'fault in the script.')
     for n, s in enumerate(sections, 1):
-        if s['end'] == 'next' and re.search(f'(?:{UNREAD.pattern}|{FORMULA})[^\\w\\s]*\\s*$', s['paras'][-1], re.S):
+        last = re.search(f'(?:{UNREAD.pattern}|{FORMULA})[^\\w\\s]*\\s*$', s['paras'][-1], re.S)
+        # passage_pair.py compares the letters of a formula with a whole row, so only the others leave one in doubt
+        if s['end'] == 'next' and last and not (whole[n - 1] and letters(words(last[0]))[0]):
             print(f'CHECK highlight {n} touches the next one with a figure, a formula or an equation between them. See which one '
                   'holds it.')
         for t in s['paras']:

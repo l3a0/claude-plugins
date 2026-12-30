@@ -32,14 +32,11 @@ import argparse
 import json
 import os
 import random
-import signal
-import sqlite3
 import statistics
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from align_extents import copy_db, find_db  # noqa: E402
+from align_extents import find_db, open_copy  # noqa: E402
 from passages import letters, load_passages, outside_git, words, write_text  # noqa: E402
 
 SHUFFLES, BAR = 200, 8
@@ -89,24 +86,17 @@ def main():
     ap.add_argument('--asin')
     o = ap.parse_args()
     outside_git('.')
-    # A passage with no letters, such as a figure, is in no database, and passage_split.py joins it to a neighbour.
+    # A passage with no letters, such as a figure, has no length to compare.
     lengths = [] if o.asin else [sum(len(words(t)) for t in p['paras']) for p in load_passages()
                                  if any(letters(words(t))[0] for t in p['paras'])]
     found = {}
-    for name in 'SIGTERM', 'SIGHUP':  # so that a stopped run removes its copy too
-        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) != signal.SIG_IGN:  # nohup ignores one
-            signal.signal(getattr(signal, name), lambda *_: sys.exit('stopped'))
-    with tempfile.TemporaryDirectory() as folder:
-        db = sqlite3.connect(copy_db(o.db or find_db(), folder))
-        try:
-            for name, s, e in db.execute(
-                    "select dataset_id, json_extract(serialized_payload, '$.start_position.shortPosition'), "
-                    "json_extract(serialized_payload, '$.end_position.shortPosition') from server_view "
-                    "where json_extract(serialized_payload, '$.type') = 'HIGHLIGHT'"):
-                if s is not None and e is not None:
-                    found.setdefault(name, set()).add((int(s), int(e)))
-        finally:
-            db.close()
+    with open_copy(o.db or find_db()) as db:
+        for name, s, e in db.execute(
+                "select dataset_id, json_extract(serialized_payload, '$.start_position.shortPosition'), "
+                "json_extract(serialized_payload, '$.end_position.shortPosition') from server_view "
+                "where json_extract(serialized_payload, '$.type') = 'HIGHLIGHT'"):
+            if s is not None and e is not None:
+                found.setdefault(name, set()).add((int(s), int(e)))
     if o.asin:
         names = [n for n in found if n[:10] == o.asin]
         if len(names) != 1:

@@ -261,13 +261,13 @@ where it landed), then
 python3 "$SKILL/scripts/align_extents.py" <ASIN>
 ```
 
-copies the database aside, runs items 2 and 3 of the list above, and writes `aligned.json`. Each highlight
+reads a temporary copy of the database, runs items 2 and 3 of the list above, and writes `aligned.json`. Each highlight
 there carries `start`, `end` and `extent`. An **extent** is the highlight's length in characters, `end − start + 1`.
 The script then prints the checks. The **residual** is the extent minus the length of the text you have, so a
 residual of 0 means the two agree exactly. Expect 0 and −1 to dominate on the fully exported rows. It also prints
 the truncated and hidden counts, where the hidden run starts, and the blocked highlights clustered by position gap
 with the sweep span each cluster needs. A count mismatch means the app has not synced yet or the scrape missed a page.
-Delete the `db/` copy when the run is done. It holds every book's highlights for the account, not just this one.
+The copy is temporary, and the script removes it.
 
 ## Step 5 — recover blocked highlights from the Cloud Reader
 
@@ -793,7 +793,7 @@ A list's bullets and numbers stand outside the highlight, so no strip shows them
 
 `write` gives each highlight the same heading as the other routes, copies the figures into `images/` beside the notes, in the book's run directory, and checks the finished file: one section per highlight, no broken or unused image link, every fence and formula closed, and no HTML tag, outside image or link definition. A page has no reason to hold one of those, so compare a line it names with its strip, and correct it in the batch file. A line that is right as printed, such as a reference `[1]: Smith`, takes a backslash before its colon. The lint runs with three rules off: each paragraph is one line, a book repeats its headings, and a highlight can open at any heading level.
 
-Of Step 6 below, these items apply to this route: the count of `### Location` sections, which `write` checks, the `db/` copy to delete, the Chrome settings to restore, the receiver to stop and the notebook tab to close. After an edit to the finished notes by hand, run `shot_notes.py check <slug>-highlights.md`, and then compile the formulas again. It refuses notes that lack a later correction to a batch file, `marks.json`, `starts.json` or `aligned.json`, and an older file while the one `write` made last is still there. The build counts, the seam check and `qa_words.py` read files that only the other routes write.
+Of Step 6 below, these items apply to this route: the count of `### Location` sections, which `write` checks, the Chrome settings to restore, the receiver to stop and the notebook tab to close. After an edit to the finished notes by hand, run `shot_notes.py check <slug>-highlights.md`, and then compile the formulas again. It refuses notes that lack a later correction to a batch file, `marks.json`, `starts.json` or `aligned.json`, and an older file while the one `write` made last is still there. The build counts, the seam check and `qa_words.py` read files that only the other routes write.
 
 ## Export route: page captures matched with an export the user supplies
 
@@ -889,7 +889,7 @@ python3 "$SKILL/scripts/passage_notes.py" write export.json <slug>-highlights.md
 
 This writes the same headings as the other routes, or `### Page 15 · yellow` in a book with page numbers. It then reads the file back and fails where a section, tag, note, image or character differs from `sections.json`, or where a truncated highlight ends where its export does. After any later edit, run it with `check` in place of `write`. Put a figure's image in `images/` beside the notes.
 
-Of Step 6 below, only the count of sections applies here, and the script checks it. Where `align_extents.py` ran, its `db/` copy has to be deleted too.
+Of Step 6 below, only the count of sections applies here, and the script checks it.
 
 ## Step 6 — QA before declaring done
 
@@ -907,8 +907,6 @@ Of Step 6 below, only the count of sections applies here, and the script checks 
 - If the run used the `osascript` fallback or `cjs.sh`, turn off Chrome's View → Developer → Allow JavaScript from Apple
   Events, and remove the terminal's Chrome entry under System Settings → Privacy & Security → Automation if it
   was granted for this run.
-- Delete the run directory's `db/` copy. It holds every book's highlights for the account, not just
-  this one.
 - Display settings restored from the snapshot; localhost receiver stopped; your reader and
   notebook tabs closed; note that the run moves the book's furthest-read position (the user
   can decline the sync prompt on next open).
