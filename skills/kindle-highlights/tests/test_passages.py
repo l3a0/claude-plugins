@@ -278,12 +278,14 @@ def test_cuts(d):
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 30], [31, 48]]})
     r = run(d, 'passage_split.py', 'stored')
     check('a paragraph as short as the breaks before it is reported', 'as likely' in r.out, r.out)
-    lines = [' '.join(['The boats came home.'] * 9), 'He rows.', 'He rests.', 'Was he at home? No.', 'Nobody is near.']
-    put(d / 'passages.json', {'passages': [{'paras': lines}]})
-    at = sum(len(x) + 1 for x in lines[:3]) + len('Was he at home? ') + 1
-    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at - 1], [at, at + len('No. Nobody is near.') - 1]]})
-    r = run(d, 'passage_split.py', 'stored')
-    check('a last sentence as short as the breaks before it is reported', 'as likely' in r.out, r.out)
+    for end in '?', '?<sup>2</sup>', '?\\*', '…':
+        lines = [' '.join(['The boats came home.'] * 9), 'He rows.', 'He rests.', f'Was he at home{end} No.', 'Nobody is near.']
+        put(d / 'passages.json', {'passages': [{'paras': lines}]})
+        shown = 'Was he at home' + {'?<sup>2</sup>': '?2', '?\\*': '?*'}.get(end, end) + ' '
+        at = sum(len(x) + 1 for x in lines[:3]) + len(shown) + 1
+        put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at - 1], [at, at + len('No. Nobody is near.') - 1]]})
+        r = run(d, 'passage_split.py', 'stored')
+        check(f'a last sentence as short as the breaks before it is reported after {end}', 'as likely' in r.out, r.out)
     lines = ['He rows.', 'He rests.', 'So it is', TWO]
     put(d / 'passages.json', {'passages': [{'paras': lines}]})
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 25], [26, 25 + len(TWO)]]})

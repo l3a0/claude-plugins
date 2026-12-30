@@ -15,14 +15,16 @@ passage, a paragraph or a sentence does, and leaves no highlighted text over.
 
 stored cuts each passage at the stored lengths, moved to the nearest start of a paragraph, a sentence or a word. It reports a
 passage that is longer or shorter than its stored text, but a stray letter can hide where the passage has several paragraphs,
-because the database may count one character for each break.
+because the database may count one character for each break. For the same reason a highlight that starts within a word or two of
+the end of a paragraph can be cut at the next paragraph with no report, so read the end of each paragraph beside a cut against
+the page.
 
 Every highlighted character goes to one highlight, and the script compares the two before it writes. It exits 1 and writes
 nothing where one is lost, where a row is not found, or where a passage has no row. A passage with no letters, such as a figure,
-goes with the highlight before it, or stays a highlight of its own where the database has as many
-stretches as there are passages. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
-row look alike there. Read each CHECK line against the page capture. sections.json holds one entry per
-highlight, and passage_pair.py compares it with the export.
+goes with the highlight before it, or stays a highlight of its own where the database has as many stretches as there are
+passages. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing row look alike
+there. Read each CHECK line against the page capture. sections.json holds one entry per highlight, and passage_pair.py compares
+it with the export.
 """
 import bisect
 import difflib
@@ -339,7 +341,7 @@ def nearest(paras, want, after):
             i = m.start()
             if (q, i) <= after or any(s < i < e for s, e in spans):
                 continue
-            rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
+            rare = 0 if not i else 4 if re.search(r'[.?!:…](?:[”’")\]*\\]|<sup>[^<]*</sup>)*\s$', t[:i]) else 12
             off = seen + len(words(t[:i])) - want
             if -max(1, q) <= off <= 0:
                 near.append(not i or rare < 12 and not LIST.fullmatch(t[:i]))
