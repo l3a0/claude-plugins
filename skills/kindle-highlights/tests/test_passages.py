@@ -79,6 +79,11 @@ def test_export_form(d):
           r.returncode == 0 and [(h['loc'], h['color'], h['note']) for h in got['highlights']]
           == [(153, 'yellow', ''), (1211, 'yellow', 'Why there?'), (1300, 'yellow', '')]
           and got['book'] == {'asin': ASIN, 'title': 'A Made-Up Book', 'author': 'Nobody Real'}, r.out)
+    put(d / 'export.json', export([row(1, ONE, note='Why there?\n\n### Location 9')], asin='B000TEST77'))
+    run(d, 'passages.py', 'export.json')
+    check('the scrape gives a note on one line, as extract_highlights.js does',
+          get(d / 'pages' / 'B000TEST77_highlights.json')['highlights'][0]['note'] == 'Why there? ### Location 9')
+    put(d / 'export.json', export([row(1, ONE)]))
     check('an earlier scrape is not overwritten', run(d, 'passages.py', 'export.json').returncode == 1)
     put(d / 'export.json', export([row('page 15', ONE)]))
     r = run(d, 'passages.py', 'export.json')
@@ -107,7 +112,7 @@ def test_export_form(d):
     r = run(d, 'passage_split.py', 'export', 'export.json')
     put(d / 'bare.json', [row(1, ONE)])
     more = run(d, 'passages.py', 'bare.json')
-    check('an export with no count of notes is reported', 'no count of notes' in more.out, more.out)
+    check('an export with no count of notes is reported', more.out.count('CHECK') == 1 and 'no count of highlights or notes' in more.out, more.out)
     check('a header count of highlights or notes that differs from the rows is reported', r.returncode == 0
           and 'header says 2 highlights' in r.out and 'header says 3 notes and the export has 0' in r.out, r.out)
     put(d / 'export.json', [row(1, ONE)])
@@ -177,13 +182,25 @@ def test_cuts(d):
         check(f'a highlight that starts with {name} is not cut inside it', got == [[ONE], [text]] and 'left alone' not in r.out, r.out)
     for name, first, second in [('a footnote mark', ONE + '<sup>†</sup>', TWO),
                                 ('two prices', 'It cost $5 at home.', 'The US$ price rose.'),
+                                ('a price with a price after it', 'He sold it at “$5.”', '“$6 is the price.”'),
+                                ('a dollar sign before a price', 'He drew a $-sign.', '“$5 is the price.”'),
+                                ('a dollar sign in words', 'The $-sign and', 'the US$ rose.'),
+                                ('a price in quotation marks', '“It cost $5.”', 'US$ prices rose.'),
+                                ('a price with a footnote', 'It cost $5.<sup>3</sup>', 'US$ prices rose.'),
                                 ('a price at the end of a sentence', 'It cost $5.', 'US$ prices rose.'),
                                 ('a price range', 'It cost $5 and', 'US$ prices rose.')]:
-        r, got = split(d, [[f'{first} {second}']], [row(1, first.replace('<sup>†</sup>', '†')), row(2, second)])
+        r, got = split(d, [[f'{first} {second}']], [row(1, re.sub('</?sup>', '', first)), row(2, second)])
         check(f'{name} stays where the export puts it', got == [[first], [second]], r.out)
+    r, got = split(d, [[ONE, f'<sup>†</sup> {TWO}']], [row(1, ONE), row(2, TWO)])
+    check('a raised mark that opens a paragraph stays in it', got == [[ONE], [f'<sup>†</sup> {TWO}']], r.out)
     beta = f'{ONE[:-1]} by $\\beta$'
     r, got = split(d, [[f'{beta} {TWO}']], [row(1, ONE[:-1] + ' by'), row(2, TWO)])
-    check('a formula in the middle of a sentence stays with it', got == [[beta], [TWO]], r.out)
+    check('a formula in the middle of a sentence stays with it', got == [[beta], [TWO]] and 'formula or an equation between them' in r.out, r.out)
+    item = '- $\\beta$ is the share.'
+    r, got = split(d, [[ONE, item]], [row(1, ONE), row(2, 'is the share.')])
+    check('a list item that opens with a formula is not cut', got == [[ONE], [item]], r.out)
+    r, got = split(d, [[ONE, '$$x + 1$$.', TWO]], [row(1, ONE), row(2, TWO)])
+    check('an equation with a full stop between two highlights is reported', 'an equation between them' in r.out, r.out)
     colon = f'{ONE[:-1]}:'
     r, got = split(d, [[f'{colon} $\\beta$ is the share.']], [row(1, colon), row(2, 'is the share.')])
     check('one after a colon starts the next highlight', got == [[colon], ['$\\beta$ is the share.']], r.out)
@@ -218,6 +235,30 @@ def test_cuts(d):
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at + 2], [at + 3, size]]})
     r = run(d, 'passage_split.py', 'stored')
     check('a stored position between two words is reported', 'its stored position' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [ONE]}, {'paras': ['$$x + 1$$']}, {'paras': [TWO]}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [900, 899 + len(TWO)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('an equation alone in a passage stays with the highlight before it, by stored positions too',
+          [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE, '$$x + 1$$'], [TWO]], r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [ONE]}, {'paras': ['![A boat](images/boat.png)']}, {'paras': [TWO]}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [500, 500], [900, 899 + len(TWO)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a figure with a stored position of its own is a highlight of its own',
+          [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE], ['![A boat](images/boat.png)'], [TWO]], r.out)
+    lines = ['He rows.', 'He rests.', 'They agreed on a rule they broke.']
+    put(d / 'passages.json', {'passages': [{'paras': lines}]})
+    for breaks in 0, 2:  # whether the database counts the breaks or not
+        at, size = len(''.join(lines[:2])) + len('They agreed on ') + breaks, len(''.join(lines)) + breaks
+        put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at], [at + 1, size]]})
+        r = run(d, 'passage_split.py', 'stored')
+        starts = get(d / 'sections.json')['sections'][1]['paras'][0].startswith('a rule')
+        check(f'a short word at the seam is placed or reported, with {breaks} breaks counted', starts or 'as likely' in r.out, r.out)
+    lines = ['He rows.', 'He rests.', 'He eats.', 'He naps.', 'Nobody is near.']
+    put(d / 'passages.json', {'passages': [{'paras': lines}]})
+    at, size = sum(map(len, lines[:4])), sum(map(len, lines))
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at + 3], [at + 4, size]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a start three characters off is reported after several paragraphs too', "'Nobody is near.', 3 characters before" in r.out, r.out)
     put(d / 'passages.json', {'passages': [{'paras': ['Ab cd.']}]})
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 1], [2, 3], [4, 5], [6, 6]]})
     r = run(d, 'passage_split.py', 'stored')
@@ -284,6 +325,8 @@ def test_hidden_rows(d):
             ('before hidden rows alone', [[eq], [ONE], [TWO]], [gone, two], [[eq, ONE], [TWO]])]:
         r, got = split(d, passages, rows)
         check(f'an equation that comes {name} is kept and reported', got == want and 'CHECK passage' in r.out, r.out)
+    r, got = split(d, [[eq], [ONE], [eq], [TWO], [FOUR]], [row(1, ONE), row(2, TWO)])
+    check('a message gives the number a passage has in passages.json', got is None and 'passage 5 has no row' in r.out, r.out)
     r, got = split(d, [[ONE], [TWO, eq, THREE]], [row(1, ONE), gone, row(3, THREE)])
     check('an equation between a hidden highlight and the next is reported', got == [[ONE], [TWO, eq], [THREE]]
           and 'an equation between them' in r.out, r.out)
@@ -294,6 +337,7 @@ def test_hidden_rows(d):
 
 
 def test_nothing_lost(d):
+    """Random books with hidden rows, figures and seams. A split keeps every character, or it refuses."""
     put(d / 'passages.json', {'passages': [{'paras': [ONE, TWO]}]})
     put(d / 'export.json', export([row(1, f'{ONE} {TWO}')]))
     faulty = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); import passage_split as p; "
@@ -302,7 +346,11 @@ def test_nothing_lost(d):
                        stderr=subprocess.STDOUT, encoding='utf-8')
     check('a split that would lose text writes nothing', r.returncode == 1 and 'lose or repeat' in r.stdout
           and not (d / 'sections.json').exists(), r.stdout)
-    """Random books with hidden rows, figures and seams. A split keeps every character, or it refuses."""
+    faulty = faulty.replace("[{**s, 'paras': s['paras'][:1]} for s in whole(*a)]", "whole(*a) + [{**whole(*a)[0], 'paras': []}]")
+    r = subprocess.run([sys.executable, '-c', faulty, str(SCRIPTS), 'export', 'export.json'], cwd=d, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT, encoding='utf-8')
+    check('nor does one that would leave a highlight empty', r.returncode == 1 and 'leave a highlight empty' in r.stdout
+          and not (d / 'sections.json').exists(), r.stdout)
     rng, done, bad = random.Random(4), 0, []
     for _ in range(40):
         rows, passages = [], []
@@ -320,7 +368,7 @@ def test_nothing_lost(d):
         if 'Traceback' in r.out or 'fault in the script' in r.out or (got is not None and re.sub(r'\s', '', ''.join(
                 t for s in got for t in s)) != re.sub(r'\s', '', ''.join(t for p in passages for t in p))):
             bad.append(r.out)
-    check('no split of 40 random books loses or repeats a character', not bad and done > 10, f'{done} split\n' + ''.join(bad[:2]))
+    check('no split of 40 random books by the export loses or repeats a character', not bad and done > 10, f'{done} split\n' + ''.join(bad[:2]))
 
 
 def database(path, books):
@@ -370,16 +418,42 @@ def test_database_copy(d):
     check('the log of an earlier copy is not read into a new one', r.returncode == 0 and 'highlights 1' in r.out, r.out)
 
     (d / 'tmp').mkdir()
-    stopped = ("import os, runpy, signal, sqlite3, sys; sys.argv = sys.argv[1:]\n"
-               "sqlite3.connect = lambda path: (print('copied', os.path.exists(path), flush=True), "
-               "os.kill(os.getpid(), signal.SIGTERM))\nrunpy.run_path(sys.argv[0], run_name='__main__')")
-    r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / 'passage_find.py'), '--db', 'plain.db', '--asin', ASIN],
-                       cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
-                       env={**os.environ, 'TMPDIR': str(d / 'tmp')})
-    check('a search that is stopped leaves no copy', 'copied True' in r.stdout and not list((d / 'tmp').iterdir()), r.stdout)
-    r = run(d, 'passage_find.py', '--db', 'amzn1.account.X/none.db', '--asin', ASIN)
-    check('a database that cannot be read is refused without its path', r.returncode == 1 and 'cannot copy' in r.out
-          and 'amzn1' not in r.out, r.out)
+    stopped = ("import os, runpy, signal, sqlite3, sys\n"
+               "sys.argv, real = sys.argv[1:], sqlite3.connect\n"
+               "name, ignore = getattr(signal, sys.argv.pop(1)), sys.argv.pop(1) == 'ignored'\n"
+               "if ignore: signal.signal(name, signal.SIG_IGN)\n"
+               "def connect(path):\n"
+               "    print('copied', os.path.exists(path), flush=True)\n"
+               "    os.kill(os.getpid(), name)\n"
+               "    return real(path)\n"
+               "sqlite3.connect = connect\n"
+               "runpy.run_path(sys.argv[0], run_name='__main__')")
+    for name, how in ('SIGTERM', 'sent'), ('SIGHUP', 'sent'), ('SIGHUP', 'ignored'):
+        r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / 'passage_find.py'), name, how, '--db', 'plain.db',
+                            '--asin', ASIN], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
+                           env={**os.environ, 'TMPDIR': str(d / 'tmp')})
+        check(f'a search with {name} {how} leaves no copy', 'copied True' in r.stdout and not list((d / 'tmp').iterdir()), r.stdout)
+        check(f'it {"runs on, as under nohup" if how == "ignored" else "stops"}', ('wrote extents.json' in r.stdout)
+              == (how == 'ignored'), r.stdout)
+    aligned = 'align_extents.py', ASIN, '--highlights', 'scrape.json', '--db'
+    for script in ('passage_find.py', '--asin', ASIN, '--db'), aligned:  # db/ holds an earlier copy here
+        r = run(d, *script, 'amzn1.account.X/none.db')
+        check(f'{script[0]} refuses a database it cannot read without its path', r.returncode == 1 and 'cannot copy' in r.out
+              and 'amzn1' not in r.out, r.out)
+    (d / 'half.db').write_bytes((d / 'plain.db').read_bytes())
+    (d / 'half.db-wal').mkdir()
+    r = run(d, *aligned, 'half.db')
+    check('a copy that fails part way is removed', r.returncode == 1 and 'cannot copy' in r.out and not list((d / 'db').iterdir()),
+          r.out)
+    (d / 'db' / 'ksdk_annotation_v1.db').symlink_to(d / 'elsewhere.db')
+    r = run(d, *aligned, 'plain.db')
+    copy = d / 'db' / 'ksdk_annotation_v1.db'
+    check('a link in the place of the copy is replaced, not followed', r.returncode == 0 and not (d / 'elsewhere.db').exists()
+          and not copy.is_symlink(), r.out)
+    copy.unlink()
+    copy.symlink_to(d / 'plain.db')
+    r = run(d, *aligned, 'plain.db')
+    check('a link to the original is no copy of it', r.returncode == 0 and not copy.is_symlink() and (d / 'plain.db').exists(), r.out)
 
 
 def test_close(d):
@@ -428,6 +502,10 @@ def test_find(d):
         run(d, 'passage_find.py', '--db', 'app.db', *args, TMPDIR=str(d / tmp))
         check(f'a search that {"finds" if tmp == "one" else "refuses"} a book leaves no copy of the database',
               not (d / 'db').exists() and not list((d / tmp).iterdir()), list((d / tmp).iterdir()))
+    put(d / 'passages.json', {'passages': [{'paras': [t]} for x in texts for t in (x, '![A boat](images/boat.png)')]})
+    r, got = find({**others, ASIN: spread(lengths)})
+    check('passages with no letters do not count against the match', got is not None and '40 passages against' in r.out, r.out)
+    put(d / 'passages.json', {'passages': [{'paras': [t]} for t in texts]})
     r, got = find(others)
     check('the search refuses where the book is missing', r.returncode == 1 and got is None and 'REFUSED' in r.out, r.out)
     best = max(int(line.split(':')[1].split()[0]) for line in r.out.splitlines() if 'match, best' in line)
@@ -480,7 +558,7 @@ def test_split_by_stored(d):
     check('the search joins highlights that touch before it compares', r.returncode == 0 and '22 of 22' in r.out, r.out)
     r = run(d, 'passage_split.py', 'stored')
     got = [s['paras'] for s in get(d / 'sections.json')['sections']] if r.returncode == 0 else None
-    check('stored positions split highlights that touch', got == [[t] for t in texts], r.out)
+    check('stored positions split highlights that touch, with no warning', got == [[t] for t in texts] and 'CHECK' not in r.out, r.out)
     moved = [rows[3][0], rows[3][1] + 8], [rows[4][0] + 8, rows[4][1]]
     put(d / 'extents.json', {'asin': ASIN, 'rows': [*rows[:3], *moved, *rows[5:]]})
     r = run(d, 'passage_split.py', 'stored')
@@ -524,8 +602,9 @@ def test_pair(d):
         check(f'{name} is listed as MARKS', lines.startswith('MARKS location 1') and 'LETTERS' not in lines, r.out + lines)
     r, lines = pair(d, [[ONE[:19], ONE[19:]]], [row(1, ONE)])
     check('a new paragraph in the middle of a sentence is listed', lines.startswith('BREAK location 1'), r.out + lines)
-    r, lines = pair(d, [[ONE[:-1], '$$x + 1$$', 'where ' + TWO]], [row(1, f'{ONE[:-1]} where {TWO}')])
-    check('a sentence that runs through an equation is not', 'BREAK' not in lines, r.out + lines)
+    for what in '$$x + 1$$', '![A boat](images/boat.png)':
+        r, lines = pair(d, [[ONE[:-1], what, 'where ' + TWO]], [row(1, f'{ONE[:-1]} where {TWO}')])
+        check(f'a sentence that runs through {what[:3]} is not', 'BREAK' not in lines, r.out + lines)
     r, lines = pair(d, [[ONE.replace('mill', 'rnill')]], [row(1, ONE)])
     check('a misread letter is listed as LETTERS', lines.startswith('LETTERS location 1'), r.out + lines)
     r, lines = pair(d, [['The rate is *r* × 10<sup>6</sup> at a cost of \\$5.']],

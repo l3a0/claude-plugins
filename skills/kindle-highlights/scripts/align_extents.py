@@ -42,16 +42,21 @@ def copy_db(db_path, folder):
     os.makedirs(folder, exist_ok=True)
     outside_git(folder)  # it can be a link into one
     local = os.path.join(folder, 'ksdk_annotation_v1.db')
-    if os.path.exists(local) and os.path.samefile(db_path, local):
-        return local
-    try:
-        shutil.copy(db_path, local)
-        for old in (local + '-wal', local + '-shm'):  # an earlier copy's log would be replayed into this one
-            if os.path.exists(old):
+    mine = local, local + '-wal', local + '-shm'
+
+    def clear():  # an earlier copy's log would be replayed into this one, and a link would send the copy elsewhere
+        for old in mine:
+            if os.path.lexists(old):
                 os.remove(old)
+    try:
+        if os.path.exists(local) and not os.path.islink(local) and os.path.samefile(db_path, local):
+            return local
+        clear()
+        shutil.copy(db_path, local)
         if os.path.exists(db_path + '-wal'):
             shutil.copy(db_path + '-wal', local + '-wal')
     except OSError as e:  # the path names the user's Amazon account, so leave it out
+        clear()
         sys.exit(f'cannot copy the annotation database: {e.strerror}')
     return local
 

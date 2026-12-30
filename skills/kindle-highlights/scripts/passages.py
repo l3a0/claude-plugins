@@ -124,13 +124,15 @@ def load_export(path):
             if int(r['loc']) < last:
                 sys.exit(f"{path}: row {n} is at {r['loc']}, before the row above it at {last}. Put the rows in book order.")
             last = int(r['loc'])
+    said, unsaid = top.get('header_count') or {}, []
     for what, got in ('highlights', len(rows)), ('notes', sum(bool(r['note']) for r in rows)):
-        said = (top.get('header_count') or {}).get(what)
-        if said is None:
-            print(f'CHECK the export has no count of {what} from the page header, so nothing here shows whether one is missing')
-        elif said != got:
-            print(f'CHECK the page header says {said} {what} and the export has {got}. Ask the user to compare both with the '
+        if said.get(what) is None:
+            unsaid.append(what)
+        elif said[what] != got:
+            print(f'CHECK the page header says {said[what]} {what} and the export has {got}. Ask the user to compare both with the '
                   'page.')
+    if unsaid:
+        print(f'CHECK the export has no count of {" or ".join(unsaid)} from the page header, so nothing shows whether one is missing')
     return book, rows
 
 
@@ -213,7 +215,7 @@ def main():
     if os.path.exists(out):
         sys.exit(f'{out} is already there: move it first')
     os.makedirs('pages', exist_ok=True)
-    held = [{**{k: v for k, v in r.items() if k != 'unit'}, 'loc': int(r['loc'])} for r in rows]
+    held = [{**{k: v for k, v in r.items() if k != 'unit'}, 'loc': int(r['loc']), 'note': ' '.join(r['note'].split())} for r in rows]
     write_text(out, json.dumps({'book': book, 'count': len(held), 'highlights': held}, ensure_ascii=False, indent=1) + '\n')
     print(f"wrote {out}: {len(rows)} highlights, {sum(r['truncated'] and not r['hidden'] for r in rows)} truncated, "
           f"{sum(r['hidden'] for r in rows)} hidden")

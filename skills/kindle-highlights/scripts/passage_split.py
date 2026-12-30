@@ -17,7 +17,7 @@ stored cuts each passage at the stored lengths, moved to the nearest start of a 
 
 Every highlighted character goes to one highlight, and the script compares the two before it writes. It exits 1 and writes
 nothing where one is lost, where a row is not found, or where a passage has no row. A passage with no letters, such as a figure,
-goes with the highlight before it. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
+goes with the highlight before it, unless it has a stored position of its own. Text that runs on past a whole row gets a CHECK line instead, because a misread page and a missing
 row look alike there. Read each CHECK line against the page capture. sections.json holds one entry per
 highlight, and passage_pair.py compares it with the export.
 """
@@ -33,10 +33,10 @@ from passage_find import close, joined  # noqa: E402
 from passages import (LIST, digest, letters, load_export, load_passages, outside_git, read_json, uncut, words,  # noqa: E402
                       write_text, UNREAD)
 
-# A tag, a formula, a figure or an equation is never cut inside. Text between two dollar signs is no formula where a space
-# stands just inside either one, or where it holds the end of a sentence or two words in a row, as between two prices. So a
-# formula with words in it, such as \\text{two words}, is not seen as one.
-FORMULA = r'(?<![\\$])\$(?![\s$])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,}|[.?!]\s)[^$])*?(?<![\\\s])\$(?!\$)'
+# A tag, a formula, a figure or an equation is never cut inside. A dollar sign before a digit is a price. Neither is text between
+# two of them a formula with two words in a row, or with a space just inside either one. So `$2x$` and `$\text{two words}$` are
+# not seen as formulas.
+FORMULA = r'(?<![\\$])\$(?![\s$\d])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,})[^$])*?(?<![\\\s])\$(?![$\d])'
 SPAN = re.compile(r'<(su[bp])>.*?</\1>|' + FORMULA + '|' + UNREAD.pattern, re.S)
 OPENING = '“‘"\'([{*$\\¿¡'  # what may stand before the first letter of a highlight, and belongs to it
 WINDOW = 24  # letters in a row that must match exactly to suggest a place for text with a misread letter
@@ -200,7 +200,7 @@ def begin(text, k):
         # a formula with no letter to match, such as $\beta$, belongs to the text after it where a sentence starts with it,
         # and so does a raised mark where a paragraph does. After a sentence, that mark is the last one's footnote.
         before = [s for s, e in spans if t[e:i].strip() == '' and e <= i and not UNREAD.match(t, s) and not letters(t[s:e])[0]
-                  and (not t[:s].strip() or t[s] == '$' and re.search(r'[.?!:][”’")\]]*\s*$', t[:s]))]
+                  and (not t[:s].strip() or LIST.fullmatch(t[:s]) or t[s] == '$' and re.search(r'[.?!:][”’")\]]*\s*$', t[:s]))]
         if inside or before:
             i = (inside or before)[0]
         elif t[i - 1] in OPENING:
@@ -290,14 +290,15 @@ def by_stored(passages, stored):
             n += 1
         cuts = [(0, 0)]
         for a, _ in rows[1:]:
-            cut, word, off = nearest(p['paras'], a - s, cuts[-1])
+            cut, word, off, near = nearest(p['paras'], a - s, cuts[-1])
             if cut is None:
                 sys.exit(f'passage {p["at"]} holds {len(rows)} stored highlights, and it has no start of a word for each one')
             cuts.append(cut)
-            if not -cut[0] <= off <= 0 or cut != word:  # the database counts a character for each paragraph break
+            if not -1 <= off <= 0 or cut != word or near > 1:
                 print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, {abs(off)} characters '
-                      f'{"after" if off > 0 else "before"} its stored position' + ('' if cut == word else
-                      f', because a sentence starts there. The nearest word is {opening(p["paras"], word)!r}'))
+                      f'{"after" if off > 0 else "before"} its stored position' + (
+                          f', because a sentence starts there. The nearest word is {opening(p["paras"], word)!r}' if cut != word
+                          else ', and a short word beside it is as likely' if near > 1 else ''))
         text = Text([p])
         for (a, b), here, stop in zip(rows, cuts, [*cuts[1:], (len(p['paras']), 0)]):
             paras = [t for _, t in slices(text, here, stop)]
@@ -314,11 +315,12 @@ def opening(paras, place):
 
 
 def nearest(paras, want, after):
-    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place) for a highlight
-    want characters into a passage.
+    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place, how many words
+    start where the place may be) for a highlight want characters into a passage.
 
-    A start of a paragraph or a sentence is likelier than another word a few characters nearer. All are None at the end."""
-    best, word, seen = (None, None, None), (None, None), 0
+    A start of a paragraph or a sentence is likelier than another word a few characters nearer. The first three are None at the
+    end. The stored place may count one character for the space before the highlight, or for each paragraph break before it."""
+    best, word, seen, near = (None, None, None), (None, None), 0, 0
     for q, t in enumerate(paras):
         if not letters(t)[0]:
             continue  # a figure or an equation is no part of the stored lengths
@@ -329,12 +331,13 @@ def nearest(paras, want, after):
                 continue
             rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
             off = seen + len(words(t[:i])) - want
+            near += -max(1, q) <= off <= 0
             if best[0] is None or abs(off) + rare < best[0]:
                 best = abs(off) + rare, (q, i), off
             if word[0] is None or abs(off) < word[0]:
                 word = abs(off), (q, i)
         seen += len(words(t))
-    return best[1], word[1], best[2]
+    return best[1], word[1], best[2], near
 
 
 def attach(passages):
@@ -370,8 +373,12 @@ def main():
     elif sys.argv[1:] == ['stored']:
         outside_git('.')
         got = read_json('extents.json', 'run passage_find.py first')
-        passages = attach(load_passages())
-        sections = by_stored(passages, [tuple(r) for r in got['rows']])
+        rows, passages = [tuple(r) for r in got['rows']], load_passages()
+        if len(joined(rows)) == len(passages):  # a figure highlighted on its own has a stored position of its own
+            passages = [{'paras': p['paras'], 'at': n} for n, p in enumerate(passages, 1)]
+        else:
+            passages = attach(passages)
+        sections = by_stored(passages, rows)
     else:
         sys.exit(__doc__)
     if joint(t for s in sections for t in s['paras']) != joint(t for p in passages for t in p['paras']) or not all(
@@ -379,8 +386,9 @@ def main():
         sys.exit('the split would lose or repeat highlighted text, or leave a highlight empty, so it writes nothing. This is a '
                  'fault in the script.')
     for n, s in enumerate(sections, 1):
-        if s['end'] == 'next' and re.search(f'(?:{UNREAD.pattern})\\s*$', s['paras'][-1], re.S):
-            print(f'CHECK highlight {n} touches the next one with a figure or an equation between them. See which one holds it.')
+        if s['end'] == 'next' and re.search(f'(?:{UNREAD.pattern}|{FORMULA})[^\\w\\s]*\\s*$', s['paras'][-1], re.S):
+            print(f'CHECK highlight {n} touches the next one with a figure, a formula or an equation between them. See which one '
+                  'holds it.')
         for t in s['paras']:
             for mark, pattern in ('*', r'(?<!\\)\*'), ('<sup>', r'</?sup>'), ('<sub>', r'</?sub>'):
                 if len(re.findall(pattern, SPAN.sub('', t))) % 2:

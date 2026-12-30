@@ -879,7 +879,7 @@ The script compares every character, punctuation included, and lists the differe
 
 Settle each line against the page capture. Neither side is right by default. OCR misreads marks, and the export has faults of its own, such as a footnote number that the highlight's colour leaves out. Where the page was misread, correct `passages.json`, then run steps 4 and 5 again. The later scripts refuse to go on until you do. Where the page is right, leave the line in the list.
 
-The end of a truncated highlight and all of a hidden one have no second source. Read those against the captures, or say in the hand-over that nobody did.
+The end of a truncated highlight and all of a hidden one have no second source. A truncated highlight whose export is only a few words can also land on an earlier copy of them, where the page was misread at the right one. No script reports that. Read all of these against the captures, or say in the hand-over that nobody did.
 
 ### 6. Write and check the notes
 

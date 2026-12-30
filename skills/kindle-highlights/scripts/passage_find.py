@@ -40,7 +40,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from align_extents import copy_db, find_db  # noqa: E402
-from passages import load_passages, outside_git, words, write_text  # noqa: E402
+from passages import letters, load_passages, outside_git, words, write_text  # noqa: E402
 
 SHUFFLES, BAR = 200, 8
 
@@ -89,10 +89,12 @@ def main():
     ap.add_argument('--asin')
     o = ap.parse_args()
     outside_git('.')
-    lengths = [] if o.asin else [sum(len(words(t)) for t in p['paras']) for p in load_passages()]
+    # A passage with no letters, such as a figure, is in no database, and passage_split.py joins it to a neighbour.
+    lengths = [] if o.asin else [sum(len(words(t)) for t in p['paras']) for p in load_passages()
+                                 if any(letters(words(t))[0] for t in p['paras'])]
     found = {}
     for name in 'SIGTERM', 'SIGHUP':  # so that a stopped run removes its copy too
-        if hasattr(signal, name):
+        if hasattr(signal, name) and signal.getsignal(getattr(signal, name)) != signal.SIG_IGN:  # nohup ignores one
             signal.signal(getattr(signal, name), lambda *_: sys.exit('stopped'))
     with tempfile.TemporaryDirectory() as folder:
         db = sqlite3.connect(copy_db(o.db or find_db(), folder))
