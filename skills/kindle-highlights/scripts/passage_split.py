@@ -341,10 +341,12 @@ def nearest(paras, want, after):
             i = m.start()
             if (q, i) <= after or any(s < i < e for s, e in spans):
                 continue
-            rare = 0 if not i else 4 if re.search(r'[.?!:…](?:[”’")\]*\\]|<sup>[^<]*</sup>)*\s$', t[:i]) else 12
+            rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
+            # an ellipsis or a raised mark may end a sentence or not, so it raises a doubt but moves no cut
+            starts = not i or re.search(r'[.?!:…](?:[”’")\]*\\]|<sup>[^<]*</sup>)*\s$', t[:i]) and not LIST.fullmatch(t[:i])
             off = seen + len(words(t[:i])) - want
             if -max(1, q) <= off <= 0:
-                near.append(not i or rare < 12 and not LIST.fullmatch(t[:i]))
+                near.append(bool(starts))
             if best[0] is None or abs(off) + rare < best[0]:
                 best = abs(off) + rare, (q, i), off
             if word[0] is None or abs(off) < word[0]:

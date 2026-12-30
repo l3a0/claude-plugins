@@ -278,6 +278,13 @@ def test_cuts(d):
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 30], [31, 48]]})
     r = run(d, 'passage_split.py', 'stored')
     check('a paragraph as short as the breaks before it is reported', 'as likely' in r.out, r.out)
+    line = 'The boat was late… and so the heron waits by the mill.'
+    put(d / 'passages.json', {'passages': [{'paras': [line]}]})
+    at = line.index('so the') + 1
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at - 1], [at, len(line)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('an ellipsis inside a sentence moves no cut',
+          [s['paras'][0][:6] for s in get(d / 'sections.json')['sections']] == ['The bo', 'so the'] and 'CHECK' not in r.out, r.out)
     for end in '?', '?<sup>2</sup>', '?\\*', '…':
         lines = [' '.join(['The boats came home.'] * 9), 'He rows.', 'He rests.', f'Was he at home{end} No.', 'Nobody is near.']
         put(d / 'passages.json', {'passages': [{'paras': lines}]})
