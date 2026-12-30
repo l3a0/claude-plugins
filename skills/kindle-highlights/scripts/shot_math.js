@@ -8,12 +8,15 @@
 //
 // A formula that compiles can still be wrong, such as a missing hat or a wrong index. So look at every sheet and compare
 // each equation with the crop above it. shot_notes.py writes notes-formulas.json, the formulas as they stand in the
-// finished notes, and check takes that file too. Set CHROME to the browser's path where it is not the usual one.
+// finished notes, and check takes that file too. Both files name the transcriptions they were made from, and the script stops
+// when a batch file has changed since. Set CHROME to the browser's path where it is not the usual one.
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('child_process');
+const { createHash } = require('crypto');
 const { createRequire } = require('module');
+const { pathToFileURL } = require('url');
 
 const WIDTH = 1600;
 const HEIGHT = 1900; // a taller picture is shrunk before Claude reads it, which hides small subscripts
@@ -31,7 +34,16 @@ function readFormulas(name) {
     console.error(`no ${name} here: run shot_blocks.py report first, from the run directory`);
     process.exit(1);
   }
-  return JSON.parse(fs.readFileSync(name, 'utf8'));
+  const { batches, formulas } = JSON.parse(fs.readFileSync(name, 'utf8'));
+  const hash = createHash('sha256');
+  const files = fs.existsSync('batches') ? fs.readdirSync('batches').filter((f) => f.endsWith('.md')).sort() : [];
+  for (const f of files) hash.update(fs.readFileSync(path.join('batches', f)));
+  if (hash.digest('hex') !== batches) {
+    console.error(`a batch file changed after ${name} was written: run the script that wrote it again, which is shot_blocks.py report for `
+      + 'formulas.json and shot_notes.py write for notes-formulas.json');
+    process.exit(1);
+  }
+  return formulas;
 }
 
 function check(list) {
@@ -78,7 +90,7 @@ const FIT = `document.fonts.ready.then(() => {
 function picture(chrome, html) {
   const png = html.replace(/html$/, 'png');
   const args = ['--headless', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', '--virtual-time-budget=4000',
-    `--window-size=${WIDTH},${HEIGHT}`, `--screenshot=${png}`, `file://${encodeURI(html)}`];
+    `--window-size=${WIDTH},${HEIGHT}`, `--screenshot=${png}`, pathToFileURL(html).href];
   return new Promise((done) => {
     execFile(chrome, args, { timeout: 60000 }, (error, out, err) => {
       if (!fs.existsSync(png)) console.log(`no picture of ${path.basename(html)}: ${(err || String(error)).slice(0, 200)}`);
@@ -114,11 +126,15 @@ async function sheets(list) {
     .find((p) => p && fs.existsSync(p));
   const files = pages.map((page, i) => {
     const html = path.resolve('sheets', `sheet${i}.html`);
-    fs.writeFileSync(html, `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="file://${encodeURI(css)}"><style>${STYLE}</style>${page.join('\n')}<script>${FIT}</script>\n`);
+    fs.writeFileSync(html, `<!doctype html><meta charset="utf-8">\n<link rel="stylesheet" href="${pathToFileURL(css).href}"><style>${STYLE}</style>
+${page.join('\n')}
+<script>${FIT}</script>\n`);
     return html;
   });
   while (chrome && files.length) await Promise.all(files.splice(0, 4).map((html) => picture(chrome, html)));
   console.log(`${pages.length} sheets, ${pages.flat().length} equations -> sheets/`);
+  const bare = list.filter((x) => x.display && !x.id).map((x) => x.strip);
+  if (bare.length) console.log(`${bare.length} display equations have no crop, so compare each with its strip: ${bare.join(', ')}`);
   if (!chrome) console.log('Chrome was not found, so open the .html files instead, or set CHROME to its path');
   return 0;
 }

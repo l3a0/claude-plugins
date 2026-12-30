@@ -8,8 +8,9 @@ Run from the RUN DIRECTORY:
 
 An agent reads the strips that batches/batch0.txt names and writes batches/batch0.md, in the form that
 templates/strip-brief.md sets. report then says which strips and image ids have no transcription, which ids no strip
-holds, and which lines break the form. It exits 1 when it finds any. shot_check.py, shot_split.py and shot_notes.py read
-the transcriptions through this file too, so a correction goes in a batch file and every later step sees it.
+holds, which strips have far less text than their ink calls for, and which lines break the form. It exits 1 when it
+finds any. Run it again after every correction, because shot_math.js reads formulas.json. shot_check.py, shot_split.py and
+shot_notes.py read the transcriptions through this file too, so a correction goes in a batch file and they all see it.
 
 A block is a paragraph, an equation, a code listing, a figure or a table. Each is a dict with these keys:
 
@@ -27,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+import statistics
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -117,7 +119,9 @@ def parse(body, where):
             block.update(kind='TABLE', text='\n'.join(line.strip() for line in lines[i:j + 1]))
         else:
             j = i
-            block.update(kind='FIG' if kind == 'FIG' else 'P', text=re.sub(r'^alt:\s*', '', s) if kind == 'FIG' else s)
+            if kind == 'FIG' and not s.startswith('alt:'):  # or the next sentence of the book would become the description
+                sys.exit(f'strip {where}: [[FIG {ident}]] needs a line that starts alt: after it, and has {s[:60]!r}')
+            block.update(kind='FIG' if kind == 'FIG' else 'P', text=s[4:].strip() if kind == 'FIG' else s)
         if not kind and block['kind'] in ('P', 'TABLE'):
             block['inside'] = INSIDE.findall(block['text'])
             block['text'] = INSIDE.sub('', block['text'])
@@ -166,8 +170,9 @@ def stream(partial=False, split_words=None):
                     last.setdefault('more', []).append(b['id'])
                     continue
             if k == 0 and last and last['kind'] == b['kind'] == 'TABLE' and not last['id'] and not b['id']:
-                # a table that runs over a strip gets a delimiter row on each, and only the first belongs
+                # a table that runs over a strip gets a delimiter row on each, and may repeat its heading: only the first belongs
                 rows = [r for r in b['text'].split('\n') if not re.fullmatch(r'[|\s:-]+', r)]
+                rows = rows[rows[0] == last['text'].split('\n')[0]:]
                 last['text'] += '\n' + '\n'.join(rows)
                 last['inside'] += b['inside']
                 continue
@@ -175,9 +180,17 @@ def stream(partial=False, split_words=None):
     return out
 
 
-def digest(blocks):
-    """Name a stream's content, so a split made from older transcriptions is not used with newer ones."""
-    return hashlib.sha256(json.dumps(blocks, sort_keys=True).encode()).hexdigest()[:16]
+def digest(blocks, hs):
+    """Name all that a split is made from, so one made from older transcriptions, extents or starts is not used."""
+    hand = open('starts.json', encoding='utf-8').read() if os.path.exists('starts.json') else ''
+    known_by = [[h['start'], h['extent'], h['text']] for h in hs]
+    return hashlib.sha256(json.dumps([blocks, known_by, hand], sort_keys=True).encode()).hexdigest()[:16]
+
+
+def write_formulas(name, found):
+    """Write formulas with the hash of the batch files, which shot_math.js compares, so it never checks older ones."""
+    source = hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
+    write_text(name, json.dumps({'batches': source, 'formulas': found}, indent=0, ensure_ascii=False) + '\n')
 
 
 def norm(s):
@@ -288,6 +301,28 @@ def formulas(blocks):
     return out, odd
 
 
+def size(text):
+    """Return how many signs a text draws, taking each LaTeX command as one."""
+    return len(re.sub(r'\s', '', re.sub(r'\\[A-Za-z]+', 'x', text)))
+
+
+def thin(table, text):
+    """Return the strips whose transcription is short for the ink on them. A letter takes much the same ink everywhere: on
+    the first book, no strip had under 0.88 of the usual number of letters for its ink."""
+    rates = {}
+    for s in table:
+        if s['name'] in text and s.get('ink'):
+            own = '\n'.join(b['text'] for b in parse(text[s['name']], s['name'])[1] if not b['id'])
+            bold = ''.join(a or b for a, b in re.findall(r'(?m)^#### (.*)$|\*\*(.+?)\*\*', own))
+            letters = size(own) + round(0.6 * size(bold))  # a bold letter takes about 1.6 times the ink
+            rates[s['name']] = letters / s['ink'], letters
+    if len(rates) < 5:
+        return []
+    usual = statistics.median(r for r, _ in rates.values())
+    return [f'{name} has {n} letters, and its ink calls for about {n * usual / r if r else 0:.0f}' if n else f'{name} has no text'
+            for name, (r, n) in rates.items() if r < 0.9 * usual and (not n or n * usual / r - n > 25)]
+
+
 def batches(agents):
     if glob.glob('batches/*.md'):
         sys.exit('batches/ already holds transcriptions: move them away before splitting the strips again')
@@ -312,6 +347,11 @@ def report():
     missing = [s['name'] for s in table if s['name'] not in text]
     if missing:
         bad.append(f'{len(missing)} strips have no transcription: {missing}')
+    empty = [s['name'] for s in table if s['name'] in text and not text[s['name']].replace('<cont>', '').strip()]
+    if empty:
+        bad.append(f'strips with a header line and nothing under it: {empty}')
+    short = thin(table, {n: t for n, t in text.items() if n not in empty})
+    bad += [f'strip {t}: compare it with its image' for t in short]
     split_words = []
     blocks = stream(partial=True, split_words=split_words)
     ids = [i for b in blocks for i in [b['id'], *b.get('more', []), *b.get('inside', [])] if i]
@@ -326,7 +366,7 @@ def report():
     unread = [b['strip'] for b in blocks if '[?]' in b['text']]
     if unread:
         bad.append(f'text marked unreadable, [?], on strips {unread}')
-    write_text('formulas.json', json.dumps(found, indent=0, ensure_ascii=False) + '\n')
+    write_formulas('formulas.json', found)
     print(', '.join(f"{sum(b['kind'] == k for b in blocks)} {k}" for k in KINDS), 'blocks')
     print(f"wrote formulas.json: {len(found)} formulas, {sum(f['display'] for f in found)} of them display equations")
     if split_words:

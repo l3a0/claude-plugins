@@ -674,22 +674,22 @@ notes may cite the pages the earlier file gave.
 
 The steps above recover words. An equation, a code listing or a figure is an image in the e-book, so the notebook leaves it out and OCR returns noise for it. This route starts instead from screenshots of the Mac Kindle app with the highlights visible, and it returns equations as LaTeX, listings as code blocks and figures as image files beside the text. It also needs no Cloud Reader, so it suits a book the reader will not open.
 
-It costs more, because Claude reads every highlighted page as an image. The first run, *Advances in Financial Machine Learning* on 2026-12-29, spent at least $34.79 at list prices, and $22.87 of that went to nine transcribing agents. So use the word-rect path in Step 5 where a book's highlights are plain prose. It also sends the highlighted parts of the pages to the model, as anything a session views is sent, where the other routes read pages on the Mac alone.
+It costs more, because Claude reads every highlighted page as an image. The first run, *Advances in Financial Machine Learning* on 2026-12-29, spent at least $34.79 at list prices, and $22.87 of that went to nine transcribing agents. So use the word-rect path in Step 5 where a book's highlights are plain prose. It also shows the model every highlighted part of the book, and whole screens where a check below says to open one, and all of that reaches the model provider. The word-rect path reads the pages on the Mac and shows the model only the crops it inspects.
 
-The scripts reproduce that run from its 285 screenshots: 384 strips, 310 images, 151 display equations and 91 listings, split into its 307 highlights. A highlight's transcribed length was a median of 2 characters from its extent, the length Amazon records.
+The scripts reproduce that run from its 285 screenshots: 384 strips, 310 images, 151 display equations and 91 listings, split into its 307 highlights. That run's notes count 149 equations, because it removed two by hand that a table's cells repeat. A highlight's transcribed length was a median of 2 characters from its extent, the length Amazon records, and 3 over the 191 the export had cut or hidden. Only yellow highlights have been run on a real book.
 
 ### What it needs
 
-1. **The screenshots.** The owner supplies them, or approves a capture. Where policy blocks the Kindle app, the rule under Step 5 holds: do not get around it with scripted keystrokes or window captures. Every screen that shows a highlight is needed, at one window size, in the app's **dark** page theme, with the screen's number last in each file name, such as `screenshots/page-0066.jpg`. In the dark theme the text is lighter than the highlight and an image's ink is darker, which is how the script tells them apart. A light page is refused.
+1. **The screenshots.** The owner supplies them, or approves a capture. Where policy blocks the Kindle app, the rule under Step 5 holds: do not get around it with scripted keystrokes or window captures. Every screen that shows a highlight is needed, at one window size, in the app's **dark** page theme, with the screen's number last in each file name, such as `screenshots/page-0066.jpg`. In the dark theme the text is lighter than the highlight and an image's ink is darker, which is how the script tells them apart. A light page is refused. An image is found only where the highlight tints its background, as it did for every highlighted image in the first book.
 2. **`aligned.json`** from Steps 2 and 4. It gives each highlight's location, exported text and extent.
-3. **numpy, scipy and Pillow**, in a virtual environment inside the run directory, and `fissix` where the book's code is Python 2.
+3. **numpy, scipy and Pillow**, in a virtual environment inside the run directory. A book whose code is Python 2 also needs `fissix==26.10.29`.
 4. **node** with KaTeX, by `npm install katex` in the run directory, and Google Chrome to draw the sheets.
 5. **`swiftc`**, as for the other routes.
 
-Keep the run directory outside every repository, such as `~/Documents/Claude/kindle/<book>/`. It fills with the book's pages and text.
+Each book has its own run directory, outside every repository, such as `~/Documents/Claude/kindle/<slug>/`. It fills with the book's pages and text, so `shot_strips.py` refuses to run inside a git repository. These are the versions the first run used.
 
 ```bash
-python3 -m venv venv && venv/bin/pip install numpy scipy pillow fissix && npm install katex
+python3 -m venv venv && venv/bin/pip install numpy==2.6.0 scipy==1.18.1 pillow==13.0.0 && npm install --ignore-scripts katex@0.19.5
 ```
 
 `python` in the commands below is `venv/bin/python`.
@@ -701,15 +701,16 @@ python "$SKILL/scripts/shot_strips.py" probe --shots 'screenshots/*.jpg'
 python "$SKILL/scripts/shot_strips.py" cut
 ```
 
-`probe` measures the highlight colour, the text columns and the page margins, and writes them to `shots.json`. Check that file before cutting. It keeps only the most common colour, so add any other the owner highlights in. `cut` writes one strip per screen and column, `strips/0066L.png`, holding only the highlighted parts in black on white. It also crops each image inside them to its own file with a stable id, such as `crops/0066L2.png`.
+`probe` samples about 40 screens. It measures the highlight colour and the columns and rows that the highlights lie in, and writes them to `shots.json`. Check that file before cutting. It keeps only the most common colour and prints the rest, so add any other the owner highlights in. `cut` writes one strip per screen and column, `strips/0066L.png`, holding only the highlighted parts in black on white. It also crops each image inside them to its own file with a stable id, such as `crops/0066L2.png`.
 
 Act on what `cut` prints.
 
-1. **Missing numbers** are screens that were never captured.
-2. **Repeats** are page turns that did nothing. The first run had 15, in two stretches where the app had stuck. Check that the text runs on across each stretch, because a stuck app can skip a page as well.
-3. **White blocks** may be figures with a white background, which take no highlight colour and so reach no strip. Look at each on its screen. Both on the first run were small images between two highlights, and nothing was lost.
+1. **`CHECK` lines** name each screen with a strong colour that no strip shows. Open each one. It may be a highlight in another colour or outside the measured rows, which `shots.json` then has to include. It may also be a picture in colour or a panel of the app, which needs nothing. The first run had eight of these, and none was a highlight. The same lines name a light page, and an image that reaches outside its column.
+2. **Missing numbers** are screens that were never captured.
+3. **Repeats** are page turns that did nothing. The first run had 15, in two stretches where the app had stuck. Check that the text runs on across each stretch, because a stuck app can skip a page as well.
+4. **Light blocks** may be figures that kept their own background, which take no highlight colour and so reach no strip. Look at each on its screen. The route cannot crop one, so where it is highlighted, add it to the finished notes by hand. The three on the first run were not highlighted, and nothing was lost.
 
-Then open a few strips beside their screens, one of them with an image.
+Then open a few strips beside their screens, one of them with an image. After an edit to `shots.json`, cut again. Cutting never changes a strip that is already transcribed: it stops and names the strip instead.
 
 ### 2. Transcribe with agents
 
@@ -717,13 +718,13 @@ Then open a few strips beside their screens, one of them with an image.
 python "$SKILL/scripts/shot_blocks.py" batches --agents 9
 ```
 
-This splits the strips evenly by area into `batches/batch0.txt` and on. Give each agent one file and the brief in [templates/strip-brief.md](templates/strip-brief.md), and launch them together. Each writes `batches/batchN.md`. Then check the form.
+This splits the strips evenly by area into `batches/batch0.txt` and on. Launch one agent per file, together, with `subagent_type` set to `l3a0:strip-reader` and the brief in [templates/strip-brief.md](templates/strip-brief.md) as the prompt. That agent has Read and Write and no shell, because a page is untrusted input, and a reader with a shell would carry the owner's `gh` login past any line on it that reads as an instruction. Each agent writes `batches/batch0-1.md` and on. Then check the form.
 
 ```bash
 python "$SKILL/scripts/shot_blocks.py" report
 ```
 
-It names every strip and image with no transcription, every id used twice, and every block it cannot read. From here on, every correction goes in a batch file, and the later steps read it from there.
+It names every strip and image with no transcription, every id used twice, every block it cannot read, and every strip with fewer letters than its ink calls for. That last check finds an agent that stopped early. It misses a short loss on a long strip: with the last paragraph taken off 305 strips in turn, it named 244. From here on, every correction goes in a batch file. Run `report` again after each one, because the formula checks read the list it writes.
 
 ### 3. Check the words, the formulas and the code
 
@@ -734,20 +735,27 @@ node "$SKILL/scripts/shot_math.js" sheets
 python "$SKILL/scripts/shot_check.py" code
 ```
 
-Each command compares the transcription with something its agent did not see.
+Each command compares the transcription with something its agent did not see, but none covers the whole text.
 
 **Table:** What each check compares, and what it cannot show
 
 | Command | Compares with | Cannot show |
 | --- | --- | --- |
-| `words` | The text the notebook exported | Mistakes in a hidden highlight, which has no exported text |
+| `words` | The text the notebook exported | Mistakes in a hidden highlight, or in a cut one past the point where its export stops |
 | `check` | KaTeX's grammar | A formula that compiles and is wrong |
-| `sheets` | The equation's own image, by eye | Inline maths, which has no crop |
+| `sheets` | The equation's own image, by eye | Inline maths, and a display equation with no crop, whose strip it names |
 | `code` | Apple Vision's reading of the listing, and Python's grammar | Wrong indentation that still parses |
 
-Read every line of `check-words.txt`. Most are the notebook's flattened maths, and any that is not is a mistake. Then look at every picture in `sheets/`, which shows each display equation under its crop, and compare signs, hats and indices. Of the differences in `check-code.txt`, nearly all on the first run were Vision misreading a bracket. The `CASE` lines are a letter and its look-alike, such as `i` and `j`, so check those against the crop. A listing that does not parse may be right, such as one that shows a `>>>` prompt or that the page cuts short.
+Read every line of `check-words.txt`. Most are the notebook's flattened maths, and any that is not is a mistake. `check-letters.txt` holds the differences letter by letter with the maths included, and it is the only check on inline maths, so look there for a wrong symbol or index. Then look at every picture in `sheets/`, which shows each display equation under its crop, and compare signs, hats and indices. Of the differences in `check-code.txt`, nearly all on the first run were Vision misreading a bracket. The `CASE` lines are a letter and its look-alike, such as `i` and `j`, so check those against the crop. A listing that does not parse may be right, such as one that shows a `>>>` prompt or that the page cuts short.
 
-Two things have no second source: inline maths in a hidden highlight, and the figures' descriptions. Read those against their strips, or say in the hand-over that nobody did.
+Four things have no second source. On the first run, the first two were about 31% of the highlighted text.
+
+1. The words and inline maths of a hidden highlight.
+2. The same for a cut highlight, past the point where its export stops.
+3. A table that is an image.
+4. The figures' descriptions.
+
+Read those against their strips, or say in the hand-over that nobody did.
 
 ### 4. Split the text into highlights
 
@@ -757,20 +765,23 @@ python "$SKILL/scripts/shot_split.py"
 
 The strips do not say where one highlight ends and the next begins. A highlight with exported text is found by its opening words. The script places a hidden one by length: between two found starts, it picks the paragraph breaks that bring every highlight closest to its extent, by dynamic programming. On the first run it placed all 50 hidden highlights where that run's own checks had put them.
 
-Look at each `CHECK` line. A highlight much longer than its extent usually holds a table or dense maths, whose length is only estimated. A start that is wrong is fixed in one of two ways, which the script's docstring gives: a blank line in the batch file where one paragraph holds two highlights, or an entry in `starts.json`.
+Look at each `CHECK` line. A highlight is named when it is more than 60 characters and 12% from its extent, so a hidden one shorter than that can be wrong without a line. A highlight much longer than its extent usually holds a table or dense maths, whose length is only estimated. A start that is wrong is fixed in one of two ways, which the script's docstring gives: a blank line in the batch file where one paragraph holds two highlights, or an entry in `starts.json`.
 
 ### 5. Write the notes
 
 ```bash
 python "$SKILL/scripts/shot_notes.py" marks
-python "$SKILL/scripts/shot_notes.py" write out/<book>-highlights.md --publisher Wiley --year 2018
+python "$SKILL/scripts/shot_notes.py" write <slug>-highlights.md --publisher "<publisher>" --year <year>
 node "$SKILL/scripts/shot_math.js" check notes-formulas.json
-npx markdownlint-cli2 out/<book>-highlights.md
+echo '{"config": {"MD001": false, "MD013": false, "MD024": false}}' > .markdownlint-cli2.jsonc
+npx markdownlint-cli2@0.25.0 <slug>-highlights.md
 ```
 
-A list's bullets and numbers stand outside the highlight, so no strip shows them. `marks` reads them from the full pages with Apple Vision and lists the doubtful ones. Vision missed 62 on the first run. The list named 58 of them among 129 lines, so check each line against its page and set the wrong ones in `marks.json`. Then look through the numbered lists in the finished notes for the rest.
+A list's bullets and numbers stand outside the highlight, so no strip shows them. `marks` reads them from the full pages with Apple Vision and lists the doubtful ones. Vision missed or misread 62 on the first run. The list named 58 of them among 129 lines, so check each line against its page. Set the wrong ones in `marks.json`, whose form the script's docstring gives. Then look through the numbered lists in the finished notes for the rest.
 
-`write` gives each highlight the same heading as the other routes, copies the figures into `images/` beside the notes, and checks the finished file: one section per highlight, no broken or unused image link, and every fence and formula closed. Lint with the line-length rule off, because each paragraph is one line.
+`write` gives each highlight the same heading as the other routes, copies the figures into `images/` beside the notes, in the book's run directory, and checks the finished file: one section per highlight, no broken or unused image link, and every fence and formula closed. The lint runs with three rules off: each paragraph is one line, a book repeats its headings, and a highlight can open at any heading level.
+
+Of Step 6 below, these items apply to this route: the count of `### Location` sections, which `write` checks, the `db/` copy to delete, and the Chrome settings to restore. The build counts, the seam check and `qa_words.py` read files that only the other routes write.
 
 ## Step 6 — QA before declaring done
 

@@ -38,7 +38,8 @@ rendered pages.
 
 Proven on six real books: **3,040 highlights extracted, 1,229 of them export-blocked (678
 truncated + 551 fully hidden) — every one recovered**, with recovered text landing within a
-couple of characters of the Kindle app's own position ruler (median residual 0–2). Every
+couple of characters of the Kindle app's own position ruler (median residual 0–1 on the first five books,
+and 3 on the sixth, where the length of its maths is only estimated). Every
 gotcha in the skill was earned by real debugging across those runs. The fifth run turned the recovery
 into scripts. They read each highlight's known character length from the Kindle app, sweep the reader,
 match recognized words to the reader's own highlight overlays, and check every recovered span against
@@ -76,7 +77,8 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    Swift helpers with `swiftc` on first use: an Apple Vision text pass and a CoreGraphics band crop.
 5. **python3** — builds the final Markdown and runs a localhost receiver
    (`127.0.0.1:8931`) that the reader page POSTs captures to.
-6. **For the screenshot route only:** numpy, scipy and Pillow for python3, and node with KaTeX.
+6. **For the screenshot route only:** your own screenshots of every highlighted page in the app's dark theme,
+   numpy, scipy and Pillow for python3, node with KaTeX, and fissix where the book's code is Python 2.
 
 #### What it does, briefly
 
@@ -86,8 +88,9 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
 3. For blocked text, captures the Cloud Reader's rendered pages via canvas (no OS screenshots
    needed), OCRs them locally with Apple Vision (zero tokens), and cuts the text to the known
    positions.
-4. Starting from page screenshots instead, cuts the highlighted parts into strips, has agents transcribe them,
-   and checks the words, formulas and code against independent sources.
+4. Starting from page screenshots instead, cuts the highlighted parts into strips and has agents transcribe
+   them, so those images reach the model provider. It checks the exported words, the display equations and the
+   code against other sources, and lists what has no second source.
 5. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 

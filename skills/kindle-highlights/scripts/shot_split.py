@@ -19,8 +19,8 @@ can be set by hand:
   * A start that length places wrongly. Write starts.json as {"<start>": "<opening words, or an image id>"}, where <start>
     is the highlight's start position in aligned.json.
 
-ranges.json holds the blocks of each highlight, and a digest of the transcriptions they were made from. shot_notes.py
-refuses it when a batch file has changed since, so run this script again after each correction.
+ranges.json holds the blocks of each highlight, and a digest of what they were made from. shot_notes.py refuses it when a
+batch file, aligned.json or starts.json has changed since, so run this script again after each correction.
 """
 import json
 import os
@@ -181,7 +181,7 @@ def main():
                 starts[k] = i
                 placed.append(k)
     ranges = [[starts[k], starts[k + 1] if k + 1 < len(hs) else len(blocks)] for k in range(len(hs))]
-    write_text('ranges.json', json.dumps({'digest': digest(blocks), 'ranges': ranges}) + '\n')
+    write_text('ranges.json', json.dumps({'digest': digest(blocks, hs), 'ranges': ranges}) + '\n')
     off = [sum(sizes[s:e]) - h['extent'] for (s, e), h in zip(ranges, hs)]
     for line in notes:
         print('CHECK', line)

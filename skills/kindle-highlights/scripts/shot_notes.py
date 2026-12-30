@@ -8,21 +8,25 @@ Run from the RUN DIRECTORY, after shot_split.py:
 
 A list's bullet or number stands to the left of the highlight, so no strip shows it. marks reads every highlighted screen
 with Apple Vision, once, into pages-ocr/, and matches each paragraph with its line on the page to see what stands before
-it. It needs macOS, `swiftc` and Pillow, and shots.json. It prints the paragraphs whose marker is doubtful, such as an indented
-one that got none, because Vision misses some. Look at those on the page and set the wrong ones by hand in marks.json, a list such as
+it. It needs macOS, `swiftc` and Pillow, and shots.json. It prints where the bullets stand and which it took for inner ones,
+and the paragraphs whose marker is doubtful, such as an indented one that got none, because Vision misses some. Look at
+those on the page and set the wrong ones by hand in marks.json, a list such as
 
-    [{"strip": "0066L", "starts": "Low price", "mark": "•"}]
+    [{"strip": "0066L", "starts": "Silk is light", "mark": "•"}]
 
 where mark is the marker as printed, "• •" for a bullet inside a list item, or "" for none. Without marks-found.json,
 write keeps the markers that the transcriptions hold.
 
 write gives each highlight a heading with its Kindle location and colour, as build_notes.py does, and the text as a block
-quote. Equations are LaTeX, listings are code blocks, and each figure is copied into images/ under its number in the book.
+quote. build_notes.py is the source of that form, so a change to it there is made in write_notes too. Equations are LaTeX,
+listings are code blocks, and each figure is copied into images/ under its number in the book.
 A rerun needs --force to replace the notes, because anything typed into them is lost. It then checks the finished file and
 writes notes-formulas.json, so `node shot_math.js check notes-formulas.json` can compile every formula as it now stands.
 """
 import argparse
 import difflib
+import filecmp
+import hashlib
 import json
 import os
 import re
@@ -33,7 +37,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_notes import check_output  # noqa: E402
 from safe_output import write_text  # noqa: E402
-from shot_blocks import CAPTION, MATH, digest, highlights, load, norm, stream, strip_table  # noqa: E402
+from shot_blocks import (CAPTION, MATH, digest, highlights, load, norm, stream, strip_table,  # noqa: E402
+                         write_formulas)
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -43,7 +48,7 @@ INNER = '• •'  # the mark of a bullet inside a list item
 MARKER = re.compile(rf'\s*(?:((?:\d{{1,2}}|[a-z]|[ivxIl]{{1,4}})[.)])(?!\d)\s*|([{BULLETS}])\s*|([-–])\s+)')
 ALONE = re.compile(rf'\s*((?:\d{{1,2}}|[a-z]|[ivx]{{1,4}})[.)]?|[{BULLETS}\-.])\s*$')
 TYPED = re.compile(r'(- |\d+\. |[a-z]\. )')  # a marker that a transcription holds
-NESTED = 0.0187  # how far right of the column's edge an inner bullet stands, as a share of the page's width
+INWARD = 0.006  # how much further right than the outer bullets an inner one stands at least, as a share of the page's width
 SPREAD = 0.003  # how far apart, as a share of the page's width, two lines of one indent are read
 SUPER = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 
@@ -67,8 +72,11 @@ def read_pages():
     except ImportError:
         sys.exit('Pillow is missing: install it, such as in a virtual environment in the run directory')
     os.makedirs('pages-ocr', exist_ok=True)
-    paths = {s['screen']: f"pages-ocr/{os.path.splitext(os.path.basename(s['screen']))[0]}.tsv" for s in table}
-    todo = [p for p, out in paths.items() if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(p)]
+    paths = {}  # each reading is named for its screenshot's content, so a screen captured again is read again
+    for shot in dict.fromkeys(s['screen'] for s in table):
+        made = hashlib.sha256(open(shot, 'rb').read()).hexdigest()[:16]
+        paths[shot] = f'pages-ocr/{os.path.splitext(os.path.basename(shot))[0]}-{made}.tsv'
+    todo = [p for p, out in paths.items() if not os.path.exists(out)]
     if todo:
         from cutter import ensure_bin
         import subprocess
@@ -88,7 +96,8 @@ def read_pages():
         # a marker hangs in the gap left of its column, so a column reaches back to the middle of that gap
         x0 = (edges[c - 1][1] + edges[c][0]) / 2 / width if c else 0
         x1 = (edges[c][1] + edges[c + 1][0]) / 2 / width if c + 1 < len(edges) else 1
-        rows = [line.split('\t', 2) for line in open(paths[s['screen']], encoding='utf-8').read().split('\n') if line.count('\t') >= 2]
+        rows = [line.split('\t', 2) for line in open(paths[s['screen']], encoding='utf-8').read().split('\n')
+                if line.count('\t') >= 2]
         lines[s['name']] = sorted((float(y), float(x), t) for y, x, t in rows
                                   if float(y) > cfg['top'] / 2 / height and x0 <= float(x) < x1)
         left[s['name']] = edges[c][0] / width
@@ -123,10 +132,16 @@ def marker(b, lines, below):
     return y, x, ''
 
 
+def outermost(places):
+    """Return where the outer bullets stand: the leftmost place that three or more share, or else the leftmost of all."""
+    shared = [x for x in places if sum(abs(x - y) <= SPREAD for y in places) >= 3]
+    return min(shared or places, default=0)
+
+
 def find_marks():
     blocks = stream()
     lines, left = read_pages()
-    found, seen, below = [], [], {}
+    found, seen, below, hits = [], [], {}, []
     for b in blocks:
         if b['kind'] != 'P':
             continue
@@ -134,11 +149,19 @@ def find_marks():
         hit = marker(b, lines[strip], below.get(strip, 0))
         if hit:
             below[strip] = hit[0] + 0.005
-        if not listed(b):
-            continue
+        if listed(b):
+            hits.append((b, hit))
+    bullets = [hit[1] - left[b['strip']] for b, hit in hits if hit and hit[2] in tuple(BULLETS + '-–.')]
+    outer = outermost(bullets)
+    inner = [x for x in bullets if x - outer >= INWARD]
+    if inner:
+        print(f'{len(bullets) - len(inner)} bullets stand near {outer:.1%} of the page from the column, and {len(inner)} at '
+              f'{min(inner):.1%} or more, taken as bullets inside a list item. Look at one of those.')
+    for b, hit in hits:
+        strip = b['strip']
         mark = read = hit[2] if hit else ''
         if mark in tuple(BULLETS + '-–.'):
-            mark = INNER if mark and hit[1] - left[strip] >= NESTED else mark and '•'
+            mark = INNER if hit[1] - left[strip] - outer >= INWARD else '•'
         elif mark and not mark.endswith('.'):
             mark = mark.rstrip(')') + '.'
         typed = TYPED.match(b['text'])
@@ -197,7 +220,8 @@ def set_marks(blocks):
         b.setdefault('mark', '' if not typed else '•' if typed[1] == '- ' else typed[1].strip())
     if os.path.exists('marks.json'):
         for m in json.load(open('marks.json', encoding='utf-8')):
-            hits = [b for b in paragraphs if b['strip'] == m['strip'] and (b['text'].startswith(m['starts']) or untyped(b['text']).startswith(m['starts']))]
+            hits = [b for b in paragraphs if b['strip'] == m['strip']
+                    and any(t.startswith(m['starts']) for t in (b['text'], untyped(b['text'])))]
             if len(hits) != 1:
                 sys.exit(f"marks.json: {len(hits)} paragraphs on strip {m['strip']} open with {m['starts']!r}. Copy the opening "
                          'words as shot_notes.py marks prints them, and give more of them where several match.')
@@ -278,11 +302,15 @@ def quote(blocks, images):
 def write_notes(o):
     blocks, data = stream(), load('aligned.json', 'align_extents.py')
     hs, book, split = highlights(), data.get('book', {}), load('ranges.json', 'shot_split.py')
-    if split['digest'] != digest(blocks) or len(split['ranges']) != len(hs):
-        sys.exit('ranges.json was made from other transcriptions: run shot_split.py again')
+    if split['digest'] != digest(blocks, hs):
+        sys.exit('the transcriptions, aligned.json or starts.json changed after ranges.json was made: run shot_split.py again')
     check_output(o.out, o.force)
     set_marks(blocks)
     images, folder = name_images(blocks), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images')
+    for ident, name in images.items():
+        there = os.path.join(folder, name)
+        if os.path.exists(there) and not o.force and not filecmp.cmp(f'crops/{ident}.png', there, shallow=False):
+            sys.exit(f'{there} holds another image, perhaps from another book: write to a folder of its own, or pass --force')
     count = {k: sum(b['kind'] == k for b in blocks) for k in ('EQ', 'CODE', 'TABLE', 'FIG')}
     title, author = ' '.join((book.get('title') or 'UNKNOWN TITLE').split()), book.get('author') or 'UNKNOWN AUTHOR'
     cite = ', '.join(x for x in (o.edition, o.publisher, o.year) if x)
@@ -293,7 +321,8 @@ def write_notes(o):
                'carry a `↻` tag.') if cut or hidden else ''
     lines = [
         f'# {title} — Kindle Highlights', '',
-        f'**{author}**' + (f' · {cite}' if cite else '') + ' · Kindle' + (f" (ASIN {book['asin']})" if book.get('asin') else ''), '',
+        f'**{author}**' + (f' · {cite}' if cite else '') + ' · Kindle'
+        + (f" (ASIN {book['asin']})" if book.get('asin') else ''), '',
         f"{len(hs)} highlights · {sum(bool(h.get('note')) for h in hs)} notes · "
         + (f'all highlights {colors[0]}' if len(colors) == 1 else f"colors: {', '.join(colors)}")
         + f". Quoted verbatim and located by Kindle location number. The text, with {count['EQ']} display equations, "
@@ -349,12 +378,15 @@ def check_notes(path, wanted, folder):
             plain = re.sub(r'`[^`]*`', '', body).replace(r'\$', '')
             if plain.count('$') % 2:
                 bad.append(f'line {n} has a dollar sign with no partner')
+            bare = MATH.sub('', plain)
+            if re.search(r'!\[[^\]]*\]\((?!images/)|</?(?!sup>)[a-zA-Z][\w-]*(?:\s[^<>]*)?/?>', bare):
+                bad.append(f'line {n} holds an HTML tag or an image from elsewhere, which a reader\'s program may load')
             if '[[' in plain and re.search(r'\[\[(EQ|CODE|FIG|TABLE) ', plain):
                 bad.append(f'line {n} still holds an image marker')
             found += [{'id': None, 'strip': where, 'display': False, 'tex': m[1]} for m in MATH.finditer(plain)]
     if code or math is not None:
         bad.append('a code fence or an equation never closes')
-    write_text('notes-formulas.json', json.dumps(found, indent=0, ensure_ascii=False) + '\n')
+    write_formulas('notes-formulas.json', found)
     print(f'{sections} sections, {len(linked)} image links, {len(found)} formulas -> notes-formulas.json')
     for line in bad:
         print('CHECK', line)
