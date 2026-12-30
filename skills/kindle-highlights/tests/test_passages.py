@@ -175,9 +175,10 @@ def test_cuts(d):
     """The cut never falls inside a tag or a formula, and goes no earlier than the row's own words."""
     for name, start in [('a raised number', '<sup>1</sup> Rivers rise'), ('a fraction', '$\\frac{1}{2}$ of all herons'),
                         ('a formula with no letters', '$\\beta$ is the share'),
-                        ('a formula with a star', '$f^*$ is the share')]:
+                        ('a formula with a star', '$f^*$ is the share'),
+                        ('a formula with an ellipsis', '$\\beta + ... + \\beta$ is the share')]:
         text = start + ' that a dry year leaves behind in the marsh.'
-        given = text.replace('<sup>1</sup>', '1').replace('$\\frac{1}{2}$', '12').replace('$\\beta$ ', '').replace('$f^*$', 'f*')
+        given = text.replace('<sup>1</sup>', '1').replace('$\\frac{1}{2}$', '12').replace('$\\beta$ ', '').replace('$f^*$', 'f*').replace('$\\beta + ... + \\beta$ ', '')
         r, got = split(d, [[f'{ONE} {text}']], [row(1, ONE), row(2, given)])
         check(f'a highlight that starts with {name} is not cut inside it', got == [[ONE], [text]] and 'left alone' not in r.out, r.out)
     for name, first, second in [('a footnote mark', ONE + '<sup>†</sup>', TWO),
@@ -185,7 +186,6 @@ def test_cuts(d):
                                 ('a price with a price after it', 'He sold it at “$5.”', '“$6 is the price.”'),
                                 ('a dollar sign before a price', 'He drew a $-sign.', '“$5 is the price.”'),
                                 ('a dollar sign in words', 'The $-sign and', 'the US$ rose.'),
-                                ('a dollar sign at the end of a sentence', 'He drew a $-sign.', 'US$ prices rose.'),
                                 ('a price in quotation marks', '“It cost $5.”', 'US$ prices rose.'),
                                 ('a price with a footnote', 'It cost $5.<sup>3</sup>', 'US$ prices rose.'),
                                 ('a price at the end of a sentence', 'It cost $5.', 'US$ prices rose.'),
@@ -257,16 +257,26 @@ def test_cuts(d):
     r = run(d, 'passage_split.py', 'stored')
     check('a list item that starts a highlight is no doubt', r.returncode == 0 and 'CHECK' not in r.out, r.out)
     text = 'He waits in a heron house.'
-    for page, name in (text, ''), ('q' + text, 'one with a stray letter'):
+    for page, name in (text, ''), ('q' + text, 'one with a stray letter'), (text.replace('house', 'hous'), 'one that lacks a letter'):
         put(d / 'passages.json', {'passages': [{'paras': [page]}]})
         put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 12], [13, len(text)]]})
         r = run(d, 'passage_split.py', 'stored')
         check(f'{name or "a passage as long as its stored text"} is {"" if name else "not "}reported',
               ('from its stored length, so' in r.out) == bool(name), r.out)
+    load = 'The load is $x$.'
+    put(d / 'passages.json', {'passages': [{'paras': [f'{load} {ONE}']}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 15], [16, 15 + len(ONE)]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a formula at a seam is reported by stored positions', 'a formula or an equation between them' in r.out, r.out)
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 16], [17, len(text)]]})
     put(d / 'passages.json', {'passages': [{'paras': [text]}]})
     r = run(d, 'passage_split.py', 'stored')
     check('a start two characters off is reported', "'heron house.', 2 characters before" in r.out, r.out)
+    lines = ['The boats came home.', 'He rows.', 'No', 'Nobody is near.']
+    put(d / 'passages.json', {'passages': [{'paras': lines}]})
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 30], [31, 48]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a paragraph as short as the breaks before it is reported', 'as likely' in r.out, r.out)
     lines = ['He rows.', 'He rests.', 'So it is', TWO]
     put(d / 'passages.json', {'passages': [{'paras': lines}]})
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 25], [26, 25 + len(TWO)]]})
@@ -449,25 +459,31 @@ def test_database_copy(d):
                # each signal starts from a known state, because a suite run in the background inherits an ignored SIGINT
                "signal.signal(name, signal.SIG_IGN if how == 'ignored' else\n"
                "              signal.default_int_handler if name == signal.SIGINT else signal.SIG_DFL)\n"
-               "if how == 'twice': signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
                "def connect(path):\n"
                "    print('copied', os.path.exists(path), flush=True)\n"
-               "    os.kill(os.getpid(), name)\n"
+               "    if how != 'late': os.kill(os.getpid(), name)\n"
                "    return real(path)\n"
                "def twice(*a, **k):\n"
-               "    os.kill(os.getpid(), signal.SIGHUP)\n"
+               "    os.kill(os.getpid(), name)\n"
                "    return remove(*a, **k)\n"
                "sqlite3.connect = connect\n"
-               "if how == 'twice': shutil.rmtree = twice\n"
+               "if how in ('twice', 'late'): shutil.rmtree = twice\n"
                "runpy.run_path(sys.argv[0], run_name='__main__')")
+    after = ("import signal, sys; sys.path.insert(0, sys.argv[1]); import align_extents as a\n"
+             "held = [signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)]\n"
+             "with a.open_copy('plain.db'): inside = signal.getsignal(signal.SIGTERM)\n"
+             "print(held == [signal.getsignal(n) for n in (signal.SIGINT, signal.SIGTERM)], inside != held[1])")
+    r = subprocess.run([sys.executable, '-c', after, str(SCRIPTS)], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       encoding='utf-8')
+    check('a script can be stopped as usual once its copy is gone', r.stdout.strip() == 'True True', r.stdout)
     for script, wrote in (['passage_find.py', '--asin', ASIN], 'wrote extents.json'), (aligned, 'aligned.json'):
-        for name, how in ('SIGTERM', 'once'), ('SIGHUP', 'once'), ('SIGTERM', 'twice'), ('SIGINT', 'once'), ('SIGHUP', 'ignored'):
+        for name, how in [(n, h) for n in ('SIGTERM', 'SIGHUP', 'SIGINT', 'SIGQUIT') for h in ('once', 'twice', 'late', 'ignored')]:
             r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / script[0]), name, how, *script[1:], '--db', 'plain.db'],
                                cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8',
                                env={**os.environ, 'TMPDIR': str(tmp)})
             check(f'{script[0]} leaves no copy with {name} {how}', 'copied True' in r.stdout and not list(tmp.iterdir()), r.stdout)
-            check(f'and it {"runs on, as under nohup" if how == "ignored" else "stops"}', (wrote in r.stdout) == (how == 'ignored'),
-                  r.stdout)
+            runs = how in ('ignored', 'late')  # nohup ignores one, and a late one finds the work done
+            check(f'and it {"runs on" if runs else "stops"}', (wrote in r.stdout) == runs, r.stdout)
         r = run(d, *script, '--db', 'amzn1.account.X/none.db', TMPDIR=str(tmp))
         check(f'{script[0]} refuses a database it cannot read without its path', r.returncode == 1 and 'cannot copy' in r.out
               and 'amzn1' not in r.out, r.out)

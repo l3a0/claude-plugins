@@ -18,7 +18,7 @@ A PASSAGE is one unbroken stretch of highlight colour, in book order. It may hol
 paragraph is Markdown as the finished notes should show it, so a literal * or $ in the book has a backslash before it. A list
 item starts with its marker, `- ` or `1. `, which the colour and the export usually leave out. A figure is an image link such
 as `![A boat](images/boat.png)`, and a display equation is a paragraph of its own such as `$$x + 1$$`. None of the three counts
-as highlighted text, because the export and the database leave them out. Any other key of a passage, such as the screen it is
+as highlighted text, because neither the export nor a stored length holds their text. Any other key of a passage, such as the screen it is
 on, is left alone.
 """
 import difflib

@@ -242,7 +242,7 @@ needed; it's a SQLite file:
    a bare `open kindle://…` may route to the **classic** Kindle.app, whose data lives elsewhere.
    The new app is bundle `com.amazon.Lassen`. Wait ~30 s for the annotation sync.
 2. Read `~/Library/Containers/com.amazon.Lassen/Data/Library/KSDK/amzn1.account.*/ksdk_annotation_v1.db`
-   (copy it + `-wal` aside first), table `server_view`, rows where `dataset_id LIKE '<ASIN>%'`.
+   (copy it + `-wal` aside first, and delete that copy afterwards), table `server_view`, rows where `dataset_id LIKE '<ASIN>%'`.
    Each `serialized_payload` is JSON with `start_position.shortPosition` / `end_position.shortPosition`
    and `type: "HIGHLIGHT"`.
 3. Sorted by position, the rows align **1:1** with the scraped highlights sorted by location.
@@ -267,7 +267,7 @@ The script then prints the checks. The **residual** is the extent minus the leng
 residual of 0 means the two agree exactly. Expect 0 and −1 to dominate on the fully exported rows. It also prints
 the truncated and hidden counts, where the hidden run starts, and the blocked highlights clustered by position gap
 with the sweep span each cluster needs. A count mismatch means the app has not synced yet or the scrape missed a page.
-The copy is temporary, and the script removes it.
+The copy is temporary, and the script removes it. It refuses to run inside a git repository.
 
 ## Step 5 — recover blocked highlights from the Cloud Reader
 
@@ -907,6 +907,8 @@ Of Step 6 below, only the count of sections applies here, and the script checks 
 - If the run used the `osascript` fallback or `cjs.sh`, turn off Chrome's View → Developer → Allow JavaScript from Apple
   Events, and remove the terminal's Chrome entry under System Settings → Privacy & Security → Automation if it
   was granted for this run.
+- A run directory from before version 0.6.116 of the plugin can hold a `db/` folder with a copy of the app's database. Delete
+  it. It holds every book's highlights for the account, not just this one.
 - Display settings restored from the snapshot; localhost receiver stopped; your reader and
   notebook tabs closed; note that the run moves the book's furthest-read position (the user
   can decline the sync prompt on next open).

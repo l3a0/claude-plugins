@@ -13,7 +13,9 @@ text starts, if the two touch, and otherwise where the colour ends. A row's text
 the page by a misread letter, so the script weighs every place for every row together. A highlight usually starts where a
 passage, a paragraph or a sentence does, and leaves no highlighted text over.
 
-stored cuts each passage at the stored lengths, moved to the nearest start of a paragraph, a sentence or a word.
+stored cuts each passage at the stored lengths, moved to the nearest start of a paragraph, a sentence or a word. It reports a
+passage that is longer or shorter than its stored text, but a stray letter can hide where the passage has several paragraphs,
+because the database may count one character for each break.
 
 Every highlighted character goes to one highlight, and the script compares the two before it writes. It exits 1 and writes
 nothing where one is lost, where a row is not found, or where a passage has no row. A passage with no letters, such as a figure,
@@ -35,9 +37,10 @@ from passages import (LIST, digest, letters, load_export, load_passages, outside
                       write_text, UNREAD)
 
 # A tag, a formula, a figure or an equation is never cut inside. A dollar sign before a digit is a price. Neither is text between
-# two of them a formula where a sentence ends or two words stand in a row, or with a space just inside either one. So `$2x$` and `$\text{two words}$` are
-# not seen as formulas.
-FORMULA = r'(?<![\\$])\$(?![\s$\d])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,}|[.?!]\s)[^$])*?(?<![\\\s])\$(?![$\d])'
+# two of them a formula with two words in a row, or with a space just inside either one. So `$2x$` and `$\text{two words}$` are
+# not seen as formulas. Any other dollar sign in the book needs the backslash that passages.py asks for. Without it, `$-sign. US$`
+# is read as one, and passage_pair.py lists the text that moved.
+FORMULA = r'(?<![\\$])\$(?![\s$\d])(?:(?!(?<![\\A-Za-z])[A-Za-z]{2,}\s+[A-Za-z]{2,})[^$])*?(?<![\\\s])\$(?![$\d])'
 SPAN = re.compile(r'<(su[bp])>.*?</\1>|' + FORMULA + '|' + UNREAD.pattern, re.S)
 OPENING = '“‘"\'([{*$\\¿¡'  # what may stand before the first letter of a highlight, and belongs to it
 WINDOW = 24  # letters in a row that must match exactly to suggest a place for text with a misread letter
@@ -292,7 +295,8 @@ def by_stored(passages, stored):
             n += 1
         over = lengths[k - 1] - (e - s + 1)
         if len(rows) > 1 and not 1 - len(p['paras']) <= over <= 0:  # the database may count one for each paragraph break
-            print(f'CHECK passage {p["at"]} is {over:+d} characters from its stored length, so where it is cut may be a word off: '
+            print(f'CHECK passage {p["at"]} is {over:+d} characters from its stored length, so where it is cut may be a word off, unless a formula in it '
+                  f'explains that: '
                   f'{p["paras"][0][:60]!r}')
         cuts = [(0, 0)]
         for a, _ in rows[1:]:
@@ -300,12 +304,12 @@ def by_stored(passages, stored):
             if cut is None:
                 sys.exit(f'passage {p["at"]} holds {len(rows)} stored highlights, and it has no start of a word for each one')
             cuts.append(cut)
-            near = 1 if not cut[1] else near  # the start of a paragraph is no doubt
-            if not -1 <= off <= 0 or cut != word or near > 1:
+            doubt = sum(1 for _, i in near if cut[1] or not i) > 1  # only another paragraph's start is as likely as one
+            if not -1 <= off <= 0 or cut != word or doubt:
                 print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, {abs(off)} characters '
                       f'{"after" if off > 0 else "before"} its stored position' + (
                           f', because a sentence starts there. The nearest word is {opening(p["paras"], word)!r}' if cut != word
-                          else ', and a short word beside it is as likely' if near > 1 else ''))
+                          else ', and a short word beside it is as likely' if doubt else ''))
         text = Text([p])
         for (a, b), here, stop in zip(rows, cuts, [*cuts[1:], (len(p['paras']), 0)]):
             paras = [t for _, t in slices(text, here, stop)]
@@ -322,12 +326,12 @@ def opening(paras, place):
 
 
 def nearest(paras, want, after):
-    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place, how many words
-    start where the place may be) for a highlight want characters into a passage.
+    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place, the starts of
+    words where the place may be) for a highlight want characters into a passage.
 
     A start of a paragraph or a sentence is likelier than another word a few characters nearer. The first three are None at the
     end. The stored place may count one character for the space before the highlight, or for each paragraph break before it."""
-    best, word, seen, near = (None, None, None), (None, None), 0, 0
+    best, word, seen, near = (None, None, None), (None, None), 0, []
     for q, t in enumerate(paras):
         if not letters(t)[0]:
             continue  # a figure or an equation is no part of the stored lengths
@@ -338,7 +342,8 @@ def nearest(paras, want, after):
                 continue
             rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
             off = seen + len(words(t[:i])) - want
-            near += -max(1, q) <= off <= 0
+            if -max(1, q) <= off <= 0:
+                near.append((q, i))
             if best[0] is None or abs(off) + rare < best[0]:
                 best = abs(off) + rare, (q, i), off
             if word[0] is None or abs(off) < word[0]:

@@ -41,28 +41,28 @@ def open_copy(db_path):
     """Open a temporary copy of the database and its write-ahead log, so that nothing opens the app's own file.
 
     The copy holds the notes and highlights of every book on the account, so it goes when the script ends or is stopped."""
-    def stop(*_):
-        for one in caught:
-            signal.signal(one, signal.SIG_IGN)  # a second one would stop the removal
-        sys.exit('stopped')
-    every = [getattr(signal, name) for name in ('SIGTERM', 'SIGHUP') if hasattr(signal, name)]
-    caught = [one for one in every if signal.getsignal(one) != signal.SIG_IGN]  # nohup ignores one, and that stays
-    for one in caught:
-        signal.signal(one, stop)
-    with tempfile.TemporaryDirectory() as folder:
-        outside_git(folder)
-        local = os.path.join(folder, 'ksdk_annotation_v1.db')
-        try:
-            shutil.copy(db_path, local)
-            if os.path.exists(db_path + '-wal'):
-                shutil.copy(db_path + '-wal', local + '-wal')
-        except OSError as e:  # the path names the user's Amazon account, so leave it out
-            sys.exit(f'cannot copy the annotation database: {e.strerror}')
-        db = sqlite3.connect(local)
-        try:
-            yield db
-        finally:
-            db.close()
+    names = [getattr(signal, name) for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT') if hasattr(signal, name)]
+    before = {one: signal.getsignal(one) for one in names if signal.getsignal(one) not in (signal.SIG_IGN, None)}  # nohup
+    for one in before:
+        signal.signal(one, lambda *_: sys.exit('stopped'))
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                outside_git(folder)
+                local = os.path.join(folder, 'ksdk_annotation_v1.db')
+                shutil.copy(db_path, local)
+                if os.path.exists(db_path + '-wal'):
+                    shutil.copy(db_path + '-wal', local + '-wal')
+                with contextlib.closing(sqlite3.connect(local)) as db:
+                    yield db
+            except OSError as e:  # the path names the user's Amazon account, so leave it out
+                sys.exit(f'cannot copy the annotation database: {e.strerror}')
+            finally:
+                for one in before:  # one that came during the removal would stop it
+                    signal.signal(one, signal.SIG_IGN)
+    finally:
+        for one, how in before.items():
+            signal.signal(one, how)
 
 
 def load_db_rows(db_path, asin):
