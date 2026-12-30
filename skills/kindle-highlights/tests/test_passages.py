@@ -252,10 +252,11 @@ def test_cuts(d):
     check('a figure with a stored position of its own is a highlight of its own',
           [s['paras'] for s in get(d / 'sections.json')['sections']] == [[ONE], ['![A boat](images/boat.png)'], [TWO]]
           and 'CHECK passage 2 has no letters' in r.out, r.out)
-    put(d / 'passages.json', {'passages': [{'paras': [ONE, f'- {TWO}']}]})
-    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [len(ONE) + 1, len(ONE + TWO)]]})
-    r = run(d, 'passage_split.py', 'stored')
-    check('a list item that starts a highlight is no doubt', r.returncode == 0 and 'CHECK' not in r.out, r.out)
+    for mark in '-', '1.':
+        put(d / 'passages.json', {'passages': [{'paras': [ONE, f'{mark} {TWO}']}]})
+        put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, len(ONE)], [len(ONE) + 1, len(ONE + TWO)]]})
+        r = run(d, 'passage_split.py', 'stored')
+        check(f'a list item with {mark} that starts a highlight is no doubt', r.returncode == 0 and 'CHECK' not in r.out, r.out)
     text = 'He waits in a heron house.'
     for page, name in (text, ''), ('q' + text, 'one with a stray letter'), (text.replace('house', 'hous'), 'one that lacks a letter'):
         put(d / 'passages.json', {'passages': [{'paras': [page]}]})
@@ -277,6 +278,12 @@ def test_cuts(d):
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 30], [31, 48]]})
     r = run(d, 'passage_split.py', 'stored')
     check('a paragraph as short as the breaks before it is reported', 'as likely' in r.out, r.out)
+    lines = [' '.join(['The boats came home.'] * 9), 'He rows.', 'He rests.', 'Was he at home? No.', 'Nobody is near.']
+    put(d / 'passages.json', {'passages': [{'paras': lines}]})
+    at = sum(len(x) + 1 for x in lines[:3]) + len('Was he at home? ') + 1
+    put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, at - 1], [at, at + len('No. Nobody is near.') - 1]]})
+    r = run(d, 'passage_split.py', 'stored')
+    check('a last sentence as short as the breaks before it is reported', 'as likely' in r.out, r.out)
     lines = ['He rows.', 'He rests.', 'So it is', TWO]
     put(d / 'passages.json', {'passages': [{'paras': lines}]})
     put(d / 'extents.json', {'asin': ASIN, 'rows': [[1, 25], [26, 25 + len(TWO)]]})
@@ -476,6 +483,13 @@ def test_database_copy(d):
     r = subprocess.run([sys.executable, '-c', after, str(SCRIPTS)], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        encoding='utf-8')
     check('a script can be stopped as usual once its copy is gone', r.stdout.strip() == 'True True', r.stdout)
+    second = ("import signal, sys; sys.path.insert(0, sys.argv[1]); import align_extents as a\n"
+              "with a.open_copy('plain.db'):\n"
+              "    try: signal.getsignal(signal.SIGTERM)()\n"
+              "    except SystemExit: print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN)")
+    r = subprocess.run([sys.executable, '-c', second, str(SCRIPTS)], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       encoding='utf-8')
+    check('a second signal before the removal starts is ignored', r.stdout.strip() == 'True', r.stdout)
     for script, wrote in (['passage_find.py', '--asin', ASIN], 'wrote extents.json'), (aligned, 'aligned.json'):
         for name, how in [(n, h) for n in ('SIGTERM', 'SIGHUP', 'SIGINT', 'SIGQUIT') for h in ('once', 'twice', 'late', 'ignored')]:
             r = subprocess.run([sys.executable, '-c', stopped, str(SCRIPTS / script[0]), name, how, *script[1:], '--db', 'plain.db'],

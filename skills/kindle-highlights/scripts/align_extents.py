@@ -43,8 +43,16 @@ def open_copy(db_path):
     The copy holds the notes and highlights of every book on the account, so it goes when the script ends or is stopped."""
     names = [getattr(signal, name) for name in ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT') if hasattr(signal, name)]
     before = {one: signal.getsignal(one) for one in names if signal.getsignal(one) not in (signal.SIG_IGN, None)}  # nohup
+
+    def ignore():  # a signal that came during the removal would stop it
+        for one in before:
+            signal.signal(one, signal.SIG_IGN)
+
+    def stop(*_):
+        ignore()  # here too, because a second one can come before the removal starts
+        sys.exit('stopped')
     for one in before:
-        signal.signal(one, lambda *_: sys.exit('stopped'))
+        signal.signal(one, stop)
     try:
         with tempfile.TemporaryDirectory() as folder:
             try:
@@ -58,8 +66,7 @@ def open_copy(db_path):
             except OSError as e:  # the path names the user's Amazon account, so leave it out
                 sys.exit(f'cannot copy the annotation database: {e.strerror}')
             finally:
-                for one in before:  # one that came during the removal would stop it
-                    signal.signal(one, signal.SIG_IGN)
+                ignore()
     finally:
         for one, how in before.items():
             signal.signal(one, how)

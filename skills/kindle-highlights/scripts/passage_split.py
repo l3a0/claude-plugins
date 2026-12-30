@@ -295,16 +295,15 @@ def by_stored(passages, stored):
             n += 1
         over = lengths[k - 1] - (e - s + 1)
         if len(rows) > 1 and not 1 - len(p['paras']) <= over <= 0:  # the database may count one for each paragraph break
-            print(f'CHECK passage {p["at"]} is {over:+d} characters from its stored length, so where it is cut may be a word off, unless a formula in it '
-                  f'explains that: '
-                  f'{p["paras"][0][:60]!r}')
+            print(f'CHECK passage {p["at"]} is {over:+d} characters from its stored length, so where it is cut may be a word '
+                  f'off, unless a formula in it explains that: {p["paras"][0][:60]!r}')
         cuts = [(0, 0)]
         for a, _ in rows[1:]:
             cut, word, off, near = nearest(p['paras'], a - s, cuts[-1])
             if cut is None:
                 sys.exit(f'passage {p["at"]} holds {len(rows)} stored highlights, and it has no start of a word for each one')
             cuts.append(cut)
-            doubt = sum(1 for _, i in near if cut[1] or not i) > 1  # only another paragraph's start is as likely as one
+            doubt = (len(near) if cut[1] else sum(near)) > 1  # only another paragraph or sentence is as likely as a paragraph
             if not -1 <= off <= 0 or cut != word or doubt:
                 print(f'CHECK the highlight at position {a} starts at {opening(p["paras"], cut)!r}, {abs(off)} characters '
                       f'{"after" if off > 0 else "before"} its stored position' + (
@@ -326,8 +325,8 @@ def opening(paras, place):
 
 
 def nearest(paras, want, after):
-    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place, the starts of
-    words where the place may be) for a highlight want characters into a passage.
+    """Return (the likeliest start, the nearest start of a word, how far the first lies past the wanted place, whether a
+    paragraph or a sentence starts there for each word where the place may be) for a highlight want characters into a passage.
 
     A start of a paragraph or a sentence is likelier than another word a few characters nearer. The first three are None at the
     end. The stored place may count one character for the space before the highlight, or for each paragraph break before it."""
@@ -343,7 +342,7 @@ def nearest(paras, want, after):
             rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
             off = seen + len(words(t[:i])) - want
             if -max(1, q) <= off <= 0:
-                near.append((q, i))
+                near.append(not i or rare < 12 and not LIST.fullmatch(t[:i]))
             if best[0] is None or abs(off) + rare < best[0]:
                 best = abs(off) + rare, (q, i), off
             if word[0] is None or abs(off) < word[0]:
