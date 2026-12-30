@@ -30,7 +30,8 @@ strips repeat the screen before it is left out and named, because it means a pag
 probe looks at about 40 screens, so cut checks every screen again. It stops where two screens differ in size. It prints a
 CHECK line and exits 1 for a light page, for a strong colour that no strip covers, such as a highlight in a second colour or
 below the measured rows, and for an image that reaches outside its column. Cutting again is safe under transcriptions: it
-stops, and changes nothing, when a strip that is already transcribed would change.
+stops, and changes nothing, when a strip that is already transcribed would change. strips/ and crops/ belong to it, so it
+removes and names a strip or an image there that it did not make.
 
 Both steps refuse to run inside a git repository, because everything they write shows a copyrighted book.
 """
@@ -397,12 +398,12 @@ def swap(table):
         os.replace(os.path.join('cut-new', path), path)
     gone = []
     for folder in ('strips', 'crops', 'crops/large'):  # so no stale strip is left to transcribe
-        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             if re.fullmatch(r'\d{4,}[A-Z]\d*\.png', name) and f'{folder}/{name}' not in fresh:
                 os.remove(f'{folder}/{name}')
                 gone.append(f'{folder}/{name}')
     if gone:
-        print(f'removed {len(gone)} files that this cut did not make, from {gone[0]} to {gone[-1]}')
+        print(f"removed {len(gone)} files that this cut did not make: {', '.join(gone[:9])}{', …' * (len(gone) > 9)}")
     shutil.rmtree('cut-new')
 
 

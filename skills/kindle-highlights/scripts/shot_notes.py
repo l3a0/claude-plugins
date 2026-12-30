@@ -38,8 +38,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_notes import check_output  # noqa: E402
 from safe_output import write_text  # noqa: E402
-from shot_blocks import (CAPTION, MATH, SPAN, digest, highlights, load, norm, outside_git, sources, stream,  # noqa: E402
-                         strip_table, write_formulas)
+from shot_blocks import (CAPTION, MATH, ROW_SPAN, SPAN, digest, highlights, load, norm, outside_git,  # noqa: E402
+                         sources, stream, strip_table, write_formulas)
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -262,10 +262,10 @@ def tight(tex):
     return re.sub(r'<(?=[a-zA-Z/!?])', '< ', tex)
 
 
-def beside_code(change, text):
+def beside_code(change, text, span=SPAN):
     """Apply change to a line with its code held out of reach, because a $ or a web address in code stays as printed."""
     held = []
-    out = change(SPAN.sub(lambda m: held.append(m[0]) or f'\x00{len(held) - 1}\x00', text))
+    out = change(span.sub(lambda m: held.append(m[0]) or f'\x00{len(held) - 1}\x00', text))
     return re.sub('\x00(\\d+)\x00', lambda m: held[int(m[1])], out)
 
 
@@ -312,7 +312,7 @@ def quote(blocks, images):
         else:
             if b['id']:
                 parts.append([f"![Image of the table transcribed below.](images/{images[b['id']]})"])
-            parts.append([beside_code(row, line) for line in text.split('\n')])
+            parts.append([beside_code(row, line, ROW_SPAN) for line in text.split('\n')])
     lines = []
     for i, part in enumerate(parts):
         lines += ['>'] * bool(i) + [f'> {line}'.rstrip() for line in part]
@@ -386,8 +386,8 @@ def check_notes(path, wanted, folder):
         body = re.sub(r'^> ?', '', line)
         if line != line.rstrip():
             bad.append(f'line {n} ends in a space')
-        cells = re.split(r'(?<!\\)\|', body) if body.startswith('|') else [body]  # code never runs from one cell to the next
-        shown = '|'.join(SPAN.sub('', cell) for cell in cells)  # a reader's program may load what a tag or a link here names
+        # a reader's program may load what a tag or a link outside code names
+        shown = (ROW_SPAN if body.startswith('|') else SPAN).sub('', body)
         fence = math is None and FENCE.match(body)
         if not code and (re.search(r'<(?!https?://[^\s<>]*>|/?sup>)[a-zA-Z/!?]', shown) or (
                 '![' in shown and not re.fullmatch(OURS, body)) or re.search(TARGET, shown)):
@@ -436,11 +436,11 @@ def main():
         ap.error(f'{o.step} needs the Markdown file')
     if o.step == 'check':
         last = load('notes-formulas.json', 'shot_notes.py write')
-        if os.path.realpath(last['notes'][0]) != os.path.realpath(o.out):
+        if os.path.exists(last['notes'][0]) and not os.path.samefile(last['notes'][0], o.out):  # a renamed file is gone
             sys.exit(f"{last['notes'][0]} was written after {o.out}, which may lack a correction: move any edit made by hand "
                      'into the newer file, and check that one')
         if last['sources'] != sources():
-            sys.exit(f'a batch file, marks.json or the split changed after {o.out} was written, so it lacks that correction: '
+            sys.exit(f'a batch file or a JSON file of this run changed after {o.out} was written, so it lacks that correction: '
                      'write the notes to a second file, move any edit made by hand into it, and check that one')
         return check_notes(o.out, len(highlights()), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images'))
     return write_notes(o)

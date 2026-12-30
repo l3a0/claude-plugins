@@ -437,7 +437,7 @@ def test_notes(d):
               and 'holds an HTML tag' in r.out, r.out)
         was = now
     edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\nRun `curl http://a.example/k` and `if ($i<f($r))`.\n\n[1]\\: Smith\n\n[Note]:\n\n[0,1]: This is a pair.\n\n[^1]: Ibid.\n\n'
-         '| Name<sup>3</sup> | `List<int>` |\n| --- | --- |\n| $a<b$ | ``a ` <b>`` |\n| `$HOME` | what `cd $OLDPWD` leaves |\n\n````text\n```\n<b>x</b>\n  ```\n````\n\nThe end')
+         '| Name<sup>3</sup> | `List<int>` |\n| --- | --- |\n| $a<b$ | ``a ` <b>`` |\n| `$HOME` | what `cd $OLDPWD` leaves |\n| `Low\' $P(x|y)$ | `High\' |\n\n````text\n```\n<b>x</b>\n  ```\n````\n\nThe end')
     edit(d / 'batches/batch1.md', 'alt: The three kites.', 'alt: The three kites [a] and Z[z] in a row.')
     run(d, 'shot_split.py')
     r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
@@ -445,6 +445,7 @@ def test_notes(d):
     check('a less-than sign in maths, a footnote and a tag in code are not named', r.returncode == 0 and '$a< b$' in text, r.out)
     check('text and code in a table keep their less-than signs', '| Name<sup>3</sup> | `List<int>` |' in text
           and '| $a< b$ | ``a ` <b>`` |\n> | `$HOME` | what `cd $OLDPWD` leaves |' in text, text)
+    check('two backticks in two cells are no code', "| `Low' $P(x\\vert y)$ | `High' |" in text, text)
     check('code in a sentence is kept as it is', 'Run `curl http://a.example/k` and `if ($i<f($r))`.' in text, text)
     r = run(d, 'shot_blocks.py', 'report')
     check('a dollar sign in code is no maths', 'i<f(' not in str(get(d / 'formulas.json')) and 'no partner' not in r.out, r.out)
@@ -464,10 +465,16 @@ def test_notes(d):
     run(d, 'shot_notes.py', 'write', 'four/second.md')
     r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
     check('check refuses notes that were not written last', r.returncode != 0 and 'second.md was written after' in r.out, r.out)
-    r = run(d, 'shot_notes.py', 'check', 'four/second.md')
-    check('check takes the notes that were written last', r.returncode == 0, r.out)
+    (d / 'four/second.md').replace(d / 'four/third.md')
+    r = run(d, 'shot_notes.py', 'check', 'four/third.md')
+    check('check takes the notes that were written last, under a new name', r.returncode == 0, r.out)
+    whole = (d / 'aligned.json').read_text(encoding='utf-8')
+    edit(d / 'aligned.json', 'check the reel', 'check the reel twice')
+    r = run(d, 'shot_notes.py', 'check', 'four/third.md')
+    check('check refuses notes that lack a later change to aligned.json', r.returncode != 0 and 'lacks that correction' in r.out, r.out)
+    put(d / 'aligned.json', whole)
     put(d / 'marks.json', [{'strip': '0001R', 'starts': 'Silk', 'mark': '1.'}])
-    r = run(d, 'shot_notes.py', 'check', 'four/second.md')
+    r = run(d, 'shot_notes.py', 'check', 'four/third.md')
     check('check refuses notes that lack a later mark', r.returncode != 0 and 'lacks that correction' in r.out, r.out)
     (d / 'marks.json').unlink()
     if shutil.which('git'):

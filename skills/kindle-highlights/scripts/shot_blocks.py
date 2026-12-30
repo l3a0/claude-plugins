@@ -43,6 +43,7 @@ CAPTION = ('####', '**SNIP', '**FIG', '**TAB', '**EXH')  # openings of a heading
 INSIDE = re.compile(r'\[\[EQ (\w+)\]\] ?')
 MATH = re.compile(r'(?<!\\)\$([^$]+)(?<!\\)\$')
 SPAN = re.compile(r'(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)')  # code inside a line, which closes only at as many backticks
+ROW_SPAN = re.compile(SPAN.pattern.replace('.*?', r'(?:\\\||[^|])*?'))  # in a table's row, code ends with its cell
 GREEK = dict(zip('alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi '
                  'psi omega Delta Sigma Omega Theta Lambda Phi Pi'.split(), 'αβγδεεζηθλμνξπρστφφχψωΔΣΩΘΛΦΠ'))
 SAME = {'ϵ': 'ε', 'ϕ': 'φ', 'µ': 'μ', 'ﬁ': 'fi', 'ﬂ': 'fl'}
@@ -229,8 +230,8 @@ def digest(blocks, hs):
 
 
 def sources():
-    """Name all that the notes are written from. ranges.json holds the digest of the extents and the starts."""
-    paths = sorted(glob.glob('batches/*.md')) + ['marks-found.json', 'marks.json', 'ranges.json']
+    """Name all that the notes are written from."""
+    paths = sorted(glob.glob('batches/*.md')) + ['aligned.json', 'marks-found.json', 'marks.json', 'ranges.json', 'starts.json']
     return hashlib.sha256(b'\0'.join(open(p, 'rb').read() if os.path.exists(p) else b'' for p in paths)).hexdigest()
 
 
@@ -344,7 +345,7 @@ def formulas(blocks):
         if b['kind'] == 'EQ':
             out.append({'id': b['id'], 'strip': b['strip'], 'display': True, 'tex': b['text']})
         elif b['kind'] != 'CODE':
-            t = SPAN.sub('', b['text']).replace(r'\$', '')
+            t = (ROW_SPAN if b['kind'] == 'TABLE' else SPAN).sub('', b['text']).replace(r'\$', '')
             if t.count('$') % 2:
                 odd.append(f"{b['strip']}: {b['text'][:90]!r}")
             out += [{'id': None, 'strip': b['strip'], 'display': False, 'tex': m[1]} for m in MATH.finditer(t)]
