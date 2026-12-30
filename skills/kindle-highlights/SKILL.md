@@ -1,6 +1,6 @@
 ---
 name: kindle-highlights
-description: Extract a book's highlights from the Kindle notebook (read.amazon.com/notebook) into one verbatim, location-cited Markdown file, and recover highlights that Amazon's export limit truncated or hid — using the Mac Kindle app's synced annotation positions plus the Cloud Reader's rendered pages. Use when the user wants to export, extract, copy, or save Kindle book notes/highlights.
+description: Extract a book's highlights from the Kindle notebook (read.amazon.com/notebook) into one verbatim, location-cited Markdown file, and recover highlights that Amazon's export limit truncated or hid — using the Mac Kindle app's synced annotation positions plus the Cloud Reader's rendered pages. Can also start from page screenshots of the Mac Kindle app with highlights visible, and then recovers equations as LaTeX, code listings and figures as well as text. Use when the user wants to export, extract, copy, or save Kindle book notes/highlights.
 ---
 
 # Kindle highlights → Markdown
@@ -46,7 +46,12 @@ the recovery counts too.
    `notebook_pages.js` and drove Chrome through `cjs.sh`.
 3. *Rapid Development* (187 highlights, 15 notes, 0 truncated, 0 hidden) did the same.
 
-Neither of the last two would open in the web reader, so their full text came from the owner's own copies,
+A tenth run, *Advances in Financial Machine Learning* (307 highlights, 141 truncated + 50 hidden, all 191
+recovered), started from page screenshots, because its equations, code and figures were wanted too. Its path is
+the [screenshot route](#screenshot-route-equations-code-and-figures-as-well-as-text) after Step 5, whose scripts all start with `shot_`.
+`tests/test_shots.py` checks them on made-up screens and text.
+
+Neither *Code Complete* nor *Rapid Development* would open in the web reader, so their full text came from the owner's own copies,
 and `hlmap.py` gave each highlight its printed page (see "Matching highlights to printed pages").
 
 ## The one prerequisite that unblocks everything
@@ -664,6 +669,108 @@ unmatched. Check every `ambiguous` and `unmatched` line it prints against the pa
 of `highlights_pages.json` also carries the scrape's `truncated` and `hidden` flags. The script refuses to
 write over an input, and over an existing `highlights_pages.json` unless `--force` is given, because a run's
 notes may cite the pages the earlier file gave.
+
+## Screenshot route: equations, code and figures as well as text
+
+The steps above recover words. An equation, a code listing or a figure is an image in the e-book, so the notebook leaves it out and OCR returns noise for it. This route starts instead from screenshots of the Mac Kindle app with the highlights visible, and it returns equations as LaTeX, listings as code blocks and figures as image files beside the text. It also needs no Cloud Reader, so it suits a book the reader will not open.
+
+It costs more, because Claude reads every highlighted page as an image. The first run, *Advances in Financial Machine Learning* on 2026-12-29, spent at least $34.79 at list prices, and $22.87 of that went to nine transcribing agents. So use the word-rect path in Step 5 where a book's highlights are plain prose. It also sends the highlighted parts of the pages to the model, as anything a session views is sent, where the other routes read pages on the Mac alone.
+
+The scripts reproduce that run from its 285 screenshots: 384 strips, 310 images, 151 display equations and 91 listings, split into its 307 highlights. A highlight's transcribed length was a median of 2 characters from its extent, the length Amazon records.
+
+### What it needs
+
+1. **The screenshots.** The owner supplies them, or approves a capture. Where policy blocks the Kindle app, the rule under Step 5 holds: do not get around it with scripted keystrokes or window captures. Every screen that shows a highlight is needed, at one window size, in the app's **dark** page theme, with the screen's number last in each file name, such as `screenshots/page-0066.jpg`. In the dark theme the text is lighter than the highlight and an image's ink is darker, which is how the script tells them apart. A light page is refused.
+2. **`aligned.json`** from Steps 2 and 4. It gives each highlight's location, exported text and extent.
+3. **numpy, scipy and Pillow**, in a virtual environment inside the run directory, and `fissix` where the book's code is Python 2.
+4. **node** with KaTeX, by `npm install katex` in the run directory, and Google Chrome to draw the sheets.
+5. **`swiftc`**, as for the other routes.
+
+Keep the run directory outside every repository, such as `~/Documents/Claude/kindle/<book>/`. It fills with the book's pages and text.
+
+```bash
+python3 -m venv venv && venv/bin/pip install numpy scipy pillow fissix && npm install katex
+```
+
+`python` in the commands below is `venv/bin/python`.
+
+### 1. Cut the strips
+
+```bash
+python "$SKILL/scripts/shot_strips.py" probe --shots 'screenshots/*.jpg'
+python "$SKILL/scripts/shot_strips.py" cut
+```
+
+`probe` measures the highlight colour, the text columns and the page margins, and writes them to `shots.json`. Check that file before cutting. It keeps only the most common colour, so add any other the owner highlights in. `cut` writes one strip per screen and column, `strips/0066L.png`, holding only the highlighted parts in black on white. It also crops each image inside them to its own file with a stable id, such as `crops/0066L2.png`.
+
+Act on what `cut` prints.
+
+1. **Missing numbers** are screens that were never captured.
+2. **Repeats** are page turns that did nothing. The first run had 15, in two stretches where the app had stuck. Check that the text runs on across each stretch, because a stuck app can skip a page as well.
+3. **White blocks** may be figures with a white background, which take no highlight colour and so reach no strip. Look at each on its screen. Both on the first run were small images between two highlights, and nothing was lost.
+
+Then open a few strips beside their screens, one of them with an image.
+
+### 2. Transcribe with agents
+
+```bash
+python "$SKILL/scripts/shot_blocks.py" batches --agents 9
+```
+
+This splits the strips evenly by area into `batches/batch0.txt` and on. Give each agent one file and the brief in [templates/strip-brief.md](templates/strip-brief.md), and launch them together. Each writes `batches/batchN.md`. Then check the form.
+
+```bash
+python "$SKILL/scripts/shot_blocks.py" report
+```
+
+It names every strip and image with no transcription, every id used twice, and every block it cannot read. From here on, every correction goes in a batch file, and the later steps read it from there.
+
+### 3. Check the words, the formulas and the code
+
+```bash
+python "$SKILL/scripts/shot_check.py" words
+node "$SKILL/scripts/shot_math.js" check
+node "$SKILL/scripts/shot_math.js" sheets
+python "$SKILL/scripts/shot_check.py" code
+```
+
+Each command compares the transcription with something its agent did not see.
+
+**Table:** What each check compares, and what it cannot show
+
+| Command | Compares with | Cannot show |
+| --- | --- | --- |
+| `words` | The text the notebook exported | Mistakes in a hidden highlight, which has no exported text |
+| `check` | KaTeX's grammar | A formula that compiles and is wrong |
+| `sheets` | The equation's own image, by eye | Inline maths, which has no crop |
+| `code` | Apple Vision's reading of the listing, and Python's grammar | Wrong indentation that still parses |
+
+Read every line of `check-words.txt`. Most are the notebook's flattened maths, and any that is not is a mistake. Then look at every picture in `sheets/`, which shows each display equation under its crop, and compare signs, hats and indices. Of the differences in `check-code.txt`, nearly all on the first run were Vision misreading a bracket. The `CASE` lines are a letter and its look-alike, such as `i` and `j`, so check those against the crop. A listing that does not parse may be right, such as one that shows a `>>>` prompt or that the page cuts short.
+
+Two things have no second source: inline maths in a hidden highlight, and the figures' descriptions. Read those against their strips, or say in the hand-over that nobody did.
+
+### 4. Split the text into highlights
+
+```bash
+python "$SKILL/scripts/shot_split.py"
+```
+
+The strips do not say where one highlight ends and the next begins. A highlight with exported text is found by its opening words. The script places a hidden one by length: between two found starts, it picks the paragraph breaks that bring every highlight closest to its extent, by dynamic programming. On the first run it placed all 50 hidden highlights where that run's own checks had put them.
+
+Look at each `CHECK` line. A highlight much longer than its extent usually holds a table or dense maths, whose length is only estimated. A start that is wrong is fixed in one of two ways, which the script's docstring gives: a blank line in the batch file where one paragraph holds two highlights, or an entry in `starts.json`.
+
+### 5. Write the notes
+
+```bash
+python "$SKILL/scripts/shot_notes.py" marks
+python "$SKILL/scripts/shot_notes.py" write out/<book>-highlights.md --publisher Wiley --year 2018
+node "$SKILL/scripts/shot_math.js" check notes-formulas.json
+npx markdownlint-cli2 out/<book>-highlights.md
+```
+
+A list's bullets and numbers stand outside the highlight, so no strip shows them. `marks` reads them from the full pages with Apple Vision and lists the doubtful ones. Vision missed 62 on the first run. The list named 58 of them among 129 lines, so check each line against its page and set the wrong ones in `marks.json`. Then look through the numbered lists in the finished notes for the rest.
+
+`write` gives each highlight the same heading as the other routes, copies the figures into `images/` beside the notes, and checks the finished file: one section per highlight, no broken or unused image link, and every fence and formula closed. Lint with the line-length rule off, because each paragraph is one line.
 
 ## Step 6 — QA before declaring done
 

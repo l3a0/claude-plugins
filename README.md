@@ -36,13 +36,14 @@ Markdown file — including the highlights the export limit truncates or hides e
 are recovered from the Mac Kindle app's synced annotation positions plus the Cloud Reader's
 rendered pages.
 
-Proven on five real books: **2,733 highlights extracted, 1,038 of them export-blocked (537
-truncated + 501 fully hidden) — every one recovered**, with recovered text landing within a
-couple of characters of the Kindle app's own position ruler (median residual 0–1). Every
+Proven on six real books: **3,040 highlights extracted, 1,229 of them export-blocked (678
+truncated + 551 fully hidden) — every one recovered**, with recovered text landing within a
+couple of characters of the Kindle app's own position ruler (median residual 0–2). Every
 gotcha in the skill was earned by real debugging across those runs. The fifth run turned the recovery
 into scripts. They read each highlight's known character length from the Kindle app, sweep the reader,
 match recognized words to the reader's own highlight overlays, and check every recovered span against
-that length.
+that length. The sixth book started from page screenshots of the Kindle app instead, which also recovers
+equations as LaTeX, code listings and figures. That route costs more, at least $34.79 for the book.
 *Designing Data-Intensive Applications*, *Code Complete* and *Rapid Development*, 880 highlights in all,
 exported in full with nothing blocked. For the last two the skill also gave each highlight its printed page,
 from the owner's own copy of the book.
@@ -75,6 +76,7 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    Swift helpers with `swiftc` on first use: an Apple Vision text pass and a CoreGraphics band crop.
 5. **python3** — builds the final Markdown and runs a localhost receiver
    (`127.0.0.1:8931`) that the reader page POSTs captures to.
+6. **For the screenshot route only:** numpy, scipy and Pillow for python3, and node with KaTeX.
 
 #### What it does, briefly
 
@@ -84,7 +86,9 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
 3. For blocked text, captures the Cloud Reader's rendered pages via canvas (no OS screenshots
    needed), OCRs them locally with Apple Vision (zero tokens), and cuts the text to the known
    positions.
-4. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
+4. Starting from page screenshots instead, cuts the highlighted parts into strips, has agents transcribe them,
+   and checks the words, formulas and code against independent sources.
+5. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 
 ### ask-board

@@ -36,3 +36,10 @@ jobs:
           JSC: /usr/bin/jsc
           REQUIRE_JSC: "1"
         run: python3 skills/kindle-highlights/tests/test_scripts.py
+      - name: Install the screenshot route's image packages
+        run: sh .github/scripts/apt-install.sh python3-numpy python3-scipy python3-pil
+      - name: Screenshot route script tests, with images and node required
+        env:
+          REQUIRE_IMAGING: "1"
+          REQUIRE_NODE: "1"
+        run: python3 skills/kindle-highlights/tests/test_shots.py
