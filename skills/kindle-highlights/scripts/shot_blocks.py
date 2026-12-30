@@ -6,7 +6,7 @@ Run from the RUN DIRECTORY:
     python3 shot_blocks.py batches [--agents 9]   # splits the strips into batches/batch0.txt and on, one per agent
     python3 shot_blocks.py report                 # checks the transcriptions and writes formulas.json
 
-An agent reads the strips that batches/batch0.txt names and writes batches/batch0.md, in the form that
+An agent reads the strips that batches/batch0.txt names and writes batches/batch0-1.md and on, in the form that
 templates/strip-brief.md sets. report then says which strips and image ids have no transcription, which ids no strip
 holds, which strips have far less text than their ink calls for, and which lines break the form. It exits 1 when it
 finds any. Run it again after every correction, because shot_math.js reads formulas.json. shot_check.py, shot_split.py and
@@ -29,6 +29,7 @@ import json
 import os
 import re
 import statistics
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -50,6 +51,20 @@ def load(name, step):
     if not os.path.exists(name):
         sys.exit(f'no {name} here: run {step} first, from the run directory')
     return json.load(open(name, encoding='utf-8'))
+
+
+def outside_git(folder):
+    """Stop where folder is inside a git repository, because the book's pages and text could be committed there."""
+    try:
+        r = subprocess.run(['git', '-C', folder, 'rev-parse', '--show-toplevel'], capture_output=True,
+                           encoding='utf-8', env={**os.environ, 'LC_ALL': 'C'})
+    except FileNotFoundError:  # no git, so no repository to leak into
+        return
+    if r.returncode == 0:
+        sys.exit(f"{os.path.abspath(folder)} is inside a git repository, so the book's text could be committed. Use a folder "
+                 'outside it.')
+    if 'not a git repository' not in r.stderr:
+        sys.exit(f'git cannot say whether {os.path.abspath(folder)} is inside a repository: {r.stderr.strip()}')
 
 
 def strip_table():
@@ -177,7 +192,26 @@ def stream(partial=False, split_words=None):
                 last['inside'] += b['inside']
                 continue
             out.append(b)
+    wrong = [] if partial else gaps(text, out)
+    if wrong:
+        sys.exit('\n'.join(['correct the batch files, and run shot_blocks.py report until these are gone:', *wrong]))
     return out
+
+
+def gaps(text, blocks):
+    """Return what the transcriptions lack or repeat: strips with nothing under their header, and image ids."""
+    table, bad = strip_table(), []
+    empty = [s['name'] for s in table if s['name'] in text and not text[s['name']].replace('<cont>', '').strip()]
+    if empty:
+        bad.append(f'strips with a header line and nothing under it: {empty}')
+    ids = [i for b in blocks for i in [b['id'], *b.get('more', []), *b.get('inside', [])] if i]
+    made = {i for s in table if s['name'] in text for i, _ in s['crops']}
+    bad += [f'{i} is transcribed {ids.count(i)} times' for i in sorted(set(ids)) if ids.count(i) > 1]
+    if made - set(ids):
+        bad.append(f'image ids with no transcription: {sorted(made - set(ids))}')
+    if set(ids) - made:
+        bad.append(f'ids that no strip holds: {sorted(set(ids) - made)}')
+    return bad
 
 
 def digest(blocks, hs):
@@ -187,10 +221,12 @@ def digest(blocks, hs):
     return hashlib.sha256(json.dumps([blocks, known_by, hand], sort_keys=True).encode()).hexdigest()[:16]
 
 
-def write_formulas(name, found):
-    """Write formulas with the hash of the batch files, which shot_math.js compares, so it never checks older ones."""
+def write_formulas(name, found, notes=None):
+    """Write formulas with the hash of the files they come from, the batch files and the finished notes, if any. shot_math.js
+    compares both, so it never checks older ones."""
     source = hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
-    write_text(name, json.dumps({'batches': source, 'formulas': found}, indent=0, ensure_ascii=False) + '\n')
+    write_text(name, json.dumps({'batches': source, 'notes': notes and [os.path.abspath(notes), hashlib.sha256(
+        open(notes, 'rb').read()).hexdigest()], 'formulas': found}, indent=0, ensure_ascii=False) + '\n')
 
 
 def norm(s):
@@ -317,7 +353,7 @@ def thin(table, text):
             letters = size(own) + round(0.6 * size(bold))  # a bold letter takes about 1.6 times the ink
             rates[s['name']] = letters / s['ink'], letters
     if len(rates) < 5:
-        return []
+        return None
     usual = statistics.median(r for r, _ in rates.values())
     return [f'{name} has {n} letters, and its ink calls for about {n * usual / r if r else 0:.0f}' if n else f'{name} has no text'
             for name, (r, n) in rates.items() if r < 0.9 * usual and (not n or n * usual / r - n > 25)]
@@ -347,20 +383,13 @@ def report():
     missing = [s['name'] for s in table if s['name'] not in text]
     if missing:
         bad.append(f'{len(missing)} strips have no transcription: {missing}')
-    empty = [s['name'] for s in table if s['name'] in text and not text[s['name']].replace('<cont>', '').strip()]
-    if empty:
-        bad.append(f'strips with a header line and nothing under it: {empty}')
-    short = thin(table, {n: t for n, t in text.items() if n not in empty})
-    bad += [f'strip {t}: compare it with its image' for t in short]
+    short = thin(table, {n: t for n, t in text.items() if t.replace('<cont>', '').strip()})
+    if short is None:
+        print('fewer than five strips, so none was checked for text that is short for its ink')
+    bad += [f'strip {t}: compare it with its image' for t in short or []]
     split_words = []
     blocks = stream(partial=True, split_words=split_words)
-    ids = [i for b in blocks for i in [b['id'], *b.get('more', []), *b.get('inside', [])] if i]
-    made = {i for s in table if s['name'] in text for i, _ in s['crops']}
-    bad += [f'{i} is transcribed {ids.count(i)} times' for i in sorted(set(ids)) if ids.count(i) > 1]
-    if made - set(ids):
-        bad.append(f'image ids with no transcription: {sorted(made - set(ids))}')
-    if set(ids) - made:
-        bad.append(f'ids that no strip holds: {sorted(set(ids) - made)}')
+    bad += gaps(text, blocks)
     found, odd = formulas(blocks)
     bad += [f'a dollar sign with no partner in {t}' for t in odd]
     unread = [b['strip'] for b in blocks if '[?]' in b['text']]

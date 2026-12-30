@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Compile the formulas of the screenshot route with KaTeX, and draw each display equation under its source image.
 //
-// Run from the run directory, after `npm install katex` there and `python3 shot_blocks.py report`:
+// Run from the run directory, after `npm install --ignore-scripts katex@0.19.5` there and `python3 shot_blocks.py report`:
 //
 //   node shot_math.js check [formulas.json]    # names every formula KaTeX cannot compile, and exits 1 if there is one
 //   node shot_math.js sheets [formulas.json]   # writes sheets/sheet0.html and on, and a .png of each where Chrome is found
 //
 // A formula that compiles can still be wrong, such as a missing hat or a wrong index. So look at every sheet and compare
 // each equation with the crop above it. shot_notes.py writes notes-formulas.json, the formulas as they stand in the
-// finished notes, and check takes that file too. Both files name the transcriptions they were made from, and the script stops
-// when a batch file has changed since. Set CHROME to the browser's path where it is not the usual one.
+// finished notes, and check takes that file too. Both files name what they were made from, and the script stops when a
+// batch file or the notes have changed since. Set CHROME to the browser's path where it is not the usual one.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -25,22 +25,26 @@ let katex;
 try {
   katex = createRequire(path.join(process.cwd(), 'x.js'))('katex');
 } catch {
-  console.error('katex is missing: run `npm install katex` in the run directory');
+  console.error('katex is missing: run `npm install --ignore-scripts katex@0.19.5` in the run directory');
   process.exit(1);
 }
 
 function readFormulas(name) {
   if (!fs.existsSync(name)) {
-    console.error(`no ${name} here: run shot_blocks.py report first, from the run directory`);
+    console.error(`no ${name} here: run ${name === 'formulas.json' ? 'shot_blocks.py report' : 'shot_notes.py write'} first, from the run directory`);
     process.exit(1);
   }
-  const { batches, formulas } = JSON.parse(fs.readFileSync(name, 'utf8'));
+  const { batches, notes, formulas } = JSON.parse(fs.readFileSync(name, 'utf8'));
   const hash = createHash('sha256');
-  const files = fs.existsSync('batches') ? fs.readdirSync('batches').filter((f) => f.endsWith('.md')).sort() : [];
+  const files = fs.existsSync('batches') ? fs.readdirSync('batches').filter((f) => f.endsWith('.md') && !f.startsWith('.')).sort() : [];
   for (const f of files) hash.update(fs.readFileSync(path.join('batches', f)));
   if (hash.digest('hex') !== batches) {
     console.error(`a batch file changed after ${name} was written: run the script that wrote it again, which is shot_blocks.py report for `
       + 'formulas.json and shot_notes.py write for notes-formulas.json');
+    process.exit(1);
+  }
+  if (notes && (!fs.existsSync(notes[0]) || createHash('sha256').update(fs.readFileSync(notes[0])).digest('hex') !== notes[1])) {
+    console.error(`${notes[0]} changed after ${name} was written: run shot_notes.py check on it first`);
     process.exit(1);
   }
   return formulas;
@@ -89,7 +93,7 @@ const FIT = `document.fonts.ready.then(() => {
 
 function picture(chrome, html) {
   const png = html.replace(/html$/, 'png');
-  const args = ['--headless', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', '--virtual-time-budget=4000',
+  const args = ['--headless', '--disable-gpu', '--disable-background-networking', '--hide-scrollbars', '--allow-file-access-from-files', '--virtual-time-budget=4000',
     `--window-size=${WIDTH},${HEIGHT}`, `--screenshot=${png}`, pathToFileURL(html).href];
   return new Promise((done) => {
     execFile(chrome, args, { timeout: 60000 }, (error, out, err) => {

@@ -5,6 +5,7 @@ Run from the RUN DIRECTORY, after shot_split.py:
 
     python3 shot_notes.py marks    # finds the printed list markers -> marks-found.json
     python3 shot_notes.py write <out.md> [--edition "2nd ed."] [--publisher Wiley] [--year 2013] [--force]
+    python3 shot_notes.py check <out.md>   # checks the finished file again, after an edit by hand
 
 A list's bullet or number stands to the left of the highlight, so no strip shows it. marks reads every highlighted screen
 with Apple Vision, once, into pages-ocr/, and matches each paragraph with its line on the page to see what stands before
@@ -37,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_notes import check_output  # noqa: E402
 from safe_output import write_text  # noqa: E402
-from shot_blocks import (CAPTION, MATH, digest, highlights, load, norm, stream, strip_table,  # noqa: E402
+from shot_blocks import (CAPTION, MATH, digest, highlights, load, norm, outside_git, stream, strip_table,  # noqa: E402
                          write_formulas)
 
 if sys.stdout:  # it is None where a caller closed it
@@ -48,6 +49,8 @@ INNER = '• •'  # the mark of a bullet inside a list item
 MARKER = re.compile(rf'\s*(?:((?:\d{{1,2}}|[a-z]|[ivxIl]{{1,4}})[.)])(?!\d)\s*|([{BULLETS}])\s*|([-–])\s+)')
 ALONE = re.compile(rf'\s*((?:\d{{1,2}}|[a-z]|[ivx]{{1,4}})[.)]?|[{BULLETS}\-.])\s*$')
 TYPED = re.compile(r'(- |\d+\. |[a-z]\. )')  # a marker that a transcription holds
+OURS = r'!\[(?:(?!!\[|\]\().)*\]\(images/[\w.-]+\)'  # an image line that write made
+TARGET = r'^\W*\[[^\]]+\]:\s*\S+\s*(?:"[^"]*"|\'[^\']*\'|\([^)]*\))?\s*$'  # a line that gives a link or an image its address
 INWARD = 0.006  # how much further right than the outer bullets an inner one stands at least, as a share of the page's width
 SPREAD = 0.003  # how far apart, as a share of the page's width, two lines of one indent are read
 SUPER = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
@@ -252,10 +255,16 @@ def name_images(blocks):
     return out
 
 
+def tight(tex):
+    """Put a space after each < in maths that a letter follows, because a reader that draws no maths takes it for a tag."""
+    return re.sub(r'<(?=[a-zA-Z/!?])', '< ', tex)
+
+
 def prose(text):
     """Return a paragraph in the house style."""
     text = re.sub(r'(?<!\\)\$([^$]+)\$(st|nd|rd|th)\b', r'$\1\\text{\2}$', text)  # maths that touches a letter does not render
     text = re.sub(r'<sup>(\d+)</sup>', lambda m: m[1].translate(SUPER), text)
+    text = MATH.sub(lambda m: tight(m[0]), text)
     text = re.sub(r'(?<![<(\[`])https?://[^\s)\]]*[^\s)\].,;:]', lambda m: f'<{m[0]}>', text)
     return re.sub(r'^\*\*((?:(?!\*\*).)+)\*\*$', r'#### \1', text)  # a line that is all bold is a heading
 
@@ -284,7 +293,7 @@ def quote(blocks, images):
                 indent = '   ' if numbered else ''
             parts.append([indent + (f'{mark} ' if mark else '') + prose(text)])
         elif b['kind'] == 'EQ':
-            parts.append(['$$', ' '.join(line.strip() for line in text.split('\n')), '$$'])
+            parts.append(['$$', tight(' '.join(line.strip() for line in text.split('\n'))), '$$'])
         elif b['kind'] == 'CODE':
             parts.append([f"```{b.get('lang') or 'text'}", *text.rstrip().split('\n'), '```'])
         elif b['kind'] == 'FIG':
@@ -292,7 +301,7 @@ def quote(blocks, images):
         else:
             if b['id']:
                 parts.append([f"![Image of the table transcribed below.](images/{images[b['id']]})"])
-            parts.append(table(text))
+            parts.append([tight(row) for row in table(text)])
     lines = []
     for i, part in enumerate(parts):
         lines += ['>'] * bool(i) + [f'> {line}'.rstrip() for line in part]
@@ -304,6 +313,10 @@ def write_notes(o):
     hs, book, split = highlights(), data.get('book', {}), load('ranges.json', 'shot_split.py')
     if split['digest'] != digest(blocks, hs):
         sys.exit('the transcriptions, aligned.json or starts.json changed after ranges.json was made: run shot_split.py again')
+    folder = os.path.dirname(os.path.abspath(o.out))
+    while not os.path.isdir(folder):  # git needs a folder that exists
+        folder = os.path.dirname(folder)
+    outside_git(folder)
     check_output(o.out, o.force)
     set_marks(blocks)
     images, folder = name_images(blocks), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images')
@@ -362,6 +375,10 @@ def check_notes(path, wanted, folder):
         body = re.sub(r'^> ?', '', line)
         if line != line.rstrip():
             bad.append(f'line {n} ends in a space')
+        shown = re.sub(r'(?<!\\)`[^`]*`', '', body)  # a reader's program may load what a tag or a link here names
+        if not code and (re.search(r'<(?!https?://[^\s<>]*>|/?sup>)[a-zA-Z/!?]', shown) or (
+                '![' in shown and not re.fullmatch(OURS, body)) or re.search(TARGET, shown)):
+            bad.append(f'line {n} holds an HTML tag, or an image or a link target from elsewhere')
         if math is None and body.startswith('```'):
             code = not code
         elif code:
@@ -378,15 +395,12 @@ def check_notes(path, wanted, folder):
             plain = re.sub(r'`[^`]*`', '', body).replace(r'\$', '')
             if plain.count('$') % 2:
                 bad.append(f'line {n} has a dollar sign with no partner')
-            bare = MATH.sub('', plain)
-            if re.search(r'!\[[^\]]*\]\((?!images/)|</?(?!sup>)[a-zA-Z][\w-]*(?:\s[^<>]*)?/?>', bare):
-                bad.append(f'line {n} holds an HTML tag or an image from elsewhere, which a reader\'s program may load')
             if '[[' in plain and re.search(r'\[\[(EQ|CODE|FIG|TABLE) ', plain):
                 bad.append(f'line {n} still holds an image marker')
             found += [{'id': None, 'strip': where, 'display': False, 'tex': m[1]} for m in MATH.finditer(plain)]
     if code or math is not None:
         bad.append('a code fence or an equation never closes')
-    write_formulas('notes-formulas.json', found)
+    write_formulas('notes-formulas.json', found, path)
     print(f'{sections} sections, {len(linked)} image links, {len(found)} formulas -> notes-formulas.json')
     for line in bad:
         print('CHECK', line)
@@ -395,8 +409,8 @@ def check_notes(path, wanted, folder):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('step', choices=('marks', 'write'))
-    ap.add_argument('out', nargs='?', help='write: the Markdown file')
+    ap.add_argument('step', choices=('marks', 'write', 'check'))
+    ap.add_argument('out', nargs='?', help='write and check: the Markdown file')
     for flag in ('edition', 'publisher', 'year'):
         ap.add_argument(f'--{flag}', default='')
     ap.add_argument('--force', action='store_true', help='write: replace the notes of an earlier run')
@@ -404,7 +418,9 @@ def main():
     if o.step == 'marks':
         return find_marks()
     if not o.out:
-        ap.error('write needs the Markdown file to write')
+        ap.error(f'{o.step} needs the Markdown file')
+    if o.step == 'check':
+        return check_notes(o.out, len(highlights()), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images'))
     return write_notes(o)
 
 

@@ -90,7 +90,7 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    positions.
 4. Starting from page screenshots instead, cuts the highlighted parts into strips and has agents transcribe
    them, so those images reach the model provider. It checks the exported words, the display equations and the
-   code against other sources, and lists what has no second source.
+   code against other sources. The skill names what has no second source, which nobody but a reader can check.
 5. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 

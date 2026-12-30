@@ -9,8 +9,8 @@ its number, such as screenshots/page-0066.jpg:
 
 It needs numpy, scipy and Pillow, and Kindle's dark page theme. In that theme the text is lighter than the highlight,
 while the ink of an equation, a code listing or a figure is darker than it, because each is an image whose white
-background takes the highlight's colour. That difference is how the script tells an image from the text around it. The light theme draws both in
-black, so probe stops on a light page.
+background takes the highlight's colour. That difference is how the script tells an image from the text around it. The
+light theme draws both in black, so probe stops on a light page.
 
 probe writes shots.json for a person to check:
 
@@ -42,7 +42,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -56,7 +55,7 @@ except ImportError as e:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
-from shot_blocks import transcriptions  # noqa: E402
+from shot_blocks import outside_git, transcriptions  # noqa: E402
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -134,8 +133,8 @@ def probe(shots, every=None):
         sys.exit(f'screen {light[0]} has a light page. Set the Kindle app to its dark page theme and capture again, because '
                  'the images inside a highlight can be told from its text only there.')
     if not seen:
-        sys.exit('no highlight colour found: are the highlights visible in the screenshots? A very muted one is not told from grey, '
-                 'so write shots.json by hand for it.')
+        sys.exit('no highlight colour found: are the highlights visible in the screenshots? A very muted one is not told '
+                 'from grey, so write shots.json by hand for it.')
     total, colors = sum(seen.values()), []
     while seen and len(colors) < 8:
         peak = max(seen, key=seen.get)
@@ -260,8 +259,8 @@ def on_white(lum, region, level, text):
 
 
 def uncolored(im, hit, cfg):
-    """Return the light blocks that sit between two highlighted parts of one column. A figure that keeps its own background
-    can be inside a highlight and take none of its colour, and then no strip shows it."""
+    """Return the light blocks that sit between two highlighted parts of one column, or between one and the column's end.
+    A figure that keeps its own background can be inside a highlight and take none of its colour, and then no strip shows it."""
     px = lambda n: max(1, round(n * cfg['scale']))  # noqa: E731
     out = []
     for name, (x0, x1) in cfg['columns'].items():
@@ -274,7 +273,9 @@ def uncolored(im, hit, cfg):
             if y1 - y0 < px(30) or s[1].stop - s[1].start < px(40) or not solid[s].any():
                 continue  # small, or text, whose letters leave no patch this wide without a gap
             above, below = rows[rows < y0], rows[rows >= y1]
-            if above.size and below.size and y0 - above.max() < px(150) and below.min() - y1 < px(150):
+            above, below = above.size and y0 - above.max() < px(150), below.size and below.min() - y1 < px(150)
+            text = bright.sum(1) > px(10)  # at a column's end the highlight can go on in the next column
+            if (above or not text[:max(0, y0 - px(4))].any()) and (below or not text[y1 + px(4):].any()) and (above or below):
                 out.append((name, y0 + cfg['top'], y1 + cfg['top']))
     return out
 
@@ -312,11 +313,16 @@ def cut(job):
     stray = uncovered(im, region, cfg)
     if stray:
         faults.append('has colour that no strip shows, at ' + ', '.join(f'rows {a}-{b} {color}' for a, b, color in stray))
+    past = clipped(im, cfg)
+    if past:
+        faults.append('has the highlight colour past the measured edges, at rows {}-{} and pixels {}-{} across, so a strip may '
+                      'cut text off. Widen top, bottom or the columns in shots.json, and cut again.'.format(*past))
     if region.any():
         slack = 20 * cfg['scale']
         for b in boxes:
             if not any(x0 - slack <= b[0] and b[2] <= x1 + slack for x0, x1 in cfg['columns'].values()):
-                faults.append(f'has, at rows {b[1]}-{b[3]}, an image that reaches outside its column, so no crop shows it whole')
+                faults.append(f'has, at rows {b[1]}-{b[3]}, an image that reaches outside its column, so its strip cuts it '
+                              'and it may have no crop')
         grey = on_white(lum, region, level, cfg['text'])
         for name, (x0, x1) in cfg['columns'].items():
             rows = spans(region[:, x0:x1].any(1).astype(int), 0, 1)
@@ -354,37 +360,44 @@ def draw(grey, rows, ids, x0, x1):
     return strip, clean
 
 
-def outside_git():
-    try:
-        inside = subprocess.run(['git', 'rev-parse', '--show-toplevel'], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL).returncode == 0
-    except FileNotFoundError:  # no git, so no repository to leak into
-        inside = False
-    if inside:
-        sys.exit('this folder is inside a git repository, so the book\'s pages could be committed. Use one outside it.')
+def clipped(im, cfg):
+    """Return (first row, last row, first column, last column) of the highlight colour past the measured rows and columns, or
+    None. probe measures a sample of the screens, so a highlight on another can reach further, and its strip loses the rest."""
+    px = lambda n: max(1, round(n * cfg['scale']))  # noqa: E731
+    past = np.zeros(im.shape[:2], bool)
+    for color in cfg['colors']:
+        past |= near(im, color)
+    for x0, x1 in cfg['columns'].values():
+        past[cfg['top']:cfg['bottom'], x0:x1] = False
+    ys, xs = np.where(nd.minimum_filter(past, px(5), mode='constant'))
+    return (int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())) if ys.size else None
 
 
 def swap(old, table):
-    """Put the strips and crops just cut in the place of the last cut's, unless a transcribed strip would change."""
+    """Put the strips and crops just cut in the place of the last cut's, unless a transcribed strip would change. Each file
+    replaces the one before it in one step, so a cut that is interrupted here can be run again."""
     done = set(transcriptions()) if glob.glob('batches/*.md') else set()
-    now = {s['name']: s for s in table}
-    moved = [s['name'] for s in old if s['name'] in done and (
-        s['name'] not in now or [i for i, _ in s['crops']] != [i for i, _ in now[s['name']]['crops']]
-        or any(not os.path.exists(f'{d}/{f}.png') or not filecmp.cmp(f'{d}/{f}.png', f'cut-new/{d}/{f}.png', shallow=False)
-               for d, f in [('strips', s['name'])] + [('crops', i) for i, _ in s['crops']]))]
+    now = {s['name']: [i for i, _ in s['crops']] for s in table}
+
+    def kept(name):
+        had = {os.path.basename(p)[:-4] for p in glob.glob(f'crops/{name}*.png')}
+        return name in now and had == set(now[name]) and all(
+            os.path.exists(p) and filecmp.cmp(p, f'cut-new/{p}', shallow=False)
+            for p in [f'strips/{name}.png'] + [f'crops/{i}.png' for i in had])
+    moved = sorted(name for name in done if not kept(name))
     if moved:
         shutil.rmtree('cut-new')
-        sys.exit(f'nothing was changed, because these strips are transcribed and would change: {moved}. Take their text out of '
-                 'batches/*.md first, or undo the edit to shots.json.')
+        sys.exit(f'nothing was changed, because these strips are transcribed and their images would change or are gone: {moved}. '
+                 'Undo the edit to shots.json, or bring the images back. To cut them anew, first take their text out of '
+                 'batches/*.md, and transcribe them again.')
+    fresh = {os.path.relpath(os.path.join(folder, name), 'cut-new') for folder, _, names in os.walk('cut-new') for name in names}
+    for path in sorted(fresh):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        os.replace(os.path.join('cut-new', path), path)
     for s in old:  # so no stale strip is left to transcribe
         for path in [f"strips/{s['name']}.png"] + [f'crops/{d}{i}.png' for i, _ in s['crops'] for d in ('', 'large/')]:
-            if os.path.exists(path):
+            if path not in fresh and os.path.exists(path):
                 os.remove(path)
-    for folder, _, names in os.walk('cut-new'):
-        for name in names:
-            put = os.path.join(os.path.relpath(folder, 'cut-new'), name)
-            os.makedirs(os.path.dirname(put), exist_ok=True)
-            os.replace(os.path.join(folder, name), put)
     shutil.rmtree('cut-new')
 
 
@@ -395,7 +408,7 @@ def main():
     ap.add_argument('--every', type=int, help='probe: sample one screen in this many (default: about 40 screens in all)')
     ap.add_argument('--force', action='store_true', help='probe: replace shots.json')
     o = ap.parse_args()
-    outside_git()
+    outside_git('.')
     if o.step == 'probe':
         if os.path.exists('shots.json') and not o.force:
             sys.exit('shots.json exists, and may hold values set by hand: pass --force to measure again and replace it')
@@ -468,7 +481,7 @@ def main():
         print(f'left out as repeats of the screen before: {repeats}. Check that the text runs on from the screen before '
               'each run of them to the screen after it.')
     for w in white:
-        print(f'light block between two highlighted parts, which no strip shows: {w}')
+        print(f'light block beside highlighted text, which no strip shows: {w}')
     return 1 if faults else 0
 
 

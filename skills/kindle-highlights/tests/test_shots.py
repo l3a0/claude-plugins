@@ -385,6 +385,12 @@ def test_notes(d):
     r = run(d, 'shot_notes.py', 'write', 'out/notes.md', '--force')
     check('a split made before a correction is refused', r.returncode != 0 and 'run shot_split.py again' in r.out, r.out)
     run(d, 'shot_split.py')
+    whole = (d / 'batches/batch1.md').read_text(encoding='utf-8')
+    edit(d / 'batches/batch1.md', '[[FIG 0002L2]]\nalt: A line chart of pull against wind speed.\n', '')
+    for step in (['shot_split.py'], ['shot_notes.py', 'write', 'out/notes.md', '--force']):
+        r = run(d, *step)
+        check(f'{step[0]} refuses a transcription that lost an image', r.returncode != 0 and "['0002L2']" in r.out, r.out)
+    put(d / 'batches/batch1.md', whole)
     for name, change in (('starts.json', lambda: put(d / 'starts.json', {})),
                          ('an extent in aligned.json', lambda: edit(d / 'aligned.json', '"extent": 108', '"extent": 109'))):
         change()
@@ -406,13 +412,27 @@ def test_notes(d):
     check('two images of one figure on one page both survive', made == {
         'figure-01-01-page-0002.png': b'crop 0002L2', 'figure-01-01-2-page-0002.png': b'crop 0002L3'}, made)
     was = 'found the same curve'
-    for now in ('found <script src="x"></script> the same curve', 'found the same ![x](http://a.example/p.gif) curve'):
+    for now in ('found <script src="x"></script> the same curve', 'found the same ![x](http://a.example/p.gif) curve',
+                'found <img src="https://a.example/p.gif"> curve', 'found <img alt="1 < 2" src="//a.example/p.gif"> curve',
+                'found the same ![x][r] curve', 'same.\n\n[r]: http://a.example/p.gif\n\nA curve', 'found \\`<img src=x>\\` curve'):
         edit(d / 'batches/batch1.md', was, now)
         run(d, 'shot_split.py')
         r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
-        check(f'{now[6:14].strip()!r}, an HTML tag or an outside image in the text, is named', r.returncode == 1
+        check(f'{now!r}, an HTML tag or an outside image in the text, is named', r.returncode == 1
               and 'holds an HTML tag' in r.out, r.out)
         was = now
+    edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\n[0,1]: This is a pair.')
+    edit(d / 'batches/batch1.md', 'alt: The three kites.', 'alt: The three kites [a] and Z[z] in a row.')
+    run(d, 'shot_split.py')
+    r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
+    text = (d / 'four/notes.md').read_text(encoding='utf-8')
+    check('a less-than sign in maths, a footnote and a tag in code are not named', r.returncode == 0 and '$a< b$' in text, r.out)
+    if shutil.which('git'):
+        (d / 'repo').mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=d / 'repo', check=True)
+        r = run(d, 'shot_notes.py', 'write', 'repo/new/notes.md')
+        check('notes are not written into a git repository', r.returncode != 0 and 'inside a git repository' in r.out
+              and not (d / 'repo/new').exists(), r.out)
 
 
 KATEX = """exports.renderToString = (tex, o) => {
@@ -424,7 +444,7 @@ KATEX = """exports.renderToString = (tex, o) => {
 
 def test_math(d):
     r = run(d, 'shot_math.js', 'check')
-    check('missing KaTeX is named with its fix', r.returncode == 1 and 'npm install katex' in r.out, r.out)
+    check('missing KaTeX is named with its fix', r.returncode == 1 and 'npm install --ignore-scripts katex@' in r.out, r.out)
     put(d / 'node_modules/katex/index.js', KATEX)
     put(d / 'node_modules/katex/dist/katex.min.css', '')
     one = [{'id': '0001L1', 'strip': '0001L', 'display': True, 'tex': 'x^2'}]
@@ -453,6 +473,15 @@ def test_math(d):
           and pages[0].count('src="../crops/0001L1.png"') == pages[0].count('<section>'), r.stdout)
     check('a browser that draws no picture is reported', 'no picture of sheet0.html' in r.stdout, r.stdout)
     check('a display equation with no crop is named', '1 display equations have no crop' in r.stdout and '0002L' in r.stdout, r.stdout)
+    put(d / 'batches/._batch0-1.md', 'a file that macOS adds')
+    put(d / 'notes.md', 'the notes')
+    put(d / 'notes-formulas.json', {'batches': source, 'formulas': one, 'notes': [
+        str(d / 'notes.md'), hashlib.sha256(b'the notes').hexdigest()]})
+    r = run(d, 'shot_math.js', 'check', 'notes-formulas.json')
+    check('a hidden file in batches/ is no change', r.returncode == 0, r.out)
+    put(d / 'notes.md', 'the notes, edited')
+    r = run(d, 'shot_math.js', 'check', 'notes-formulas.json')
+    check('formulas are refused once the notes were edited by hand', r.returncode == 1 and 'run shot_notes.py check' in r.out, r.out)
     put(d / 'batches/batch0-2.md', '<<0002L>>\nρ\n')
     for step in ('check', 'sheets'):
         r = run(d, 'shot_math.js', step)
@@ -524,6 +553,23 @@ def test_strips(d):
           ((d / 'strips.json').read_text(), (d / 'strips/0001L.png').read_bytes()) and not (d / 'cut-new').exists(), r.out)
     put(d / 'shots.json', cfg)
 
+    was = (d / 'strips.json').read_text()
+    (d / 'strips.json').unlink()
+    put(d / 'shots.json', {**cfg, 'top': 500})
+    r = run(d, 'shot_strips.py', 'cut')
+    check('a transcribed strip is kept with strips.json gone too', r.returncode != 0 and "['0001L']" in r.out
+          and (d / 'strips/0001L.png').read_bytes() == before[1], r.out)
+    put(d / 'shots.json', cfg)
+    put(d / 'strips.json', was)
+    # stop a cut while it moves the new files into place, then run it again
+    stop = ('import os, runpy, sys\nmove, n = os.replace, []\ndef slow(a, b):\n    n.append(1)\n    if len(n) == 3: sys.exit("cut off")\n'
+            '    move(a, b)\nos.replace = slow\nsys.path.insert(0, sys.argv[1])\nsys.argv = ["x", "cut"]\n'
+            'import shot_strips\nshot_strips.main()\n')
+    r = subprocess.run([sys.executable, '-c', stop, str(SCRIPTS)], cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    again = run(d, 'shot_strips.py', 'cut')
+    check('an interrupted cut can be run again', 'cut off' in r.stdout and again.returncode == 0
+          and (d / 'strips.json').read_text() == was, r.stdout + again.out)
+
     old = get(d / 'strips.json')
     put(d / 'strips.json', [{**old[0], 'name': '../../kept'}])
     r = run(d, 'shot_strips.py', 'cut')
@@ -592,7 +638,19 @@ def test_faults(d):
     r = run(d, 'shot_strips.py', 'cut')
     check('a second highlight colour in shots.json is cut too', 'CHECK screen 3' not in r.out
           and get(d / 'strips.json')[4]['size'][1] > 260, r.out)
-    Image.new('RGB', (800, 600)).save(d / 'screenshots/p-8.png')
+    for change, said in (({'bottom': 936}, 'at rows 93'), ({'columns': {**cfg['columns'], 'L': [240, 1410]}}, 'pixels 14')):
+        put(d / 'shots.json', {**cfg, **change})
+        r = run(d, 'shot_strips.py', 'cut')
+        named = [line for line in r.out.split('\n') if line.startswith('CHECK screen 1 has the highlight colour past')]
+        check(f'a highlight that reaches past {list(change)[0]} is named', named and said in named[0], r.out)
+    put(d / 'shots.json', cfg)
+    screen(d / 'screenshots/p-8.png', {250: full[:5], 1560: full})
+    im = Image.open(d / 'screenshots/p-8.png')
+    im.paste((255, 255, 255), (300, 520, 900, 900))
+    im.save(d / 'screenshots/p-8.png')
+    r = run(d, 'shot_strips.py', 'cut')
+    check('a light block at the end of a column is named', 'no strip shows: 0008L rows 5' in r.out, r.out)
+    Image.new('RGB', (800, 600)).save(d / 'screenshots/p-9.png')
     before = (d / 'strips.json').read_text()
     r = run(d, 'shot_strips.py', 'cut')
     check('screens of two sizes are refused before anything changes', r.returncode != 0 and 'differ in size' in r.out
