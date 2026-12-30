@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Split passages into the book's highlights where several touch -> sections.json.
+
+Two highlights that touch look like one on the page, because the seam has the same colour as the rest. Only the notebook
+export or the stored positions can say where one ends. Run one of these from the RUN DIRECTORY, with passages.json there:
+
+    python3 passage_split.py export export.json   # by the words of each export row
+    python3 passage_split.py stored               # by extents.json, from passage_find.py
+
+export finds where each row's text starts in the passages, in order. A highlight then runs to the start of the next row or
+to the end of its passage. That also settles where a TRUNCATED row ends, whose own text stops early: where the next row's
+text starts, if the two touch, and otherwise where the colour ends. A row's text may stand in several places, or differ from
+the page by a misread letter, so the script weighs every place for every row together. A highlight usually starts where a
+passage, a paragraph or a sentence does, and leaves no highlighted text over.
+
+stored cuts each passage at the stored lengths, moved to the nearest start of a paragraph, a sentence or a word.
+
+Every highlighted character goes to one highlight. The script exits 1 and writes nothing where a row is not found, or
+where highlighted text belongs to no row. Read each CHECK line against the page capture. sections.json holds one entry per
+highlight, and passage_pair.py compares it with the export.
+"""
+import bisect
+import difflib
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from passage_find import close, joined  # noqa: E402
+from passages import (LIST, letters, load_export, load_passages, outside_git, read_json, uncut, words,  # noqa: E402
+                      write_text)
+
+OPENING = '“‘"\'([{*$\\¿¡'  # what may stand before the first letter of a highlight, and belongs to it
+WINDOW = 24  # letters in a row that must match exactly to suggest a place for text with a misread letter
+
+
+class Text:
+    """The passages as one run of letters, with the place of each letter."""
+
+    def __init__(self, passages):
+        self.paras = [[p, t] for p, x in enumerate(passages) for t in x['paras']]  # [passage, paragraph]
+        self.run, self.at = '', []
+        for q, (_, t) in enumerate(self.paras):
+            mark = LIST.match(t)  # a list marker stands outside the highlight
+            for c, i in zip(*letters(t)):
+                if not mark or i >= mark.end():
+                    self.run += c
+                    self.at.append((q, i))
+        self.first = {}  # passage -> its first letter
+        for k, (q, _) in enumerate(self.at):
+            self.first.setdefault(self.paras[q][0], k)
+        self.starts = sorted(self.first.values())
+
+    def passage(self, k):
+        return self.paras[self.at[k][0]][0]
+
+    def awkward(self, k):
+        """Return how unusual it is for a highlight to start at letter k."""
+        if k in self.first.values():
+            return 0
+        q, i = self.at[k]
+        if k == 0 or self.at[k - 1][0] != q:
+            return 1
+        before = self.paras[q][1][self.at[k - 1][1] + 1:i]
+        if not before:
+            return 9  # inside a word
+        return 2 if re.search(r'[.?!:;…]', before) else 4
+
+    def between(self, a, b):
+        """Return how many passages start after letter a and before letter b."""
+        return bisect.bisect_left(self.starts, b) - bisect.bisect_right(self.starts, a)
+
+
+def places(text, want):
+    """Return [(start, end, slack)] for every place that may hold a row's letters. An inexact place is given only where no
+    exact one is. Its end may lie up to slack letters too far on, as where the export adds a note number the colour leaves
+    out."""
+    out, k = [], text.run.find(want)
+    while k >= 0:
+        out.append((k, k + len(want), 0))
+        k = text.run.find(want, k + 1)
+    size = max(8, min(WINDOW, len(want) // 3))  # a short text gets a shorter window, so that one misread letter leaves one
+    if out or len(want) < size:
+        return out
+    offsets, near = range(0, min(len(want) - size, 240) + 1, size // 4), set()
+    for off in offsets:
+        k = text.run.find(want[off:off + size])
+        while k >= 0:
+            near.add(max(0, k - off))
+            k = text.run.find(want[off:off + size], k + 1)
+    for guess in sorted(near):
+        tries = [k for k in range(max(0, guess - 12), min(len(text.run), guess + 13)) if text.awkward(k) < 9]
+        if not tries:
+            continue
+        start = max(tries, key=lambda k: (difflib.SequenceMatcher(None, want[:60], text.run[k:k + 60], False).ratio(),
+                                          -text.awkward(k)))
+        end = min(start + len(want), len(text.run))
+        for off in offsets:
+            tail = want[len(want) - off - size:len(want) - off]
+            k = text.run.find(tail, start, start + len(want) + 200)
+            if k >= 0:
+                end = min(k + size + off, len(text.run))
+                break
+        if difflib.SequenceMatcher(None, want, text.run[start:end], False).ratio() >= 0.85 and (start, end, 6) not in out:
+            out.append((start, end, 6))
+    return out
+
+
+def step(text, a, slack, open_end, b, hidden):
+    """Return the price of a row that starts at letter b after a row whose own text runs to letter a, or slack less."""
+    if b < a - slack:
+        return None
+    left = max(0, b - a)
+    if hidden:
+        return text.awkward(b)
+    if open_end:  # a truncated row runs on, but a passage that starts in what follows ought to have a row of its own
+        return text.awkward(b) + 3 * text.between(a, b)
+    return text.awkward(b) + (0 if not left else 1 if left <= 3 else 6)  # up to three letters is a note number
+
+
+def locate(text, rows):
+    """Return {row: (start, end)} for the rows with text, by the cheapest way to place them all in order."""
+    shown = [i for i, r in enumerate(rows) if not r['hidden']]
+    options = {}
+    for i in shown:
+        want = letters(words(uncut(rows[i]['text']) if rows[i]['truncated'] else rows[i]['text']))[0]
+        options[i] = places(text, want) if want else []
+    lost = [i for i in shown if not options[i]]
+    if lost:
+        sys.exit('\n'.join(f"row {i + 1}, {rows[i]['unit'].lower()} {rows[i]['loc']}, is not in the passages: "
+                           f"{rows[i]['text'][:60]!r}" for i in lost) +
+                 '\nCompare each one with its page. A passage may be missing from passages.json, or its text misread.')
+    best, back, prev = {None: 0}, {}, None
+    for i in shown:
+        now = {}
+        for c, (start, *_) in enumerate(options[i]):
+            for p, cost in best.items():
+                _, a, slack = options[prev][p] if prev is not None else (0, 0, 0)
+                s = step(text, a, slack, prev is not None and rows[prev]['truncated'], start, prev != (i - 1 if i else None))
+                if s is not None and (c not in now or cost + s < now[c]):
+                    now[c] = cost + s
+                    back[i, c] = p
+        if not now:
+            sys.exit(f"row {i + 1}, {rows[i]['unit'].lower()} {rows[i]['loc']}, is in the passages only before the end of the "
+                     f"row above it: {rows[i]['text'][:60]!r}\nThe rows may be out of order, or two highlights may overlap.")
+        best, prev = now, i
+    c = min(best, key=best.get)
+    picked = {}
+    for i in reversed(shown):
+        picked[i] = c
+        c = back[i, c]
+    where = {i: options[i][picked[i]] for i in shown}
+    for n, i in enumerate(shown):  # name a row that would fit elsewhere between its neighbours nearly as well
+        _, a, slack = where[shown[n - 1]] if n else (0, 0, 0)
+        after = shown[n + 1] if n + 1 < len(shown) else None
+
+        def cost(o):
+            one = step(text, a, slack, bool(n) and rows[shown[n - 1]]['truncated'], o[0], i != (shown[n - 1] + 1 if n else 0))
+            two = 0 if after is None else step(text, o[1], o[2], rows[i]['truncated'], where[after][0], after != i + 1)
+            return None if one is None or two is None else one + two
+        others = [o for o in options[i] if o != where[i] and cost(o) is not None and cost(o) <= cost(where[i]) + 1]
+        if others:
+            print(f"CHECK row {i + 1}, {rows[i]['unit'].lower()} {rows[i]['loc']}: its text also stands in "
+                  f"{len(others)} other place(s) where it would fit: {rows[i]['text'][:60]!r}")
+    return {i: (where[i][0], min(where[i][1], *(where[j][0] for j in shown[n + 1:n + 2]), len(text.run)))
+            for n, i in enumerate(shown)}
+
+
+def slices(text, a, b):
+    """Return the paragraphs from place a to place b, each a (paragraph, character), without the empty ones."""
+    out = []
+    for q in range(a[0], min(b[0], len(text.paras) - 1) + 1):
+        t = text.paras[q][1]
+        t = t[a[1] if q == a[0] else 0:b[1] if q == b[0] else len(t)].strip()
+        if t:
+            out.append((text.paras[q][0], t))
+    return out
+
+
+def begin(text, k):
+    """Return the place where a highlight starts whose first letter is k: at its opening punctuation."""
+    q, i = text.at[k]
+    if k in text.first.values():
+        return next(n for n, (p, _) in enumerate(text.paras) if p == text.paras[q][0]), 0
+    while i and text.paras[q][1][i - 1] in OPENING:
+        i -= 1
+    return q, 0 if not text.paras[q][1][:i].strip() or LIST.fullmatch(text.paras[q][1][:i]) else i
+
+
+def by_export(passages, rows):
+    text = Text(passages)
+    where, faults, sections = locate(text, rows), [], []
+    end = (len(text.paras), 0)
+    of = {p: (next(n for n, (x, _) in enumerate(text.paras) if x == p),
+              next((n for n, (x, _) in enumerate(text.paras) if x > p), len(text.paras))) for p in range(len(passages))}
+    starts = {i: begin(text, where[i][0]) for i in where}
+    known = sorted(where)
+    spans = {}
+    for n, i in enumerate(known):
+        a, stop = starts[i], starts[known[n + 1]] if n + 1 < len(known) else end
+        hidden = [h for h in range(i + 1, known[n + 1] if n + 1 < len(known) else len(rows))]
+        # the passages that start after this row's known text and before the next row
+        last = text.passage(where[i][1] - 1)
+        loose = [p for p in range(last + 1, len(passages)) if (of[p][0], 0) < stop]
+        stay = min(stop, (of[last][1], 0))
+        if hidden:
+            place_hidden(rows, spans, faults, hidden, loose, of, stop)
+        elif loose and rows[i]['truncated']:
+            print(f"CHECK row {i + 1}, {rows[i]['unit'].lower()} {rows[i]['loc']}, is cut in the export, and no row starts in "
+                  f"passage {', '.join(str(p + 1) for p in loose)} after it. The script gives that text to this row.")
+            stay = stop
+        elif loose:
+            faults += [f'passage {p + 1} has no row in the export: {passages[p]["paras"][0][:60]!r}' for p in loose]
+        touching = n + 1 < len(known) and last == text.passage(where[known[n + 1]][0]) and not hidden
+        spans[i] = a, stay, 'next' if touching else 'passage'
+        left = sum(1 for k in range(where[i][1], len(text.at)) if text.at[k] < stay) if not rows[i]['truncated'] else 0
+        if left > 3:
+            print(f"CHECK row {i + 1}, {rows[i]['unit'].lower()} {rows[i]['loc']}, is whole in the export, and the page holds "
+                  f'{left} more highlighted letters before the next row')
+    if known:
+        lead = [p for p in range(len(passages)) if (of[p][0], 0) < starts[known[0]]]
+        if known[0]:
+            place_hidden(rows, spans, faults, list(range(known[0])), [p for p in lead if (of[p][1], 0) <= starts[known[0]]], of,
+                         starts[known[0]])
+        elif lead:
+            faults.append(f'the text before row 1 has no row in the export: {passages[0]["paras"][0][:60]!r}')
+    else:
+        place_hidden(rows, spans, faults, list(range(len(rows))), list(range(len(passages))), of, end)
+    if faults:
+        sys.exit('\n'.join(faults))
+    for i, r in enumerate(rows):
+        a, b, how = spans[i]
+        got = slices(text, a, b)
+        sections.append({'loc': r['loc'], 'unit': r['unit'], 'paras': [t for _, t in got],
+                         'passages': sorted({p + 1 for p, _ in got}), 'end': how})
+    return sections
+
+
+def place_hidden(rows, spans, faults, hidden, loose, of, stop):
+    """Give each hidden row a passage of its own. Its text is on no other surface, so nothing else could split one."""
+    if len(hidden) != len(loose):
+        names = ', '.join(rows[h]['loc'] for h in hidden)
+        faults.append(f'{len(hidden)} hidden row(s), at {names}, and {len(loose)} passage(s) with no row there. Only the stored '
+                      'positions can split those: see passage_find.py.')
+        return
+    for h, p in zip(hidden, loose):
+        spans[h] = (of[p][0], 0), min((of[p][1], 0), stop), 'passage'
+
+
+def by_stored(passages, stored):
+    groups, n = joined(stored), 0
+    lengths = [sum(len(words(t)) for t in p['paras']) for p in passages]
+    for k, (length, (s, e)) in enumerate(zip(lengths, groups), 1):
+        if not close(length, e - s + 1):
+            sys.exit(f'passage {k} is {length} characters and the stored one is {e - s + 1}: {passages[k - 1]["paras"][0][:60]!r}'
+                     '\nA passage before it may be missing, or cut in two.')
+    if len(groups) != len(passages):
+        sys.exit(f'{len(passages)} passages and {len(groups)} stored stretches: one side lacks the last ones')
+    sections, stored = [], sorted(stored)
+    for k, (p, (s, e)) in enumerate(zip(passages, groups), 1):
+        rows = []
+        while n < len(stored) and stored[n][0] <= e:
+            rows.append(stored[n])
+            n += 1
+        cuts = [(0, 0)]
+        for a, _ in rows[1:]:
+            cuts.append(nearest(p['paras'], a - s, cuts[-1]))
+        if None in cuts:
+            sys.exit(f'passage {k} holds {len(rows)} stored highlights, and it has no start of a word for each one')
+        text = Text([p])
+        for (a, b), here, stop in zip(rows, cuts, [*cuts[1:], (len(p['paras']), 0)]):
+            paras = [t for _, t in slices(text, here, stop)]
+            off = sum(len(words(t)) for t in paras) - (b - a + 1)
+            if abs(off) > max(6, 0.02 * (b - a + 1)):
+                print(f'CHECK the highlight at position {a} is {off:+d} characters from its stored length: {paras[0][:60]!r}')
+            sections.append({'start': a, 'stop': b, 'paras': paras, 'passages': [k],
+                             'end': 'next' if stop != (len(p['paras']), 0) else 'passage'})
+    return sections
+
+
+def nearest(paras, want, after):
+    """Return the start of a paragraph, a sentence or a word that is nearest to want characters into a passage."""
+    best, seen = None, 0
+    for q, t in enumerate(paras):
+        for m in re.finditer(r'(?:^|(?<=\s)|(?<=[—–]))\S', t):
+            i = m.start()
+            if (q, i) <= after:
+                continue
+            rare = 0 if not i else 4 if re.search(r'[.?!:][”’")\]*]*\s$', t[:i]) else 12
+            cost = abs(seen + len(words(t[:i])) - want) + rare
+            if best is None or cost < best[0]:
+                best = cost, (q, i)
+        seen += len(words(t))
+    return best and best[1]
+
+
+def main():
+    if sys.argv[1:2] == ['export'] and len(sys.argv) == 3:
+        outside_git('.')
+        sections = by_export(load_passages(), load_export(sys.argv[2])[1])
+    elif sys.argv[1:] == ['stored']:
+        outside_git('.')
+        got = read_json('extents.json', 'run passage_find.py first')
+        sections = by_stored(load_passages(), [tuple(r) for r in got['rows']])
+    else:
+        sys.exit(__doc__)
+    for n, s in enumerate(sections, 1):
+        for t in s['paras']:
+            if len(re.findall(r'(?<!\\)\*', t)) % 2:
+                print(f'CHECK highlight {n} was cut inside emphasis, so a * is left without its pair: {t[:60]!r}')
+    write_text('sections.json', json.dumps({'sections': sections}, ensure_ascii=False, indent=1) + '\n')
+    print(f"wrote sections.json: {len(sections)} highlights from {len({p for s in sections for p in s['passages']})} passages, "
+          f"{sum(s['end'] == 'next' for s in sections)} of them ended by the start of the next one")
+
+
+if __name__ == '__main__':
+    main()

@@ -36,8 +36,8 @@ Markdown file — including the highlights the export limit truncates or hides e
 are recovered from the Mac Kindle app's synced annotation positions plus the Cloud Reader's
 rendered pages.
 
-Proven on six real books: **3,040 highlights extracted, 1,229 of them export-blocked (678
-truncated + 551 fully hidden) — every one recovered**, with recovered text landing within a
+Proven on nine real books: **3,591 highlights extracted, 1,291 of them export-blocked (740
+truncated + 551 fully hidden) — every one recovered**. On the first six, recovered text landed within a
 couple of characters of the Kindle app's own position ruler (median residual 0–1 on the first five books,
 and 3 on the sixth, where the length of its maths is only estimated). Every
 gotcha in the skill was earned by real debugging across those runs. The fifth run turned the recovery
@@ -45,8 +45,11 @@ into scripts. They read each highlight's known character length from the Kindle 
 match recognized words to the reader's own highlight overlays, and check every recovered span against
 that length. The sixth book started from page screenshots of the Kindle app instead, which also recovers
 equations as LaTeX, code listings and figures. That route costs more, at least $34.79 for the book.
-*Designing Data-Intensive Applications*, *Code Complete* and *Rapid Development*, 880 highlights in all,
-exported in full with nothing blocked. For the last two the skill also gave each highlight its printed page,
+The last three started from page captures and an export of the notebook that the owner supplied, because the
+notebook page was closed to Claude. Scripts match the two, split highlights that touch, and list every
+character that differs.
+*Designing Data-Intensive Applications*, *Code Complete*, *Rapid Development* and *When Genius Failed*, 940
+highlights in all, exported in full with nothing blocked. For *Code Complete* and *Rapid Development* the skill also gave each highlight its printed page,
 from the owner's own copy of the book.
 The build story — why the export limit exists, the three unlocks that beat it, and what a
 library of exports becomes — is written up in

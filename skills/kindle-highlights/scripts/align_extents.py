@@ -35,14 +35,22 @@ def find_db():
     return hits[0]
 
 
-def load_db_rows(db_path, asin):
+def copy_db(db_path):
+    """Copy the database and its write-ahead log into db/, so that nothing opens the app's own file."""
     os.makedirs(os.path.join(RUN_DIR, 'db'), exist_ok=True)
     local = os.path.join(RUN_DIR, 'db', 'ksdk_annotation_v1.db')
+    for old in (local + '-wal', local + '-shm'):  # an earlier copy's log would be replayed into this one
+        if os.path.exists(old):
+            os.remove(old)
     shutil.copy(db_path, local)
     if os.path.exists(db_path + '-wal'):
         shutil.copy(db_path + '-wal', local + '-wal')
+    return local
+
+
+def load_db_rows(db_path, asin):
     rows = []
-    for (aid, payload) in sqlite3.connect(local).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
+    for (aid, payload) in sqlite3.connect(copy_db(db_path)).execute("select annotation_id, serialized_payload from server_view where dataset_id like ?", (asin + '%',)):
         j = json.loads(payload)
         if j.get('type') != 'HIGHLIGHT':
             continue

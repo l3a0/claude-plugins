@@ -46,7 +46,11 @@ exact access). Reports of particular interest:
   over one of those would run. The session that checks their work views some
   pages with its own permissions. The route's scripts make no network call
   themselves, though one starts Chrome to draw the formulas. They refuse to
-  cut pages or write notes inside a git repository. In scope is
+  cut pages or write notes inside a git repository. The export route's
+  scripts read page text and a notebook export the user supplies, and refuse
+  to run inside a git repository. One of them copies the Kindle app's
+  annotation database, which covers every book on the account, into the run
+  directory, and reads only highlight positions from it. In scope is
   any path where a page's text steers an agent, or where the route sends
   pages or text anywhere else.
 - Path injection or command injection via scraped page content or filenames.
