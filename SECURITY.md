@@ -49,7 +49,8 @@ exact access). Reports of particular interest:
   cut pages or write notes inside a git repository. The export route's
   scripts read page text and a notebook export the user supplies, and refuse
   to run inside a git repository. They read the captures on the Mac, with
-  Apple Vision. That route shows the model the page captures it checks and
+  Apple Vision, through a small Swift program that the route compiles into
+  the run directory's `bin/` and runs there. That route shows the model the page captures it checks and
   excerpts of the highlights. `align_extents.py` and
   `passage_find.py` read a temporary copy of the Kindle app's annotation
   database, which covers every book on the account. They refuse to make it

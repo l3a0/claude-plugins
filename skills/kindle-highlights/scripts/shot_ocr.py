@@ -16,8 +16,8 @@ column's box on the screen and three readings of it:
 shot_passages.py learns the shape of each letter from what the three agree on over the whole book, so no reading has to be
 right everywhere. Three things that stand over a page's text are painted out first, because each spoils the words beside it:
 the dotted line under a passage that many readers highlighted, the line under a link, and the small blue number that links to
-a note. Each note
-number inside a highlight is read by itself, five times in a row on one line, into `notes`.
+a note. Each note number inside a highlight is read by itself, five times in a row on one line, into `notes`. Blue tells such a
+number from the text, so the script stops where the highlight itself is blue.
 
 A column is read once. It is read again when its capture, its box in shots.json or this script's readings change. A run that
 is interrupted goes on where it stopped. It prints a CHECK line and exits 1 when Vision fails on a column four times.
@@ -40,8 +40,9 @@ if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
 
 PAD = 40          # white around each image, because Vision drops letters that touch an edge
-VERSION = 1       # raise it when a reading changes, so that every column is read again
+VERSION = 2       # raise it when a reading changes, so that every column is read again
 TILES = 5         # how often a note number is repeated for its reading, because Vision skips a lone digit
+NOW = f'ocr/now-{os.getpid()}.png'  # two runs in one folder must not swap their images
 READINGS = {      # revision 2 comes first, because a process that starts with it does not fail on the others
     'r2': {'revision': 2}, 'r3': {'revision': 3}, 'fast': {'revision': 3, 'fast': True}}
 
@@ -65,7 +66,9 @@ def cleaned(part, cfg):
     across = nd.maximum_filter1d(across, px(70), axis=1)
     label, _ = nd.label(across)
     for s in nd.find_objects(label):
-        if s[0].stop - s[0].start <= px(5):
+        # letters stand on the line under a link. A long dash, or a blank to fill in, has nothing over it
+        over = (grey[max(0, s[0].start - px(24)):max(0, s[0].start - 1), s[1]] < 160).any(0)
+        if s[0].stop - s[0].start <= px(5) and over.mean() > 0.4:
             above = grey[max(0, s[0].start - 2), s[1]] < 160  # a g, a y or a J reaches into the line
             grey[max(0, s[0].start - 1):s[0].stop + 1, s[1]] = np.where(
                 nd.maximum_filter1d(above, px(3)), grey[max(0, s[0].start - 1):s[0].stop + 1, s[1]], 255)
@@ -96,6 +99,12 @@ def note(part, cfg):
     return np.hstack([np.pad(grey, ((0, 0), (0, 24)), constant_values=255)] * TILES), len(pieces), brackets
 
 
+def state(part, box, cfg):
+    """Return what a column's reading depends on, as one number: its pixels, its box, and the settings of both."""
+    settings = [VERSION, box, READINGS, {k: cfg[k] for k in ('colors', 'text', 'scale')}]
+    return hashlib.sha256(part.tobytes() + json.dumps(settings).encode()).hexdigest()
+
+
 def framed(grey):
     return Image.fromarray(np.pad(grey, PAD, constant_values=255))
 
@@ -117,7 +126,7 @@ def strips(cfg):
         sys.exit('shots.json changed after strips.json was written: run shot_strips.py cut again')
     table = json.load(open('strips.json', encoding='utf-8'))
     for s in table:
-        if not re.fullmatch(r'\d{4,}[A-Z]', s['name']) or any(not re.fullmatch(s['name'] + r'\d+', i) for i, _ in s['crops']):
+        if not re.fullmatch('[0-9]{4,}[A-Z]', s['name']) or any(not re.fullmatch(s['name'] + '[0-9]+', i) for i, _ in s['crops']):
             sys.exit(f"strips.json was not written by shot_strips.py: {s['name']!r} is no strip")
         if s['name'][-1] not in cfg['columns'] or not os.path.exists(s['screen']):
             sys.exit(f"strips.json does not fit shots.json at {s['name']}: run shot_strips.py cut again")
@@ -138,8 +147,8 @@ def reader():
 
 def ask(program, image, job):
     """Send one image to the reader and return its answer. One process reads them all, which ocr_words.swift explains."""
-    image.save('ocr/now.png')
-    program.stdin.write(json.dumps({'image': os.path.abspath('ocr/now.png'), **job}) + '\n')
+    image.save(NOW)
+    program.stdin.write(json.dumps({'image': os.path.abspath(NOW), **job}) + '\n')
     program.stdin.flush()
     answer = program.stdout.readline()
     if not answer:
@@ -155,11 +164,18 @@ def main():
     if not os.path.exists('shots.json'):
         sys.exit('no shots.json here: run shot_strips.py probe and cut first, from the run directory')
     cfg = json.load(open('shots.json', encoding='utf-8'))
+    if cfg['scale'] < 0.7:
+        sys.exit(f"scale in shots.json is {cfg['scale']}, so the captures are too small to tell a hyphen or a point. Take them at "
+                 'the full resolution of a Retina screen')
+    if any(c[2] - c[0] > 20 for c in cfg['colors']):
+        sys.exit('a highlight in shots.json is blue, like the numbers and links of the page, so this script cannot tell them '
+                 'apart. Ask the user to give those highlights another colour in the app, and capture the pages again')
     table = strips(cfg)
     odd = set(o.columns) - {s['name'] for s in table}
     if odd:
         sys.exit(f'no such column in strips.json: {sorted(odd)}')
     os.makedirs('ocr', exist_ok=True)
+    outside_git('ocr')  # it can be a link to another folder
     program, read, kept, failed = None, 0, 0, []
     for path, group in itertools.groupby((s for s in table if not o.columns or s['name'] in o.columns), lambda s: s['screen']):
         im = load(path)
@@ -168,21 +184,21 @@ def main():
             x0, x1 = cfg['columns'][column[-1]]
             box = [x0, cfg['top'], x1, cfg['bottom']]
             part = im[box[1]:box[3], x0:x1]
-            settings = [VERSION, box, READINGS, {k: cfg[k] for k in ('colors', 'text', 'scale')}]
-            state = hashlib.sha256(part.tobytes() + json.dumps(settings).encode()).hexdigest()
+            now = state(part, box, cfg)
             out = f'ocr/{column}.json'
-            if os.path.exists(out) and json.load(open(out, encoding='utf-8')).get('state') == state:
+            if os.path.exists(out) and json.load(open(out, encoding='utf-8')).get('state') == now:
                 kept += 1
                 continue
             if program is None:
                 program = subprocess.Popen([reader(), '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8')
-            found = {'state': state, 'box': box, 'readings': {}, 'notes': []}
+            found = {'state': now, 'box': box, 'readings': {}, 'notes': []}
             grey, marks = cleaned(part, cfg)
             height, width = grey.shape
+            errors = []
             for reading, job in READINGS.items():
                 answer = ask(program, framed(grey), job)
                 if 'error' in answer:
-                    failed.append(f"{column} {reading}: {answer['error']}")
+                    errors.append(f"{column} {reading}: {answer['error']}")
                     break
                 found['readings'][reading] = place(answer['lines'], box, height, width)
             else:
@@ -190,10 +206,13 @@ def main():
                 for a, b, c, d in marks:
                     if lit[b:d, a:c].any():
                         row, pieces, brackets = note(part[b:d, a:c], cfg)
-                        texts = [' '.join(q['text'] for q in ask(program, framed(row), job).get('lines', []))
-                                 for job in READINGS.values()]
+                        answers = [ask(program, framed(row), job) for job in READINGS.values()]
+                        errors += [f"{column}, a note number at {box[1] + b} down: {q['error']}" for q in answers if 'error' in q]
+                        texts = [' '.join(q['text'] for q in answer.get('lines', [])) for answer in answers]
                         found['notes'].append({'box': [x0 + a, box[1] + b, x0 + c, box[1] + d], 'texts': texts,
                                                'pieces': pieces, 'brackets': brackets})
+            failed += errors
+            if not errors:
                 write_text(out, json.dumps(found, ensure_ascii=False) + '\n')
                 read += 1
                 if read % 50 == 0:
@@ -201,7 +220,8 @@ def main():
     if program:
         program.stdin.close()
         program.wait()
-        os.remove('ocr/now.png')
+        if os.path.exists(NOW):
+            os.remove(NOW)
     for line in failed:
         print('CHECK Vision failed on', line)
     print(f'{read} columns read, {kept} read before, in ocr/')

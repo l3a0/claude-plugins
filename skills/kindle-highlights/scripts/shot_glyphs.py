@@ -18,11 +18,12 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from shot_ocr import cleaned, strips  # noqa: E402
-from shot_strips import highlighted, load, nd, np, screens  # noqa: E402
+from shot_ocr import cleaned, state, strips  # noqa: E402
+from shot_strips import highlighted, load, nd, np, screens, spans  # noqa: E402
 
 WIDE, UP, DOWN = 64, 56, 24  # the window a shape is compared in: its width, and the rows above and below the baseline
 PITCH = 48.5                 # the distance between two lines of body text. Like the window, in pixels of a 3024-pixel screen
+SLOPE = 0.03                 # how much more an italic word leans than an upright one at least, as slants() measures it
 SAME = 0.06                  # how much two drawings of one letter differ at most, as a share of their ink
 PLAIN = {'“': "''", '”': "''", '"': "''", '‘': "'", '’': "'", '`': "'", '´': "'", '—': '-', '–': '-', '−': '-', '…': '...'}
 
@@ -33,18 +34,20 @@ def plain(text):
 
 
 def pieces(grey, px):
-    """Return the connected pieces of ink, each as [x, y, width, height, ink]."""
+    """Return the connected pieces of ink, each as [x, y, width, height, ink], and the boxes of those too large for a letter."""
     dark = 255 - grey.astype(int)
     label, _ = nd.label(dark > 110, structure=np.ones((3, 3)))
-    out = []
+    out, large = [], []
     for k, s in enumerate(nd.find_objects(label), 1):
         h, w = s[0].stop - s[0].start, s[1].stop - s[1].start
+        if h > px(200) or w > px(400):
+            large.append([s[1].start, s[0].start, w, h])
         if h > px(200) or w > px(400) or h * w < 6:
             continue
         own = np.where(label[s] == k, dark[s], 0)
         if own.sum() >= 800:
             out.append([s[1].start, s[0].start, w, h, own.astype(np.uint8)])
-    return out
+    return out, large
 
 
 def baselines(found, px):
@@ -120,11 +123,12 @@ def column(job):
     read = json.load(open(f'ocr/{name}.json', encoding='utf-8'))
     im = load(path)
     hit = highlighted(im, cfg)
-    x0, y0, x1, y1 = read['box']
+    x0, y0, x1, y1 = box = [cfg['columns'][name[-1]][0], cfg['top'], cfg['columns'][name[-1]][1], cfg['bottom']]
+    if read.get('state') != state(im[y0:y1, x0:x1], box, cfg):
+        return {'name': name, 'stale': True}
     grey, marks = cleaned(im[y0:y1, x0:x1], cfg)
-    found = [[x + x0, y + y0, w, h, m] for x, y, w, h, m in pieces(grey, px)]
-    found = [p for p in found if not any(
-        b[0] <= p[0] + p[2] / 2 < b[2] and b[1] <= p[1] + p[3] / 2 < b[3] for _, b in boxes)]
+    found, huge = ([[p[0] + x0, p[1] + y0, *p[2:]] for p in ps if not any(
+        b[0] <= p[0] + x0 + p[2] / 2 < b[2] and b[1] <= p[1] + y0 + p[3] / 2 < b[3] for _, b in boxes)] for ps in pieces(grey, px))
     bases, rows = baselines(found, px), []
     large = [p for p in found if p[3] > px(60)]  # a drop capital, which stands beside two rows or more
     by = defaultdict(list)
@@ -151,20 +155,17 @@ def column(job):
             if row['base'] == base:
                 row.setdefault('notes', []).append(n)
     lit = hit[y0:y1, x0:x1].sum(1) > px(12)
-    return {'name': name, 'rows': rows, 'images': boxes, 'large': [tuple(int(v) for v in p[:4]) for p in large],
-            'readings': read['readings'], 'height': [int(v) + y0 for v in np.where(lit)[0]]}
+    used = {id(p) for ps in by.values() for p in ps} | {id(p) for p in large}
+    lost = [tuple(int(v) for v in p[:4]) for p in found + huge if id(p) not in used
+            and hit[p[1]:p[1] + p[3], p[0]:p[0] + p[2]].mean() > 0.3]  # a mark on the highlight that is in no row
+    return {'lost': lost, 'name': name, 'rows': rows, 'images': boxes, 'large': [tuple(int(v) for v in p[:4]) for p in large],
+            'readings': read['readings'], 'height': [(a + y0, b + y0) for a, b in spans(lit, 0, 2)]}
 
 
 def runs(band, x0, px):
     """Return the [start, end] of each stretch of highlight across a row. A letter hides the colour behind it, so stretches
     closer than a letter's width are one."""
-    out = []
-    for x in np.where(band)[0]:
-        if out and x - out[-1][1] <= px(14):
-            out[-1][1] = int(x) + 1
-        else:
-            out.append([int(x), int(x) + 1])
-    return [[int(a + x0), int(b + x0)] for a, b in out if b - a > px(5)]
+    return [[int(a + x0), int(b + x0)] for a, b in spans(band, 0, px(14)) if b - a > px(5)]
 
 
 def columns(cfg):
@@ -176,6 +177,10 @@ def columns(cfg):
         sys.exit(f'{len(missing)} columns were not read, the first {missing[0]}: run shot_ocr.py')
     with ProcessPoolExecutor() as pool:
         out = list(pool.map(column, jobs, chunksize=4))
+    stale = [c['name'] for c in out if c.get('stale')]
+    if stale:
+        sys.exit(f'{len(stale)} columns were read from another capture or with other settings, the first {stale[0]}: run shot_ocr.py '
+                 'again')
     order = {f'{n:04d}': k for k, (n, _) in enumerate(screens(cfg))}
     for c in out:
         c['place'] = order[c['name'][:-1]] * len(cfg['columns']) + list(cfg['columns']).index(c['name'][-1])
@@ -311,7 +316,13 @@ def learn(cols, px):
             total = sum(votes[k].values())
             g['text'] = best[0][0] if best and best[0][1] >= 3 and best[0][1] >= 0.8 * total else None
     signs(groups, px)
-    shaped = {g['text'] for g in groups}
+    shaped = defaultdict(list)
+    for g in groups:
+        shaped[g['text']].append((float(g['mean'].sum()), g['box'][1]))
+
+    def own_shape(c, g):  # whether the letter c has a shape of its own in the face of g. A bold I elsewhere is no such shape
+        ink, tall = float(g['mean'].sum()), g['box'][1]
+        return any(0.75 < a / ink < 1.33 and 0.8 < b / tall < 1.25 for a, b in shaped[c])
     for row, mine in zip(rows, member):
         text, names = row['text'], [groups[g]['text'] if g is not None else None for g in mine]
         raised = [px(6) < b[3] <= px(12) and b[2] <= px(8) and row['base'] - b[1] >= px(16) and row['base'] - b[1] - b[3] >= px(8)
@@ -323,12 +334,13 @@ def learn(cols, px):
         spans = [None] * len(names)
         for k, span in zip(rest, aligned([names[k] for k in rest], bare)):
             spans[k] = span
-        if len(rest) == len(bare):  # in a face without serifs an I has no shape of its own, so there the readings tell
-            for i, k in enumerate(rest):
-                if bare[i] not in shaped and {names[k], bare[i]} <= set('Iil1'):
-                    near_to = bare[max(0, i - 4):i + 5]
-                    if all(near_to in re.sub("[ ']", '', q) for q in row['reads']):
-                        names[k], spans[k] = bare[i], (i, i + 1)
+        # in a face without serifs an I has no shape of its own, so there the readings tell it from an i, an l or a 1
+        for k, span in zip(rest, aligned([names[k] and re.sub('[il1]', 'I', names[k]) for k in rest], re.sub('[il1]', 'I', bare))):
+            c = bare[slice(*span)] if span else ''
+            if len(c) == 1 and names[k] and names[k] != c and {names[k], c} <= set('Iil1') and not own_shape(c, groups[mine[k]]):
+                near_to = bare[max(0, span[0] - 4):span[1] + 4]
+                if all(near_to in re.sub("[ ']", '', q) for q in row['reads']):
+                    names[k], spans[k] = c, span
         row['letters'] = []
         for k, (box, g, name, span) in enumerate(zip(row['shapes'], mine, names, spans)):
             t = {'box': box, 'group': g, 'text': name, 'sure': name is not None}
@@ -359,6 +371,8 @@ def signs(groups, px):
             m = m[m.max(1) > 60]
             x = (m * np.arange(m.shape[1])).sum(1) / m.sum(1)
             n = len(x)
+            if n < 10:
+                continue
             middle, upper, lower = (np.median(x[int(a * n):int(b * n)]) for a, b in ((0.4, 0.6), (0.2, 0.3), (0.7, 0.8)))
             lean = (upper - lower) / 2  # how far the upright moves in a quarter of its height
             top, foot = x[:2].max() - middle - 1.9 * lean, x[-2:].max() - middle + 1.9 * lean
@@ -447,7 +461,7 @@ def far(a, b, px):
 def looks(cols, groups, px):
     """Give each letter its `style`: '' for the book's own letters, or i italic, b bold or both. A letter set high or low, as
     in x², gets a `level` of 1 or -1, and one that seems to have an accent gets `accent`. `odd` marks a rare shape that is
-    taller than the letter it was read as.
+    taller than the letter it was read as, and `other` a word in another upright typeface.
 
     Most of a book is set in one face, so the commonest shape of each letter belongs to it, and so does each shape that differs
     from that one only by where it stands between two pixels. A word made of other shapes is measured against the book's own."""
@@ -499,7 +513,12 @@ def looks(cols, groups, px):
                     mine = look(w, groups, base, style) if len(w) > 3 else style
                     for t in w:
                         t['style'] = mine
+                        t['other'] = not mine and len(w) > 3 and strange(w, groups, base)
             i = j
+    level = {}  # how tall a letter is in the book's face, from the letters that are as tall as it is
+    for alike in 'ABDEFHIKLMNPRTUVWXYZ', 'CGOS', 'aceomnrsuvwxz':
+        tall = [base[c]['box'][1] for c in alike if c in base]
+        level.update({c: np.median(tall) for c in alike if len(tall) > 2})
     beside = defaultdict(Counter)  # a bold ? has a shape of its own, and stands behind bold letters
     for c in cols:
         for row in c['rows']:
@@ -511,24 +530,31 @@ def looks(cols, groups, px):
                         beside[b['group']][b['behind']] += 1
     for c in cols:
         for row in c['rows']:
+            size = [t['box'][3] / base[t['text']]['box'][1] for t in row['letters'] if t['text'] in base]
             for t in row['letters']:
                 if t.pop('behind', None):
                     style, n = beside[t['group']].most_common(1)[0]
                     if n > 0.8 * sum(beside[t['group']].values()) and n > 2 and style:
                         t['style'] = style
                 like = base.get(t['text']) if t['group'] is not None else None
-                if like and t['text'].isalnum():
+                usual = abs(np.median(size) - 1) < 0.1 if size else False
+                if like and t['text'].isalnum() and groups[t['group']]['text'] in (None, t['text']):
                     box = groups[t['group']]['box']
                     foot, own_foot = box[2] - box[1], like['box'][2] - like['box'][1]
                     if t['text'] not in 'JQfj' and box[1] < 0.8 * like['box'][1] and abs(foot - own_foot) >= px(4):
                         t['level'] = 1 if foot > own_foot else -1
+                    # a book can print a letter only with its accent, so that no plain form shows it
+                    elif usual and box[1] - level.get(t['text'], box[1]) >= px(5) and abs(foot - own_foot) < px(3):
+                        t['accent'] = True
                     # Vision often drops an accent, and the letter is then taller than its plain form
-                    elif t['text'] in 'aceimnorsuvwxz' and px(4) <= box[1] - like['box'][1] <= px(12) \
-                            and abs(foot - own_foot) < px(3):
+                    elif (t['text'] in 'aceimnorsuvwxz' or usual and t['text'].isupper() and t['text'] not in 'JQ') \
+                            and px(4) <= box[1] - like['box'][1] <= px(14) and abs(foot - own_foot) < px(3):
+                        t['accent'] = True
+                    elif usual and t['text'] in 'aceostACEOST' and px(4) <= own_foot - foot <= px(14) \
+                            and abs(box[1] - like['box'][1] - own_foot + foot) < px(3):  # ç, ą or ş, whose mark hangs below
                         t['accent'] = True
                     elif t['text'] == 'i' and not t['sure'] and box[0] >= like['box'][0] + px(2):  # ï read as i
                         t['accent'] = True
-            size = [t['box'][3] / base[t['text']]['box'][1] for t in row['letters'] if t['text'] in base]
             for t in row['letters']:  # a √ is read as a v, and stands taller than one in a line of the usual size
                 t['odd'] = not t['sure'] and t['text'] in base and t['text'].isalpha() and len(t['text']) == 1 \
                     and abs(np.median(size) - 1) < 0.1 and t['box'][3] > 1.2 * base[t['text']]['box'][1]
@@ -537,8 +563,17 @@ def looks(cols, groups, px):
                 for k, t in enumerate(part):
                     if t.get('level') and t['text'].isalpha() and not (k and part[k - 1].get('level') or k + 1 < len(part)
                                                                        and part[k + 1].get('level')):
-                        if k > 1 and part[k - 1]['text'].isalpha() and part[k - 2]['text'].isalpha() or k == 0:
+                        if k > 1 and part[k - 1]['text'].isalpha() and part[k - 2]['text'].isalpha() or k == 0 \
+                                or k + 1 < len(part) and part[k + 1]['text'].isalpha():
                             del t['level']
+
+
+def strange(letters, groups, base):
+    """Return whether a word is set in another upright typeface, such as one for code. A footnote or small capitals differ as
+    much, but they are lower."""
+    pairs = [(groups[t['group']], base[t['text']]) for t in letters if t['text'] in base and t['text'] == groups[t['group']]['text']]
+    return bool(len(pairs) >= 0.5 * len(letters) and np.median([a['far'] for a, _ in pairs]) > 0.24
+                and abs(np.median([a['box'][1] / b['box'][1] for a, b in pairs]) - 1) < 0.13)
 
 
 def look(letters, groups, base, around):
@@ -555,6 +590,7 @@ def look(letters, groups, base, around):
     lean = np.mean([(a['lean'][6:8].mean() - a['lean'][0]) - (b['lean'][6:8].mean() - b['lean'][0]) for a, b in pairs])
     if ink > 1.2 * tall ** 2:
         return 'ib' if lean > 0.15 else 'b'  # bold strokes are wide, so they lose less by leaning
-    # at the size of the book's text, letters this far from the upright ones are italic, even v and w, which lean in both
-    other = abs(tall - 1) < 0.04 and np.median([a['far'] for a, _ in pairs]) > 0.24
+    # at the size of the book's text, letters this far from the upright ones are italic, even v and w, which lean in both. An
+    # upright face of another kind, as code is set in, is as far from them and does not lean at all
+    other = lean > SLOPE and abs(tall - 1) < 0.04 and np.median([a['far'] for a, _ in pairs]) > 0.24
     return 'i' if other or lean > 0.1 else ''

@@ -99,7 +99,8 @@ Apple's Vision framework, and highlight positions come from the Mac Kindle app's
    code against other sources. The skill names what has no second source, which nobody but a reader can check.
 5. Starting from page captures and a supplied export instead, reads the highlighted text off the captures with Apple
    Vision and the shapes of the letters, and prints a line for each place it cannot settle. It splits highlights that
-   touch by where each export row starts, and lists every character on which the two disagree, to be settled on the page.
+   touch by where each export row starts, and lists every character on which the two disagree. The model settles those
+   on the page, so the captures it opens and excerpts of the highlights reach the model provider.
 6. Emits one Markdown file with `### Location N` sections, blockquoted verbatim text, and
    flags for anything recovered or approximate, then runs a QA pass.
 

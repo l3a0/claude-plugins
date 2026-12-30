@@ -840,20 +840,21 @@ Where the book shows locations and its ASIN is in the app's database, the older 
 
 ### 2. Write `passages.json` from the captures
 
-A passage is one unbroken stretch of highlight colour. `passages.json` holds them in book order, with each paragraph's text as Markdown, and the docstring of `passages.py` gives its form. Three scripts write it from the captures. They need macOS, `swiftc` from the Xcode Command Line Tools, and numpy, scipy and Pillow for python3. The captures are whole screens of the Kindle app in its dark page theme, all taken at one window size, in a folder whose file names count up.
+A passage is one unbroken stretch of highlight colour. `passages.json` holds them in book order, with each paragraph's text as Markdown, and the docstring of `passages.py` gives its form. Three scripts write it from the captures. They need macOS, `swiftc` from the Xcode Command Line Tools, and three Python packages, which go in a virtual environment of the run directory. The captures are whole screens of the Kindle app in its dark page theme, all taken at one window size and one text size, in a folder whose file names count up. The highlight can be any colour but blue, because the page's links and note numbers are blue.
 
 ```bash
-python3 "$SKILL/scripts/shot_strips.py" probe --shots 'pages/*.png' --every 1   # shots.json: colour, columns, scale
-python3 "$SKILL/scripts/shot_strips.py" cut                                     # strips.json: the highlighted columns and figures
-python3 "$SKILL/scripts/shot_ocr.py"                                            # ocr/: three Apple Vision readings of each column
-python3 "$SKILL/scripts/shot_passages.py"                                       # passages.json, and images/ for the figures
+python3 -m venv venv && venv/bin/pip install numpy==2.6.0 scipy==1.18.1 pillow==13.0.0
+venv/bin/python "$SKILL/scripts/shot_strips.py" probe --shots 'pages/*.png' --every 1   # shots.json: colour, columns, scale
+venv/bin/python "$SKILL/scripts/shot_strips.py" cut           # strips.json: the highlighted columns and figures
+venv/bin/python "$SKILL/scripts/shot_ocr.py"                  # ocr/: three Apple Vision readings of each column
+venv/bin/python "$SKILL/scripts/shot_passages.py"             # passages.json, and images/ for the figures
 ```
 
 `probe` and `cut` are the first step of the [screenshot route](#1-cut-the-strips), which says what to check in `shots.json`. Settle what `cut` prints before going on.
 
 `shot_passages.py` does not take Vision's word for any letter. Kindle draws a letter the same way each time, so the script groups the equal shapes of the whole book, and each group takes the name that most readings give it. One `c` read for an `e` is then outvoted by every other `e` in the book. The shapes also tell a hyphen from a dash, an opening quote from a closing one, and italic and bold from the book's own letters. Read the script's docstring for the rest of what it measures.
 
-It prints a `CHECK` line for each thing the captures cannot settle, with the column and the row to look at. Look at every one, because the four books' misread words all stood under one. Write each correction into `fixes.json`, whose form the docstring gives, and run the script again rather than editing `passages.json`, which the next run replaces. A fix from a text to the same text marks a line as looked at.
+It prints a `CHECK` line for each thing the captures cannot settle, with the column and the row to look at. Look at every one, because the four books' misread words all stood under one. Write each correction into `fixes.json`, whose form the docstring gives, and run the script again rather than editing `passages.json`, which the next run replaces. A fix answers the `CHECK` whose column and row it names, and the next run prints that line as `settled`. A fix from a text to the same text says that the line was looked at and is right.
 
 **Table:** What a person settles, and why the script cannot
 
@@ -864,16 +865,21 @@ It prints a `CHECK` line for each thing the captures cannot settle, with the col
 | A figure | Copies it to `images/` and asks for a description in the place of `Figure` |
 | A hyphen at a line's end between two parts that could be one word or two | Follows the book's other uses, then the Mac's word list, and prints a `CHECK` where neither settles it |
 | A sentence that ends with a column, in a book that sets paragraphs apart by a gap and no indent | Goes on in the same paragraph under a `CHECK` |
+| Two lines indented alike, such as two verses or two speeches | Writes each as a paragraph of its own under a `CHECK` |
+| A list item whose mark is a letter, which Kindle leaves without colour | Starts a new passage there under a `CHECK`. Joining the two is an edit of `passages.json`, as below |
+| A name with a point and no space, such as `os.path` | Writes it as it stands under a `CHECK`, because it can also be two sentences |
 | Words in small capitals | Writes small letters. `--keep-capitals` writes capitals |
+
+`fixes.json` changes text inside one passage. Two passages that are one, or one that is two, need an edit of `passages.json` itself, so make it after the last run of `shot_passages.py`.
 
 Four things get no `CHECK`, so look for them in the finished notes.
 
-1. The name under a motto, set to the right, joins the motto's paragraph.
-2. A word whose letters are too rare in the book to compare can miss its italic or bold mark, or gain one.
+1. The name under a motto, set to the right, joins the motto's paragraph. So does a line of verse behind one that nearly fills its block.
+2. Italic and bold marks can be missing or one too many. It happens to words of one to three letters inside an italic title, to words in letters the book rarely uses, and to words in a second typeface, such as the one for code, whose lines mostly get a `CHECK`.
 3. A space beside a slash, a bracket or a `+` in a line set tight can be missing or one too many.
 4. In a face without serifs, a capital `I` and a small `l` are one shape, so there the readings alone decide.
 
-It has read four books, in one typeface apart from their headings, from screens 3024 pixels wide with two columns. Compare the first passages of any other layout with the page before going on.
+It has read four books, in one typeface apart from their headings, from screens 3024 pixels wide with two columns. It stops where a screen is less than about 2,100 pixels wide, because a hyphen is then too small to find, and where the text is much larger or smaller than `scale` in `shots.json` stands for, and names the scale to set. Compare the first passages of any other layout with the page before going on.
 
 Two lessons from the runs by hand apply to every correction.
 
@@ -901,7 +907,7 @@ python3 "$SKILL/scripts/passage_split.py" export export.json
 
 Two highlights that touch show no seam on the page. The script finds where each export row's text starts and cuts there. **A truncated highlight that touches the next one ends where the next row's text starts**, because its own export stops early and the colour does not stop at all. One that touches nothing ends where the colour ends.
 
-The script stops where a row is not on the pages, or a passage has no row. Either a screen was missed or a text was misread, so go back to the captures. Where one highlight runs on after a gap in the colour, make its two passages one. Read every `CHECK` line, such as one for a whole row that the page runs past, which may hide a missing row.
+The script stops where a row is not on the pages, or a passage has no row. Either a screen was missed or a text was misread, so go back to the captures. Where one highlight runs on after a gap in the colour, make its two passages one in `passages.json`. Read every `CHECK` line, such as one for a whole row that the page runs past, which may hide a missing row.
 
 A hidden row is placed only where the page holds one stretch of text there that no other row has. Otherwise only the stored positions can cut it: with `extents.json` from step 3, run `passage_split.py stored` instead. The script cannot see whether a hidden row touches a truncated one before it, so it prints a `CHECK` line for each such pair. Look at the page, and use the stored positions if the colour does not break.
 
@@ -913,7 +919,7 @@ python3 "$SKILL/scripts/passage_pair.py" export.json
 
 The script compares every character, punctuation included, and lists the differences in `check-pairs.txt`. A check of letters and digits alone is not enough. On one book it passed a quotation mark in the wrong place, a split paragraph and a stray control character.
 
-Settle each line against the page capture. Neither side is right by default. OCR misreads marks, and the export has faults of its own, such as a footnote number that the highlight's colour leaves out. Where the page was misread, correct `passages.json`, then run steps 4 and 5 again. The later scripts refuse to go on until you do. Where the page is right, leave the line in the list.
+Settle each line against the page capture. Neither side is right by default. OCR misreads marks, and the export has faults of its own, such as a footnote number that the highlight's colour leaves out. Where the page was misread, correct it in `fixes.json` and run `shot_passages.py` again, or correct `passages.json` itself where it already holds an edit by hand. Then run steps 4 and 5 again. The later scripts refuse to go on until you do. Where the page is right, leave the line in the list.
 
 The end of a truncated highlight and all of a hidden one have no second source. A truncated highlight whose export is only a few words can also land on an earlier copy of them, where the page was misread at the right one. No script reports that. Read all of these against the captures, or say in the hand-over that nobody did.
 

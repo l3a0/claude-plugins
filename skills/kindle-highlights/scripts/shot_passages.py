@@ -27,10 +27,12 @@ Words in small capitals, as at a chapter's start, become small letters. --keep-c
 What the captures cannot settle is printed as a CHECK line with the column and the line to look at, and the exit status is
 then 1. To settle one, write fixes.json, and run this again:
 
-    [{"at": "0066L", "from": "the text as passages.json has it", "to": "the text as the page shows it"}]
+    [{"at": "0066L", "down": 795, "from": "the text as passages.json has it", "to": "the text as the page shows it"}]
 
 A fix applies to the passage that covers that column, and one whose text is not there exactly once is itself a CHECK. A
-fix of the same text to the same text says that a CHECK was looked at and is right.
+blank line in "to" starts a new paragraph. "down" is the number in the CHECK line that the fix answers. It takes that line
+off the list, unless the line quotes a word that "from" does not hold, and prints it as settled. A fix without "down" takes
+none off. A fix of the same text to the same text says that a CHECK was looked at and is right.
 
 It cannot tell what an equation means. A line set in the middle of the column is written as plain text and listed as a
 CHECK, so that a person can write it in LaTeX. A figure's description is a person's to write too.
@@ -54,7 +56,10 @@ if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
 
 WORDS = '/usr/share/dict/words'  # on every Mac
+PLAIN = str.maketrans('⁰¹²³⁴⁵⁶⁷⁸⁹', '0123456789')
+SIGN = {'b': '**', 'i': '*'}
 RAISED, LOWERED = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹'), str.maketrans('0123456789', '₀₁₂₃₄₅₆₇₈₉')
+XHEIGHT = 17  # the height of a small x or e in the books this was written on, at scale 1
 ENDS = '-‐–—/'  # a line can break after each of these with no space
 
 
@@ -113,8 +118,11 @@ def spaced(row, after, before, usual, px):
             while j < len(letters) and letters[j]['text'] in ("'", "''"):
                 j += 1
             a, b = ((letters[i]['text'] or '') if i < len(letters) else '' for i in (j, j + 1))
-            if j > k + 1 and a.isalpha() and row['room'][j - 1] < row['room'][k] or j == k + 1 and a.isupper() and b.islower():
+            if j > k + 1 and a.isalpha() and row['room'][j - 1] < row['room'][k] or j == k + 1 and a.isupper() and b.islower() \
+                    and (seen or g >= px(3)):
                 seen, rare = True, True  # an opening quote, or a capital as in "it did. Many", after a narrow space
+            elif j == k + 1 and a.isupper() and b.islower():
+                letters[j]['tight'] = True  # a name such as os.Path, or a sentence's end that the line leaves no room behind
         a, b = letters[k]['text'] or '', letters[k + 1]['text'] or ''
         sign = a in ('+', '-') and b.isdigit() and (
             k == 0 or letters[k - 1]['text'] in ('/', '(') or gap[k - 1] >= max(px(5), g + px(3)))
@@ -128,6 +136,8 @@ def spaced(row, after, before, usual, px):
         apart = seen if (loose or rare or px(2) < g < px(7)) and seen is not None else g >= px(5)
         if sign and not apart and a == '-' and letters[k]['box'][2] >= px(12):
             letters[k]['sign'] = True
+        if letters[k].get('line') or letters[k + 1].get('line'):  # the line under a link is a little wider than its number
+            apart = row['room'][k] >= px(4)
         if apart and not letters[k + 1].get('note'):
             row['words'].append([])
         row['words'][-1].append(k + 1)
@@ -171,6 +181,8 @@ def quotes_and_dashes(cols, groups, px):
             for t in letters:
                 if t.pop('sign', False):
                     t['text'] = '−'
+                elif t['text'] == '-' and t['box'][2] >= px(55):
+                    t.update(text='—', long=True)
                 elif t['text'] == '-':
                     t['text'] = '—' if t['box'][2] >= px(23) else '–' if t['box'][2] >= px(13) else '-'
                 elif t['text'] == '--':
@@ -238,8 +250,9 @@ def layout(cols, px):
     return ({k: (left[k], right[k]) for k in left}, full > 0.4 * rows, float(np.median(steps)) if steps else px(PITCH))
 
 
-def drop_capitals(c, px):
-    """Put each capital that stands beside several lines in front of the first of them. Return CHECK lines."""
+def drop_capitals(c, known, px):
+    """Put each capital that stands beside several lines in front of the first of them. Return CHECK lines. The room behind such
+    a letter says nothing, so an A, an I or an O is a word of its own only where known, a set of words, says so."""
     doubt = []
     for x, y, w, h in c['large']:
         beside = [r for r in c['rows'] if y + px(12) < r['base'] < y + h + px(10) and x + w - px(4) < r['x0'] < x + w + px(40)]
@@ -255,7 +268,15 @@ def drop_capitals(c, px):
         if text == '?' and row['lit']:
             doubt.append((row['base'], 'no reading names the large first letter, written as ?'))
         row['letters'].insert(0, {'box': (x, y, w, h), 'group': None, 'sure': True, 'text': text, 'drop': True})
-        row['words'] = [[0]] + [[k + 1 for k in word] for word in row['words']]
+        row['words'] = [[k + 1 for k in word] for word in row['words']]
+        rest = re.match("[a-z]*", ''.join(row['letters'][k]['text'] or '' for k in row['words'][0]).lower())[0]
+        one, two = text.lower() + rest in known, rest in known
+        if text in ('A', 'I', 'O') and not one:
+            row['words'].insert(0, [0])
+        else:
+            row['words'][0].insert(0, 0)
+        if text in ('A', 'I', 'O') and one == two and row['lit']:
+            doubt.append((row['base'], f'the large first letter can be a word of its own or a part of {text + rest!r}'))
         for r in beside:
             r['x0'] = x
     return doubt
@@ -277,14 +298,16 @@ def starts_paragraph(prev, row, begin, sides, straight, pitch, px):
         return short  # the second line of a list item starts below the first one's text
     if indent > px(150) and abs(row['x1'] - right) <= px(8):
         return False  # the last line of a motto that is set to the right
-    if row.get('hang') is not None or indent - before >= px(18) or row['opens']:
+    # the last line of a quotation can stand alone in the next column, where it looks like the first line of a paragraph
+    goes_on = prev is not begin and before >= px(18) and abs(indent - before) <= px(8)
+    if row.get('hang') is not None or indent - before >= px(18) or row['opens'] and not goes_on:
         return True
     if before - indent >= px(18):  # back at the margin: after a paragraph's first line, or after a block of indented lines
         return prev is not begin
     return short
 
 
-def prepare(cols, sides, pitch, px):
+def prepare(cols, sides, pitch, px, doubt):
     """Set where each row starts and ends, and what its first word needs. Return the rows in reading order."""
     order = []
     for c in cols:
@@ -298,6 +321,8 @@ def prepare(cols, sides, pitch, px):
                 order.append(row)
                 continue
             if not any((t['text'] or '').strip("-–—.'") for t in row['letters']):
+                if row['lit']:
+                    doubt(row, 'a highlighted line holds no letter that a reading names, and is left out')
                 continue  # an ornament between two sections
             left, right = sides[row['side']]
             a, b = row['x0'] - left, right - row['x1']
@@ -330,14 +355,22 @@ def prepare(cols, sides, pitch, px):
     for row in order:
         far = max(r['x1'] for r in row['block'])
         indented = row['x0'] - sides[row['side']][0] >= px(18) and len(row['block']) > 1
-        row['edge'] = far if indented else sides[row['side']][1]
+        # most lines of a quotation reach its edge. Speeches or verses of one line each do not
+        full = sum(far - r['x1'] <= px(12) for r in row['block'][:-1])
+        row['edge'] = far if indented and full > 1 and 2 * full >= len(row['block']) - 1 else sides[row['side']][1]
+        row['far'] = far if indented and row['edge'] != far else None
     return order
 
 
 def lit_parts(row):
-    """Return the lit stretches of a row's letters, as lists of positions, and whether each cuts a word."""
+    """Return the lit stretches of a row's letters, as lists of positions."""
     parts = [[k for k, t in enumerate(row['letters']) if a <= t['box'][0] + t['box'][2] / 2 < b] for a, b in row['lit']]
     return [p for p in parts if p]
+
+
+def word_list():
+    """Return the words of the computer's own list, in small letters, or none where it has no list."""
+    return {w.strip().lower() for w in open(WORDS, encoding='utf-8')} if os.path.exists(WORDS) else set()
 
 
 class Book:
@@ -353,7 +386,7 @@ class Book:
                         self.words[part] += 1
                         if '-' in part:
                             self.words.update(part.split('-'))
-        self.known = {w.strip().lower() for w in open(WORDS, encoding='utf-8')} if os.path.exists(WORDS) else set()
+        self.known = word_list()
 
     def has(self, word):
         if self.words[word] or word in self.known:
@@ -367,7 +400,9 @@ class Book:
         a, b = a.lower().replace('’', "'"), b.lower().replace('’', "'")
         with_it, without = self.words[f'{a}-{b}'], self.words[a + b]
         if with_it or without:
-            return without >= with_it, not (with_it and without)
+            # one other use proves little where the book has the other form's words too, as in cut-out and cutout
+            other = self.has(a + b) if with_it else all(len(q) > 2 and self.words[q] for q in (a, b))
+            return without >= with_it, not (with_it and without or with_it + without == 1 and other)
         if chain:
             apart = self.words[a] and self.words[b]
             return not apart and self.has(a + b), not (apart and self.has(a + b) and len(a) > 1)
@@ -380,7 +415,7 @@ class Book:
 def write_row(row, part, doubt):
     """Return the lit letters of a row as [text, style, level] items, with a space between two words."""
     first = {word[0] for word in row['words']}
-    out = []
+    out, told = [], False
     for k in part:
         t = row['letters'][k]
         if k in first and k != part[0]:
@@ -402,10 +437,21 @@ def write_row(row, part, doubt):
                 doubt(row, f'{whole!r} holds a rare shape, which may be a fraction, a dash or a symbol that Vision misread')
             elif t.get('words', 0) < 2 and sum(whole in r.replace(' ', '') for r in row['reads']) < 2:
                 doubt(row, f'the readings differ in {whole!r}, and a letter of it is too rare in the book to tell its shape')
+        if t.get('other') and not told:
+            told = True
+            doubt(row, 'words here are set in another typeface, so look at their spaces and at what is italic')
         if t.get('accent') or t.get('odd'):
             word = next(w for w in row['words'] if k in w)
             word = ''.join(row['letters'][i]['text'] or '' for i in word)
             doubt(row, f'the {text} in {word!r} stands taller than that letter does, so it has an accent or is a symbol such as √')
+        if t.get('long'):
+            doubt(row, 'a dash longer than an em dash, or a blank to fill in, is written as —')
+        if t.get('tight'):
+            word = next(w for w in row['words'] if k in w)
+            word = ''.join(row['letters'][i]['text'] or '' for i in word)
+            doubt(row, f'no space stands in {word!r}, which can be a name or two sentences')
+        if t.get('line'):
+            doubt(row, f'the blue number {text!r} stands on the line, so it is written as text and not as a note number')
         if t.get('side'):
             word = next(w for w in row['words'] if k in w)
             doubt(row, 'the quote mark in {!r} may open or close'.format(''.join(row['letters'][i]['text'] or '' for i in word)))
@@ -421,7 +467,15 @@ def markdown(items):
     for k in range(len(items) - 1, -1, -1):
         ahead = styles[k] if styles[k] is not None else ahead
         after[k] = ahead
-    out, now = '', ''
+    out, now = '', []  # now holds the open styles, the outer one first
+
+    def close(want):
+        nonlocal out
+        bare = out.rstrip(' ')
+        marks = ''
+        while any(s not in want for s in now):
+            marks += SIGN[now.pop()]
+        out = bare + marks + out[len(bare):]
     for k, (text, style, level, *_) in enumerate(items):
         if style is None:
             style = ''.join(s for s in last or '' if s in (after[k] or ''))
@@ -431,15 +485,18 @@ def markdown(items):
         if level:
             text = text.translate(RAISED if level > 0 else LOWERED) if text.isdigit() else \
                 f'<sup>{text}</sup>' if level > 0 else f'<sub>{text}</sub>'
-        want = '**' * ('b' in style) + '*' * ('i' in style)
-        if want != now and now:
-            bare = out.rstrip(' ')
-            out, now = bare + now + out[len(bare):], ''
-        if want != now and text != ' ':  # after the space, because ** followed by a space opens nothing
-            out, now = out + want, want
+        close(style)
+        if text != ' ':  # a style opens after the space, because ** followed by a space opens nothing
+            for s in 'bi':
+                if s in style and s not in now:
+                    out += SIGN[s]
+                    now.append(s)
         out += text
     out = out.rstrip(' ')
-    return re.sub(r'(?<!\.)\.\.\.(?!\.)', '…', re.sub(r'</sup><sup>|</sub><sub>', '', out + now))
+    close('')
+    out = re.sub(r'(?<!\.)\.\.\.(?!\.)', '…', re.sub(r'</sup><sup>|</sub><sub>', '', out))
+    # passages.py takes the number of an item only where it stands before the signs of a bold line
+    return re.sub(r'^(\*+)(\d{1,3}[.)])(\1 | )', lambda m: m[2] + ' ' + ('' if m[3].strip() else m[1]), out)
 
 
 def passages(rows, book, sides, straight, indents, pitch, px, doubt):
@@ -455,12 +512,21 @@ def passages(rows, book, sides, straight, indents, pitch, px, doubt):
             words = ' '.join(''.join(row['letters'][k]['text'] or '' for k in w) for w in row['words'][:3])
             doubt(row, f'a sentence ends with the column before, so a paragraph may start here, at {words!r}')
         parts = [[]] if row.get('image') else lit_parts(row)
+        if goes_on and not new and parts and row['letters'][0]['text'] == '“' and prev['letters'][-1]['text'] == '”' \
+                and (prev['letters'][-2:][0]['text'] or '') in '.?!…—':
+            doubt(row, 'one quotation ends with the line before and another starts here, so a paragraph may start here')
+        if new and goes_on and parts and straight and prev.get('far') and row.get('far') == prev['far'] \
+                and row['column'] == prev['column'] and prev['far'] - prev['x1'] <= row['need'] + px(18) and row['base'] - prev['base'] <= 1.15 * pitch:
+            doubt(row, 'this line and the one before are indented alike, and each is written as a paragraph of its own')
         if row.get('hang') is not None and parts and parts[0][0] == len(row['words'][0]):
             parts[0] = row['words'][0] + parts[0]  # Kindle leaves the bullet or the number of a list item without colour
         joined = goes_on and prev and row['place'] - prev['place'] <= 1
         if goes_on and not joined and parts and (row.get('image') or parts[0][0] == 0) and row['top']:
             doubt(row, f"a highlight runs to the end of {prev['column']} and one starts here, with no strip between them. If a screen "
                        'between them is a repeat, add its number to skip in shots.json and cut again, and the two become one passage')
+        head = ''.join(row['letters'][k]['text'] or '?' for k in row['words'][0]) if row['letters'] else ''
+        if goes_on and parts and not row.get('image') and parts[0][0] == len(row['words'][0]) and len(head) < 6:
+            doubt(row, f'{head!r} has no colour, and parts two passages here. Where it is the mark of a list item, they are one')
         goes_on = False
         for n, part in enumerate(parts):
             whole = row.get('image') or part[0] == 0
@@ -480,6 +546,8 @@ def passages(rows, book, sides, straight, indents, pitch, px, doubt):
                 goes_on = True
                 continue
             text = write_row(row, part, doubt)
+            if re.search(r'!\[[^]]*\]\(|<[A-Za-z/!]', ''.join(i[0] for i in text)):
+                doubt(row, 'the line prints what Markdown takes for an image or a tag, so it needs a backslash')
             if row['middle'] and len(part) == len(row['letters']):
                 if any(c in '=+×÷√/<>≤≥' for i in text for c in i[0]) or any(i[2] for i in text):
                     doubt(row, 'an equation in the middle of the column: write it in LaTeX')
@@ -563,14 +631,16 @@ def small_capitals(cols, groups, keep):
                         if keep:  # a small S, V or W has the shape of a small letter
                             for t in part:
                                 t['text'] = t['text'].upper()
-            for t in [] if keep else low:
-                t['text'] = t['text'].lower()
+            for t in low:  # the strokes of a small capital are as wide as those of a large one, which looks like bold
+                t['style'] = (t.get('style') or '').replace('b', '')
+                t['text'] = t['text'] if keep else t['text'].lower()
 
 
 def letters_of(word, letters):
+    """Return the letters of a word in runs. Another sign ends a run, and so does a letter that is set high or low."""
     out = [[]]
     for k in word:
-        if (letters[k]['text'] or '').isalpha():
+        if (letters[k]['text'] or '').isalpha() and not letters[k].get('level'):
             out[-1].append(letters[k])
         elif out[-1]:
             out.append([])
@@ -598,10 +668,11 @@ def main():
                 text = note_text(n)
                 x0, y0, x1, y1 = n['box']
                 at = sum(t['box'][0] + t['box'][2] / 2 < x0 for t in row['letters'])
+                level = text and not n['brackets'] and row['base'] - y1 < px(2)
                 if text is None:
                     checks.append((c['name'], row['base'], f'a note number at {x0} across cannot be read, and is written as [?]'))
-                row['letters'].insert(at, {'box': (x0, y0, x1 - x0, y1 - y0), 'group': None, 'sure': True, 'note': True,
-                                           'text': text or '[?]'})
+                row['letters'].insert(at, {'box': (x0, y0, x1 - x0, y1 - y0), 'group': None, 'sure': True, 'note': not level, 'line': level,
+                                           'text': text.translate(PLAIN) if level else text or '[?]'})
                 gaps = row['gaps']
                 gaps[max(0, at - 1):at] = [None, None] if at else [None]
                 del gaps[len(row['letters']) - 1:]
@@ -613,19 +684,28 @@ def main():
         for row in c['rows']:
             spaced(row, *usual, px)
     looks(cols, groups, px)
+    small = sorted(g['box'][1] for g in groups if g['text'] and g['text'] in 'acemnorsuvwxz' for _ in range(g['count']))
+    high = small[len(small) // 2] / XHEIGHT if small else cfg['scale']
+    if not 0.75 < high / cfg['scale'] < 1.35:
+        sys.exit(f"the text is set at another size than the scale in shots.json, {cfg['scale']}, stands for: set scale to {high:.2f} "
+                 'there, and run shot_strips.py cut and shot_ocr.py again')
     quotes_and_dashes(cols, groups, px)
     sides, straight, pitch = layout(cols, px)
-    for c in cols:
-        checks += [(c['name'], y, why) for y, why in drop_capitals(c, px)]
+    if any(c['large'] for c in cols):
+        known = word_list() | {w.lower() for c in cols for r in c['rows'] for q in r['reads'] for w in re.findall(r'[^\W\d_]+', q)}
+        for c in cols:
+            checks += [(c['name'], y, why) for y, why in drop_capitals(c, known, px)]
     small_capitals(cols, groups, o.keep_capitals)
-    rows = prepare(cols, sides, pitch, px)
+    rows = prepare(cols, sides, pitch, px, doubt)
     for c in cols:  # colour with no letter on it means a line that was not read
-        for a, b in blocks(c['height']):
+        for a, b in c['height']:
             seen = [(r['base'] - px(42), r['base'] + px(18)) for r in c['rows'] if not r.get('image')]
             seen += [(box[1] - px(12), box[3] + px(12)) for _, box in c['images']]
             bare = [y for y in range(a, b) if not any(s <= y <= e for s, e in seen)]
             if len(bare) >= px(20):
                 checks.append((c['name'], bare[0], f'the highlight at {bare[0]} to {bare[-1]} down holds no line that could be read'))
+        for x, y, *_ in c['lost']:
+            checks.append((c['name'], y, f'the mark at {x} across belongs to no line, and is left out'))
     indents = sum(r.get('opens', False) for r in rows) > 0.02 * len(rows)
     found = passages(rows, Book(rows), sides, straight, indents, pitch, px, doubt)
     if not found:
@@ -647,37 +727,34 @@ def main():
     return 1 if checks else 0
 
 
-def blocks(ys):
-    out = []
-    for y in ys:
-        if out and y - out[-1][1] <= 2:
-            out[-1][1] = y + 1
-        else:
-            out.append([y, y + 1])
-    return out
-
-
 def settle(found, checks):
-    """Apply fixes.json. Return the checks that are left: one that a fix's own text covers was looked at."""
+    """Apply fixes.json. Print the checks that its entries answer, and return the ones that are left."""
     if not os.path.exists('fixes.json'):
         return checks
     done = []
     for fix in json.load(open('fixes.json', encoding='utf-8')):
         at, old, new = fix['at'], fix['from'], fix['to']
+        down = fix.get('down')
         places = [(p, k) for p in found if at in p['columns'] for k, t in enumerate(p['paras']) for _ in range(t.count(old))]
         if len(places) != 1:
             checks.append((at, 0, f'fixes.json: {old!r} stands {len(places)} times in the passages of this column'))
             continue
         p, k = places[0]
-        p['paras'][k] = p['paras'][k].replace(old, new)
-        done.append((at, old))
-    return [c for c in checks if not any(c[0] == at and shown(c[2], old) for at, old in done)]
+        p['paras'][k:k + 1] = p['paras'][k].replace(old, new).split('\n\n')
+        done.append((at, down, old))
+    left = []
+    for name, y, why in sorted(set(checks)):
+        if any((name, y) == (at, down) and shown(why, old) for at, down, old in done):
+            print(f'settled {name} at {y} down: {why}')
+        else:
+            left.append((name, y, why))
+    return left
 
 
 def shown(why, old):
-    """Return whether a fix's text holds the words that a check quotes."""
+    """Return whether a fix's text holds the words that a check quotes, if it quotes any."""
     quoted = re.search(r"'(.+)'|written (\S+)$", why)
-    return bool(quoted) and (quoted[1] or quoted[2]) in old
+    return not quoted or (quoted[1] or quoted[2]).lower() in re.sub(r'\\(?=[^\w\s])|\*', '', old).lower()
 
 
 if __name__ == '__main__':
