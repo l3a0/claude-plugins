@@ -42,6 +42,7 @@ KINDS = ('P', 'EQ', 'CODE', 'FIG', 'TABLE')
 CAPTION = ('####', '**SNIP', '**FIG', '**TAB', '**EXH')  # openings of a heading, a listing's title or a caption
 INSIDE = re.compile(r'\[\[EQ (\w+)\]\] ?')
 MATH = re.compile(r'(?<!\\)\$([^$]+)(?<!\\)\$')
+SPAN = re.compile(r'(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)')  # code inside a line, which closes only at as many backticks
 GREEK = dict(zip('alpha beta gamma delta epsilon varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau phi varphi chi '
                  'psi omega Delta Sigma Omega Theta Lambda Phi Pi'.split(), 'αβγδεεζηθλμνξπρστφφχψωΔΣΩΘΛΦΠ'))
 SAME = {'ϵ': 'ε', 'ϕ': 'φ', 'µ': 'μ', 'ﬁ': 'fi', 'ﬂ': 'fl'}
@@ -227,15 +228,19 @@ def digest(blocks, hs):
     return hashlib.sha256(json.dumps([blocks, known_by, hand], sort_keys=True).encode()).hexdigest()[:16]
 
 
-def batches_hash():
-    return hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
+def sources():
+    """Name all that the notes are written from. ranges.json holds the digest of the extents and the starts."""
+    paths = sorted(glob.glob('batches/*.md')) + ['marks-found.json', 'marks.json', 'ranges.json']
+    return hashlib.sha256(b'\0'.join(open(p, 'rb').read() if os.path.exists(p) else b'' for p in paths)).hexdigest()
 
 
 def write_formulas(name, found, notes=None):
     """Write formulas with the hash of the files they come from, the batch files and the finished notes, if any. shot_math.js
     compares both, so it never checks older ones."""
-    write_text(name, json.dumps({'batches': batches_hash(), 'notes': notes and [os.path.relpath(notes), hashlib.sha256(
-        open(notes, 'rb').read()).hexdigest()], 'formulas': found}, indent=0, ensure_ascii=False) + '\n')
+    source = hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
+    made = notes and [os.path.relpath(notes), hashlib.sha256(open(notes, 'rb').read()).hexdigest()]
+    write_text(name, json.dumps({'batches': source, 'sources': notes and sources(), 'notes': made, 'formulas': found},
+                                indent=0, ensure_ascii=False) + '\n')
 
 
 def norm(s):
@@ -339,7 +344,7 @@ def formulas(blocks):
         if b['kind'] == 'EQ':
             out.append({'id': b['id'], 'strip': b['strip'], 'display': True, 'tex': b['text']})
         elif b['kind'] != 'CODE':
-            t = re.sub(r'`[^`]*`', '', b['text']).replace(r'\$', '')
+            t = SPAN.sub('', b['text']).replace(r'\$', '')
             if t.count('$') % 2:
                 odd.append(f"{b['strip']}: {b['text'][:90]!r}")
             out += [{'id': None, 'strip': b['strip'], 'display': False, 'tex': m[1]} for m in MATH.finditer(t)]

@@ -436,15 +436,18 @@ def test_notes(d):
         check(f'{now!r}, an HTML tag or an outside image in the text, is named', r.returncode == 1
               and 'holds an HTML tag' in r.out, r.out)
         was = now
-    edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\n[0,1]: This is a pair.\n\n[^1]: Ibid.\n\n'
-         '| Name<sup>3</sup> | `List<int>` |\n| --- | --- |\n| $a<b$ | ``a ` <b>`` |\n\n````text\n```\n<b>x</b>\n  ```\n````\n\nThe end')
+    edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\nRun `curl http://a.example/k` and `if ($i<f($r))`.\n\n[1]\\: Smith\n\n[Note]:\n\n[0,1]: This is a pair.\n\n[^1]: Ibid.\n\n'
+         '| Name<sup>3</sup> | `List<int>` |\n| --- | --- |\n| $a<b$ | ``a ` <b>`` |\n| `$HOME` | what `cd $OLDPWD` leaves |\n\n````text\n```\n<b>x</b>\n  ```\n````\n\nThe end')
     edit(d / 'batches/batch1.md', 'alt: The three kites.', 'alt: The three kites [a] and Z[z] in a row.')
     run(d, 'shot_split.py')
     r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
     text = (d / 'four/notes.md').read_text(encoding='utf-8')
     check('a less-than sign in maths, a footnote and a tag in code are not named', r.returncode == 0 and '$a< b$' in text, r.out)
     check('text and code in a table keep their less-than signs', '| Name<sup>3</sup> | `List<int>` |' in text
-          and '| $a< b$ | ``a ` <b>`` |' in text, text)
+          and '| $a< b$ | ``a ` <b>`` |\n> | `$HOME` | what `cd $OLDPWD` leaves |' in text, text)
+    check('code in a sentence is kept as it is', 'Run `curl http://a.example/k` and `if ($i<f($r))`.' in text, text)
+    r = run(d, 'shot_blocks.py', 'report')
+    check('a dollar sign in code is no maths', 'i<f(' not in str(get(d / 'formulas.json')) and 'no partner' not in r.out, r.out)
     check('no line of a listing closes it', '> ````text\n> ```\n> <b>x</b>\n>   ```\n> ````\n' in text, text)
     made = (d / 'notes-formulas.json').read_text(encoding='utf-8')
     edit(d / 'four/notes.md', 'in the same curve', 'in the very same curve')
@@ -455,9 +458,18 @@ def test_notes(d):
     edit(d / 'batches/batch0.md', 'v^2', 'v^3')
     made = (d / 'notes-formulas.json').read_text(encoding='utf-8')
     r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
-    check('check refuses notes that lack a later correction', r.returncode != 0 and 'lack that correction' in r.out
+    check('check refuses notes that lack a later correction', r.returncode != 0 and 'lacks that correction' in r.out
           and (d / 'notes-formulas.json').read_text(encoding='utf-8') == made, r.out)
-    edit(d / 'batches/batch0.md', 'v^3', 'v^2')
+    run(d, 'shot_split.py')
+    run(d, 'shot_notes.py', 'write', 'four/second.md')
+    r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
+    check('check refuses notes that were not written last', r.returncode != 0 and 'second.md was written after' in r.out, r.out)
+    r = run(d, 'shot_notes.py', 'check', 'four/second.md')
+    check('check takes the notes that were written last', r.returncode == 0, r.out)
+    put(d / 'marks.json', [{'strip': '0001R', 'starts': 'Silk', 'mark': '1.'}])
+    r = run(d, 'shot_notes.py', 'check', 'four/second.md')
+    check('check refuses notes that lack a later mark', r.returncode != 0 and 'lacks that correction' in r.out, r.out)
+    (d / 'marks.json').unlink()
     if shutil.which('git'):
         (d / 'repo').mkdir()
         subprocess.run(['git', 'init', '-q'], cwd=d / 'repo', check=True)
@@ -601,7 +613,8 @@ def test_strips(d):
     again = run(d, 'shot_strips.py', 'cut')
     check('an interrupted cut can be run again', 'cut off' in r.stdout and again.returncode == 0
           and (d / 'strips.json').read_text() == was, r.stdout + again.out)
-    check('a stale strip that strips.json does not name is removed', not (d / 'strips/0009L.png').exists(), again.out)
+    check('a stale strip that strips.json does not name is removed', not (d / 'strips/0009L.png').exists()
+          and 'removed 1 files' in again.out, again.out)
 
     old = get(d / 'strips.json')
     put(d / 'strips.json', [{**old[0], 'name': '../../kept'}])

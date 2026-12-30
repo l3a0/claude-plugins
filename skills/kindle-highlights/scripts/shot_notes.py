@@ -38,7 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_notes import check_output  # noqa: E402
 from safe_output import write_text  # noqa: E402
-from shot_blocks import (CAPTION, MATH, batches_hash, digest, highlights, load, norm, outside_git, stream,  # noqa: E402
+from shot_blocks import (CAPTION, MATH, SPAN, digest, highlights, load, norm, outside_git, sources, stream,  # noqa: E402
                          strip_table, write_formulas)
 
 if sys.stdout:  # it is None where a caller closed it
@@ -51,8 +51,7 @@ ALONE = re.compile(rf'\s*((?:\d{{1,2}}|[a-z]|[ivx]{{1,4}})[.)]?|[{BULLETS}\-.])\
 TYPED = re.compile(r'(- |\d+\. |[a-z]\. )')  # a marker that a transcription holds
 OURS = r'!\[(?:(?!!\[|\]\().)*\]\(images/[\w.-]+\)'  # an image line that write made
 # a line that gives a link or an image its address, but no footnote and no sentence that opens with a bracket
-TARGET = r'^\W*(?:\w{1,4}[.)]\s+)?\[(?!\^)[^\]]+\]:\s*(?:\S*\s*$|\S+\s+["\'(].*["\')]\s*$)'
-SPAN = re.compile(r'(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)')  # code inside a line, which closes only at as many backticks
+TARGET = r'^\W*(?:\w{1,4}[.)]\s+)?\[(?!\^)[^\]]+\]:\s*(?:\S+\s*$|\S+\s+["\'(].*["\')]\s*$)'
 FENCE = re.compile(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})')
 INWARD = 0.006  # how much further right than the outer bullets an inner one stands at least, as a share of the page's width
 SPREAD = 0.003  # how far apart, as a share of the page's width, two lines of one indent are read
@@ -263,6 +262,13 @@ def tight(tex):
     return re.sub(r'<(?=[a-zA-Z/!?])', '< ', tex)
 
 
+def beside_code(change, text):
+    """Apply change to a line with its code held out of reach, because a $ or a web address in code stays as printed."""
+    held = []
+    out = change(SPAN.sub(lambda m: held.append(m[0]) or f'\x00{len(held) - 1}\x00', text))
+    return re.sub('\x00(\\d+)\x00', lambda m: held[int(m[1])], out)
+
+
 def prose(text):
     """Return a paragraph in the house style."""
     text = re.sub(r'(?<!\\)\$([^$]+)\$(st|nd|rd|th)\b', r'$\1\\text{\2}$', text)  # maths that touches a letter does not render
@@ -272,11 +278,12 @@ def prose(text):
     return re.sub(r'^\*\*((?:(?!\*\*).)+)\*\*$', r'#### \1', text)  # a line that is all bold is a heading
 
 
-def table(text):
-    """Return a table's rows. A | inside maths would end the cell, so it becomes the LaTeX command for it."""
+def row(text):
+    """Return a table's row. A | inside maths would end the cell, so it becomes the LaTeX command for it."""
     def bars(m):
         return '$' + re.sub(r'(\\[vV]ert) +', r'\1 ', m[1].replace(r'\|', r'\Vert ').replace('|', r'\vert ')) + '$'
-    return [re.sub(r'\|\s+(?=\|)', '| ', re.sub(r'(?<!\\)\$([^$\n]+)\$', bars, row)) for row in text.split('\n')]
+    text = re.sub(r'\|\s+(?=\|)', '| ', re.sub(r'(?<!\\)\$([^$\n]+)\$', bars, text))
+    return MATH.sub(lambda m: tight(m[0]), text)
 
 
 def quote(blocks, images):
@@ -294,7 +301,7 @@ def quote(blocks, images):
                 numbered, mark = False, mark and '-'
             else:
                 indent = '   ' if numbered else ''
-            parts.append([indent + (f'{mark} ' if mark else '') + prose(text)])
+            parts.append([indent + (f'{mark} ' if mark else '') + beside_code(prose, text)])
         elif b['kind'] == 'EQ':
             parts.append(['$$', tight(' '.join(line.strip() for line in text.split('\n'))), '$$'])
         elif b['kind'] == 'CODE':
@@ -305,7 +312,7 @@ def quote(blocks, images):
         else:
             if b['id']:
                 parts.append([f"![Image of the table transcribed below.](images/{images[b['id']]})"])
-            parts.append([MATH.sub(lambda m: tight(m[0]), row) for row in table(text)])
+            parts.append([beside_code(row, line) for line in text.split('\n')])
     lines = []
     for i, part in enumerate(parts):
         lines += ['>'] * bool(i) + [f'> {line}'.rstrip() for line in part]
@@ -428,9 +435,13 @@ def main():
     if not o.out:
         ap.error(f'{o.step} needs the Markdown file')
     if o.step == 'check':
-        if load('notes-formulas.json', 'shot_notes.py write')['batches'] != batches_hash():
-            sys.exit(f'a batch file changed after {o.out} was written, so the notes lack that correction. Make it in the notes '
-                     'too by running write again with --force, which drops any edit made by hand.')
+        last = load('notes-formulas.json', 'shot_notes.py write')
+        if os.path.realpath(last['notes'][0]) != os.path.realpath(o.out):
+            sys.exit(f"{last['notes'][0]} was written after {o.out}, which may lack a correction: move any edit made by hand "
+                     'into the newer file, and check that one')
+        if last['sources'] != sources():
+            sys.exit(f'a batch file, marks.json or the split changed after {o.out} was written, so it lacks that correction: '
+                     'write the notes to a second file, move any edit made by hand into it, and check that one')
         return check_notes(o.out, len(highlights()), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images'))
     return write_notes(o)
 

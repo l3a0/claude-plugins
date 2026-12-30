@@ -375,7 +375,8 @@ def clipped(im, cfg):
 
 def swap(table):
     """Put the strips and crops just cut in the place of the last cut's, unless a transcribed strip would change. Each file
-    replaces the one before it in one step, so a cut that is interrupted here can be run again."""
+    replaces the one before it in one step, so a cut that is interrupted here can be run again. strips/ and crops/ belong to
+    cut, so a file there that is named like a strip or an image, and that this cut did not make, goes."""
     done = set(transcriptions()) if glob.glob('batches/*.md') else set()
     now = {s['name']: [i for i, _ in s['crops']] for s in table}
 
@@ -394,10 +395,14 @@ def swap(table):
     for path in sorted(fresh):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         os.replace(os.path.join('cut-new', path), path)
+    gone = []
     for folder in ('strips', 'crops', 'crops/large'):  # so no stale strip is left to transcribe
         for name in os.listdir(folder) if os.path.isdir(folder) else []:
             if re.fullmatch(r'\d{4,}[A-Z]\d*\.png', name) and f'{folder}/{name}' not in fresh:
                 os.remove(f'{folder}/{name}')
+                gone.append(f'{folder}/{name}')
+    if gone:
+        print(f'removed {len(gone)} files that this cut did not make, from {gone[0]} to {gone[-1]}')
     shutil.rmtree('cut-new')
 
 
