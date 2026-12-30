@@ -38,8 +38,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_notes import check_output  # noqa: E402
 from safe_output import write_text  # noqa: E402
-from shot_blocks import (CAPTION, MATH, digest, highlights, load, norm, outside_git, stream, strip_table,  # noqa: E402
-                         write_formulas)
+from shot_blocks import (CAPTION, MATH, batches_hash, digest, highlights, load, norm, outside_git, stream,  # noqa: E402
+                         strip_table, write_formulas)
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -50,7 +50,10 @@ MARKER = re.compile(rf'\s*(?:((?:\d{{1,2}}|[a-z]|[ivxIl]{{1,4}})[.)])(?!\d)\s*|(
 ALONE = re.compile(rf'\s*((?:\d{{1,2}}|[a-z]|[ivx]{{1,4}})[.)]?|[{BULLETS}\-.])\s*$')
 TYPED = re.compile(r'(- |\d+\. |[a-z]\. )')  # a marker that a transcription holds
 OURS = r'!\[(?:(?!!\[|\]\().)*\]\(images/[\w.-]+\)'  # an image line that write made
-TARGET = r'^\W*\[[^\]]+\]:\s*\S+\s*(?:"[^"]*"|\'[^\']*\'|\([^)]*\))?\s*$'  # a line that gives a link or an image its address
+# a line that gives a link or an image its address, but no footnote and no sentence that opens with a bracket
+TARGET = r'^\W*(?:\w{1,4}[.)]\s+)?\[(?!\^)[^\]]+\]:\s*(?:\S*\s*$|\S+\s+["\'(].*["\')]\s*$)'
+SPAN = re.compile(r'(?<![\\`])(`+)(?!`).*?(?<!`)\1(?!`)')  # code inside a line, which closes only at as many backticks
+FENCE = re.compile(r' {0,3}(`{3,}(?=[^`]*$)|~{3,})')
 INWARD = 0.006  # how much further right than the outer bullets an inner one stands at least, as a share of the page's width
 SPREAD = 0.003  # how far apart, as a share of the page's width, two lines of one indent are read
 SUPER = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
@@ -295,13 +298,14 @@ def quote(blocks, images):
         elif b['kind'] == 'EQ':
             parts.append(['$$', tight(' '.join(line.strip() for line in text.split('\n'))), '$$'])
         elif b['kind'] == 'CODE':
-            parts.append([f"```{b.get('lang') or 'text'}", *text.rstrip().split('\n'), '```'])
+            fence = max(['```', *(run + '`' for run in re.findall('`{3,}', text))], key=len)  # no line of the listing closes it
+            parts.append([f"{fence}{b.get('lang') or 'text'}", *text.rstrip().split('\n'), fence])
         elif b['kind'] == 'FIG':
             parts.append([f"![{text}](images/{images[b['id']]})"])
         else:
             if b['id']:
                 parts.append([f"![Image of the table transcribed below.](images/{images[b['id']]})"])
-            parts.append([tight(row) for row in table(text)])
+            parts.append([MATH.sub(lambda m: tight(m[0]), row) for row in table(text)])
     lines = []
     for i, part in enumerate(parts):
         lines += ['>'] * bool(i) + [f'> {line}'.rstrip() for line in part]
@@ -361,7 +365,7 @@ def write_notes(o):
 
 def check_notes(path, wanted, folder):
     """Check the finished file as a reader's program will take it, and write its formulas to notes-formulas.json."""
-    text, bad, found, code, math, where = open(path, encoding='utf-8').read(), [], [], False, None, ''
+    text, bad, found, code, math, where = open(path, encoding='utf-8').read(), [], [], '', None, ''
     linked = re.findall(r'\]\(images/([^)]+)\)', text)
     sections = len(re.findall(r'(?m)^### Location ', text))
     if sections != wanted:
@@ -375,14 +379,18 @@ def check_notes(path, wanted, folder):
         body = re.sub(r'^> ?', '', line)
         if line != line.rstrip():
             bad.append(f'line {n} ends in a space')
-        shown = re.sub(r'(?<!\\)`[^`]*`', '', body)  # a reader's program may load what a tag or a link here names
+        cells = re.split(r'(?<!\\)\|', body) if body.startswith('|') else [body]  # code never runs from one cell to the next
+        shown = '|'.join(SPAN.sub('', cell) for cell in cells)  # a reader's program may load what a tag or a link here names
+        fence = math is None and FENCE.match(body)
         if not code and (re.search(r'<(?!https?://[^\s<>]*>|/?sup>)[a-zA-Z/!?]', shown) or (
                 '![' in shown and not re.fullmatch(OURS, body)) or re.search(TARGET, shown)):
-            bad.append(f'line {n} holds an HTML tag, or an image or a link target from elsewhere')
-        if math is None and body.startswith('```'):
-            code = not code
-        elif code:
-            continue
+            bad.append(f'line {n} holds an HTML tag, an outside image or a link definition, or a < that touches a letter, '
+                       'which needs a space after it')
+        if code:
+            if fence and fence[1].startswith(code) and not body[fence.end():].strip():
+                code = ''
+        elif fence:
+            code = fence[1]
         elif body == '$$':
             if math is None:
                 math = []
@@ -392,7 +400,7 @@ def check_notes(path, wanted, folder):
         elif math is not None:
             math.append(body)
         else:
-            plain = re.sub(r'`[^`]*`', '', body).replace(r'\$', '')
+            plain = shown.replace(r'\$', '')
             if plain.count('$') % 2:
                 bad.append(f'line {n} has a dollar sign with no partner')
             if '[[' in plain and re.search(r'\[\[(EQ|CODE|FIG|TABLE) ', plain):
@@ -420,6 +428,9 @@ def main():
     if not o.out:
         ap.error(f'{o.step} needs the Markdown file')
     if o.step == 'check':
+        if load('notes-formulas.json', 'shot_notes.py write')['batches'] != batches_hash():
+            sys.exit(f'a batch file changed after {o.out} was written, so the notes lack that correction. Make it in the notes '
+                     'too by running write again with --force, which drops any edit made by hand.')
         return check_notes(o.out, len(highlights()), os.path.join(os.path.dirname(os.path.abspath(o.out)), 'images'))
     return write_notes(o)
 

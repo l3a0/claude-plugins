@@ -137,7 +137,12 @@ def parse(body, where):
             if kind == 'FIG' and not s.startswith('alt:'):  # or the next sentence of the book would become the description
                 sys.exit(f'strip {where}: [[FIG {ident}]] needs a line that starts alt: after it, and has {s[:60]!r}')
             block.update(kind='FIG' if kind == 'FIG' else 'P', text=s[4:].strip() if kind == 'FIG' else s)
+        if ident and not block['text'].strip():
+            sys.exit(f'strip {where}: [[{kind} {ident}]] is followed by an empty block')
         if not kind and block['kind'] in ('P', 'TABLE'):
+            bare = re.search(r'\[\[EQ (\w+)\]\](?!\s*\$\s*[^$\s])', block['text'])
+            if bare:
+                sys.exit(f'strip {where}: [[EQ {bare[1]}]] in a sentence or a cell needs its maths right after it')
             block['inside'] = INSIDE.findall(block['text'])
             block['text'] = INSIDE.sub('', block['text'])
         if kind and kind != block['kind']:
@@ -201,7 +206,8 @@ def stream(partial=False, split_words=None):
 def gaps(text, blocks):
     """Return what the transcriptions lack or repeat: strips with nothing under their header, and image ids."""
     table, bad = strip_table(), []
-    empty = [s['name'] for s in table if s['name'] in text and not text[s['name']].replace('<cont>', '').strip()]
+    empty = [s['name'] for s in table if s['name'] in text and not text[s['name']].replace('<cont>', '').strip()
+             and (s.get('ink', 1) or s['crops'])]  # a highlight that covers only a blank gives a strip with neither
     if empty:
         bad.append(f'strips with a header line and nothing under it: {empty}')
     ids = [i for b in blocks for i in [b['id'], *b.get('more', []), *b.get('inside', [])] if i]
@@ -221,11 +227,14 @@ def digest(blocks, hs):
     return hashlib.sha256(json.dumps([blocks, known_by, hand], sort_keys=True).encode()).hexdigest()[:16]
 
 
+def batches_hash():
+    return hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
+
+
 def write_formulas(name, found, notes=None):
     """Write formulas with the hash of the files they come from, the batch files and the finished notes, if any. shot_math.js
     compares both, so it never checks older ones."""
-    source = hashlib.sha256(b''.join(open(p, 'rb').read() for p in sorted(glob.glob('batches/*.md')))).hexdigest()
-    write_text(name, json.dumps({'batches': source, 'notes': notes and [os.path.abspath(notes), hashlib.sha256(
+    write_text(name, json.dumps({'batches': batches_hash(), 'notes': notes and [os.path.relpath(notes), hashlib.sha256(
         open(notes, 'rb').read()).hexdigest()], 'formulas': found}, indent=0, ensure_ascii=False) + '\n')
 
 

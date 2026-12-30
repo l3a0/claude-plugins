@@ -169,6 +169,10 @@ def test_blocks(d):
             ('a figure with no alt line', 'alt: A line chart', 'A line chart', 'needs a line that starts alt:'),
             ('a strip with nothing under its header', BATCH1[BATCH1.index('Tails'):], '', "nothing under it: ['0002R']"),
             ('text before the first strip', '<<0002L>>', 'Here is the text.\n<<0002L>>', 'before its first <<strip>> line'),
+            ('an equation in a cell with no maths', '[[EQ 0002R1]] $\\ell_4$', '[[EQ 0002R1]]', 'needs its maths right after it'),
+            ('an equation in a sentence with no maths', '[[EQ 0002R1]] $\\ell_4$ |\n', '4 |\n\nIts [[EQ 0002R1]] is long.\n',
+             'needs its maths right after it'),
+            ('an empty listing', '        return area * wind ** 2\n', '', 'followed by an empty block'),
             ('text marked unreadable', 'flew best', 'flew [?]', 'unreadable'),
             ('a strip left out', '<<0002R>>', '', "no transcription: ['0002R']"),
             ('a marker over the wrong kind of block', '[[FIG 0002L2]]', '[[EQ 0002L2]]', 'followed by a block of kind'),
@@ -177,6 +181,13 @@ def test_blocks(d):
         r = run(d, 'shot_blocks.py', 'report')
         check(f'the report names {name}', r.returncode != 0 and want in r.out, r.out)
         put(d / 'batches/batch1.md', BATCH1)
+    table = get(d / 'strips.json')  # a highlight that covers only the blank under a column's text gives a strip of nothing
+    put(d / 'strips.json', [*table, {**table[0], 'name': '0003L', 'crops': []}])
+    put(d / 'batches/batch1.md', BATCH1 + '<<0003L>>\n')
+    r = run(d, 'shot_blocks.py', 'report')
+    check('an empty strip with no ink passes the report', r.returncode == 0 and 'CHECK' not in r.out, r.out)
+    put(d / 'strips.json', table)
+    put(d / 'batches/batch1.md', BATCH1)
     put(d / 'batches/batch0.md', BATCH0)
     r = run(d, 'shot_blocks.py', 'report')
     check('the report names a fence that never closes', r.returncode != 0 and 'never closes' in r.out, r.out)
@@ -414,19 +425,39 @@ def test_notes(d):
     was = 'found the same curve'
     for now in ('found <script src="x"></script> the same curve', 'found the same ![x](http://a.example/p.gif) curve',
                 'found <img src="https://a.example/p.gif"> curve', 'found <img alt="1 < 2" src="//a.example/p.gif"> curve',
-                'found the same ![x][r] curve', 'same.\n\n[r]: http://a.example/p.gif\n\nA curve', 'found \\`<img src=x>\\` curve'):
+                'found the same ![x][r] curve', 'same.\n\n[r]: http://a.example/p.gif\n\nA curve', 'found \\`<img src=x>\\` curve',
+                'found ` the <img src=x> same `` curve', 'same.\n\n1. [r]: http://a.example/p.gif\n\nA curve',
+                'same.\n\n[r]: p.gif "a \\" b"\n\nA curve',
+                'same.\n\n[r]: <http://a.example/p q.gif>\n\nA curve',
+                'same.\n\n| a | b | c |\n| --- | --- | --- |\n| ` | <img src=x> | ` |\n\nA curve'):
         edit(d / 'batches/batch1.md', was, now)
         run(d, 'shot_split.py')
         r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
         check(f'{now!r}, an HTML tag or an outside image in the text, is named', r.returncode == 1
               and 'holds an HTML tag' in r.out, r.out)
         was = now
-    edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\n[0,1]: This is a pair.')
+    edit(d / 'batches/batch1.md', was, 'found $a<b$, <sup>2</sup> and `<b>` in the same curve\n\n[0,1]: This is a pair.\n\n[^1]: Ibid.\n\n'
+         '| Name<sup>3</sup> | `List<int>` |\n| --- | --- |\n| $a<b$ | ``a ` <b>`` |\n\n````text\n```\n<b>x</b>\n  ```\n````\n\nThe end')
     edit(d / 'batches/batch1.md', 'alt: The three kites.', 'alt: The three kites [a] and Z[z] in a row.')
     run(d, 'shot_split.py')
     r = run(d, 'shot_notes.py', 'write', 'four/notes.md', '--force')
     text = (d / 'four/notes.md').read_text(encoding='utf-8')
     check('a less-than sign in maths, a footnote and a tag in code are not named', r.returncode == 0 and '$a< b$' in text, r.out)
+    check('text and code in a table keep their less-than signs', '| Name<sup>3</sup> | `List<int>` |' in text
+          and '| $a< b$ | ``a ` <b>`` |' in text, text)
+    check('no line of a listing closes it', '> ````text\n> ```\n> <b>x</b>\n>   ```\n> ````\n' in text, text)
+    made = (d / 'notes-formulas.json').read_text(encoding='utf-8')
+    edit(d / 'four/notes.md', 'in the same curve', 'in the very same curve')
+    r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
+    now = get(d / 'notes-formulas.json')
+    check('check reads the notes again after an edit by hand', r.returncode == 0 and now['notes'][0] == 'four/notes.md'
+          and now['notes'] != json.loads(made)['notes'], r.out)
+    edit(d / 'batches/batch0.md', 'v^2', 'v^3')
+    made = (d / 'notes-formulas.json').read_text(encoding='utf-8')
+    r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
+    check('check refuses notes that lack a later correction', r.returncode != 0 and 'lack that correction' in r.out
+          and (d / 'notes-formulas.json').read_text(encoding='utf-8') == made, r.out)
+    edit(d / 'batches/batch0.md', 'v^3', 'v^2')
     if shutil.which('git'):
         (d / 'repo').mkdir()
         subprocess.run(['git', 'init', '-q'], cwd=d / 'repo', check=True)
@@ -561,6 +592,7 @@ def test_strips(d):
           and (d / 'strips/0001L.png').read_bytes() == before[1], r.out)
     put(d / 'shots.json', cfg)
     put(d / 'strips.json', was)
+    put(d / 'strips/0009L.png', 'a strip that strips.json does not name')
     # stop a cut while it moves the new files into place, then run it again
     stop = ('import os, runpy, sys\nmove, n = os.replace, []\ndef slow(a, b):\n    n.append(1)\n    if len(n) == 3: sys.exit("cut off")\n'
             '    move(a, b)\nos.replace = slow\nsys.path.insert(0, sys.argv[1])\nsys.argv = ["x", "cut"]\n'
@@ -569,6 +601,7 @@ def test_strips(d):
     again = run(d, 'shot_strips.py', 'cut')
     check('an interrupted cut can be run again', 'cut off' in r.stdout and again.returncode == 0
           and (d / 'strips.json').read_text() == was, r.stdout + again.out)
+    check('a stale strip that strips.json does not name is removed', not (d / 'strips/0009L.png').exists(), again.out)
 
     old = get(d / 'strips.json')
     put(d / 'strips.json', [{**old[0], 'name': '../../kept'}])

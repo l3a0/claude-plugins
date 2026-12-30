@@ -316,7 +316,7 @@ def cut(job):
     past = clipped(im, cfg)
     if past:
         faults.append('has the highlight colour past the measured edges, at rows {}-{} and pixels {}-{} across, so a strip may '
-                      'cut text off. Widen top, bottom or the columns in shots.json, and cut again.'.format(*past))
+                      'cut text off.'.format(*past))
     if region.any():
         slack = 20 * cfg['scale']
         for b in boxes:
@@ -373,7 +373,7 @@ def clipped(im, cfg):
     return (int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())) if ys.size else None
 
 
-def swap(old, table):
+def swap(table):
     """Put the strips and crops just cut in the place of the last cut's, unless a transcribed strip would change. Each file
     replaces the one before it in one step, so a cut that is interrupted here can be run again."""
     done = set(transcriptions()) if glob.glob('batches/*.md') else set()
@@ -394,10 +394,10 @@ def swap(old, table):
     for path in sorted(fresh):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         os.replace(os.path.join('cut-new', path), path)
-    for s in old:  # so no stale strip is left to transcribe
-        for path in [f"strips/{s['name']}.png"] + [f'crops/{d}{i}.png' for i, _ in s['crops'] for d in ('', 'large/')]:
-            if path not in fresh and os.path.exists(path):
-                os.remove(path)
+    for folder in ('strips', 'crops', 'crops/large'):  # so no stale strip is left to transcribe
+        for name in os.listdir(folder) if os.path.isdir(folder) else []:
+            if re.fullmatch(r'\d{4,}[A-Z]\d*\.png', name) and f'{folder}/{name}' not in fresh:
+                os.remove(f'{folder}/{name}')
     shutil.rmtree('cut-new')
 
 
@@ -468,7 +468,7 @@ def main():
     if not table:
         shutil.rmtree('cut-new')
         sys.exit('no highlight found on any screen: check the colours in shots.json')
-    swap(old, table)
+    swap(table)
     write_text('strips.json', json.dumps(table, indent=0) + '\n')
     numbers = [n for n, _ in files]
     gaps = sorted(set(range(numbers[0], numbers[-1] + 1)) - set(numbers) - set(cfg.get('skip', [])))
