@@ -38,7 +38,7 @@ The header line is always there, even when the strip looks empty. The `<cont>` l
 3. **Headings and captions.** A section heading is `#### 4.2 Its Title`, always with four `#`. A listing's title is `**SNIPPET 4.10 ITS TITLE**`. A caption is `**FIGURE 5.3** its text` or `**TABLE 1.2** its text`. Italic words are `*italic*` and bold ones `**bold**`. A link is plain text. Use the quotes as printed.
 4. **Maths.** All of it is LaTeX that KaTeX compiles, with no macros of your own, down to a single variable in a sentence, such as `$x_{t-1}$`. The e-book flattens some stacked scripts, so σ² followed by a small u is `$\sigma_u^2$`. Plain numbers and percentages stay text. Write a currency dollar as `\$`. An equation set on its own line is a `$$` line, the LaTeX and a `$$` line. An equation number printed beside it goes in `\tag{13.6}`. Not every equation has a red id. One without is written the same way, with no marker line.
 5. **Lists.** A list's bullets and numbers are often missing from the strip, because the highlight does not cover them. Write a marker only where it shows, as `- `, `1. ` or `a. `, one item per line, and never guess one.
-6. **Tables set as text** are Markdown pipe tables. For one that runs on from the strip before, write only the rows that show, with no heading or `<cont>`.
+6. **Tables set as text** are Markdown pipe tables. For one that runs on from the strip before, write only the rows that show, with no heading or `<cont>`. A bar inside code in a table is `\|`.
 7. **Words set in a code typeface** go in backticks. A listing set as text, with no red id, is a code fence.
 8. **Footnote numbers** are `<sup>3</sup>`.
 9. **Images.** Each red id gets a marker line and then its content.

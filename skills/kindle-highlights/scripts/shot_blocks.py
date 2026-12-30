@@ -230,7 +230,7 @@ def digest(blocks, hs):
 
 
 def sources():
-    """Name all that the notes are written from."""
+    """Name all that the text of the notes is written from."""
     paths = sorted(glob.glob('batches/*.md')) + ['aligned.json', 'marks-found.json', 'marks.json', 'ranges.json', 'starts.json']
     return hashlib.sha256(b'\0'.join(open(p, 'rb').read() if os.path.exists(p) else b'' for p in paths)).hexdigest()
 
@@ -407,6 +407,9 @@ def report():
     bad += gaps(text, blocks)
     found, odd = formulas(blocks)
     bad += [f'a dollar sign with no partner in {t}' for t in odd]
+    bad += [f"{b['strip']}: a backtick in a table pairs with one past a |: write \\| for a bar inside code, and \\` for a "
+            f'backtick that is no code: {line[:90]!r}' for b in blocks if b['kind'] == 'TABLE' for line in b['text'].split('\n')
+            if SPAN.sub('', line) != ROW_SPAN.sub('', line)]
     unread = [b['strip'] for b in blocks if '[?]' in b['text']]
     if unread:
         bad.append(f'text marked unreadable, [?], on strips {unread}')

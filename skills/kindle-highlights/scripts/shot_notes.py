@@ -436,6 +436,8 @@ def main():
         ap.error(f'{o.step} needs the Markdown file')
     if o.step == 'check':
         last = load('notes-formulas.json', 'shot_notes.py write')
+        if not os.path.exists(o.out):
+            sys.exit(f'no {o.out} here')
         if os.path.exists(last['notes'][0]) and not os.path.samefile(last['notes'][0], o.out):  # a renamed file is gone
             sys.exit(f"{last['notes'][0]} was written after {o.out}, which may lack a correction: move any edit made by hand "
                      'into the newer file, and check that one')

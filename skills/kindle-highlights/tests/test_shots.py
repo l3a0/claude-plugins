@@ -172,6 +172,7 @@ def test_blocks(d):
             ('an equation in a cell with no maths', '[[EQ 0002R1]] $\\ell_4$', '[[EQ 0002R1]]', 'needs its maths right after it'),
             ('an equation in a sentence with no maths', '[[EQ 0002R1]] $\\ell_4$ |\n', '4 |\n\nIts [[EQ 0002R1]] is long.\n',
              'needs its maths right after it'),
+            ('a bar in code in a table', '| $|A| = 4$ |', '| `$a || $b` |', 'pairs with one past a |'),
             ('an empty listing', '        return area * wind ** 2\n', '', 'followed by an empty block'),
             ('text marked unreadable', 'flew best', 'flew [?]', 'unreadable'),
             ('a strip left out', '<<0002R>>', '', "no transcription: ['0002R']"),
@@ -181,6 +182,10 @@ def test_blocks(d):
         r = run(d, 'shot_blocks.py', 'report')
         check(f'the report names {name}', r.returncode != 0 and want in r.out, r.out)
         put(d / 'batches/batch1.md', BATCH1)
+    edit(d / 'batches/batch1.md', '| $|A| = 4$ |', r'| `$a \|\| $b` or \`a\' |')
+    r = run(d, 'shot_blocks.py', 'report')
+    check('a bar written for a table passes the report', r.returncode == 0 and 'CHECK' not in r.out, r.out)
+    put(d / 'batches/batch1.md', BATCH1)
     table = get(d / 'strips.json')  # a highlight that covers only the blank under a column's text gives a strip of nothing
     put(d / 'strips.json', [*table, {**table[0], 'name': '0003L', 'crops': []}])
     put(d / 'batches/batch1.md', BATCH1 + '<<0003L>>\n')
@@ -465,6 +470,8 @@ def test_notes(d):
     run(d, 'shot_notes.py', 'write', 'four/second.md')
     r = run(d, 'shot_notes.py', 'check', 'four/notes.md')
     check('check refuses notes that were not written last', r.returncode != 0 and 'second.md was written after' in r.out, r.out)
+    r = run(d, 'shot_notes.py', 'check', 'four/note.md')
+    check('check says that a mistyped file is not there', 'no four/note.md here' in r.out and 'Traceback' not in r.out, r.out)
     (d / 'four/second.md').replace(d / 'four/third.md')
     r = run(d, 'shot_notes.py', 'check', 'four/third.md')
     check('check takes the notes that were written last, under a new name', r.returncode == 0, r.out)

@@ -31,7 +31,7 @@ probe looks at about 40 screens, so cut checks every screen again. It stops wher
 CHECK line and exits 1 for a light page, for a strong colour that no strip covers, such as a highlight in a second colour or
 below the measured rows, and for an image that reaches outside its column. Cutting again is safe under transcriptions: it
 stops, and changes nothing, when a strip that is already transcribed would change. strips/ and crops/ belong to it, so it
-removes and names a strip or an image there that it did not make.
+removes each strip or image there that it did not make, and names up to nine.
 
 Both steps refuse to run inside a git repository, because everything they write shows a copyrighted book.
 """
