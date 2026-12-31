@@ -24,7 +24,7 @@ Status: the repo has no design doc, no build plan and no milestones. [README.md]
 
 1. The Board checks workflow in `.github/workflows/board-guard-test.yml`. Its `test` job runs the guard hook's tests, checks that the seat and team files match their generators, and runs every other `test_` script in `tests/` apart from `test_book_text.py`. Its `removed-tests-on-python-3-9` job runs `test_removed_tests.py` and `test_compile_warnings.py` again on Python 3.9, because 3.9 reports some errors and warnings differently from the Python that `ubuntu-latest` ships.
 2. The book-text checks workflow in `.github/workflows/book-text-test.yml`, which runs `tests/test_book_text.py` with `pdftotext` installed.
-3. The kindle-highlights JavaScript checks workflow in `.github/workflows/kindle-highlights-js.yml`, which runs the skill's tests under WebKitGTK's JavaScript shell, `jsc`, on Linux, the tests of its screenshot route with numpy, scipy and Pillow installed, and the tests of its export route.
+3. The kindle-highlights JavaScript checks workflow in `.github/workflows/kindle-highlights-js.yml`, which runs the skill's tests under WebKitGTK's JavaScript shell, `jsc`, on Linux, the tests of its screenshot route and of its capture reading with numpy, scipy and Pillow installed, and the tests of its export route.
 4. The Plugin Security Scan workflow in `.github/workflows/plugin-security-scan.yml`.
 5. CodeQL, through GitHub's default code-scanning setup.
 

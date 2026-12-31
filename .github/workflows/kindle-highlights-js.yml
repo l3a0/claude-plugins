@@ -43,5 +43,9 @@ jobs:
           REQUIRE_IMAGING: "1"
           REQUIRE_NODE: "1"
         run: python3 skills/kindle-highlights/tests/test_shots.py
+      - name: Capture reading tests, with images required
+        env:
+          REQUIRE_IMAGING: "1"
+        run: python3 skills/kindle-highlights/tests/test_captures.py
       - name: Export route script tests
         run: python3 skills/kindle-highlights/tests/test_passages.py
