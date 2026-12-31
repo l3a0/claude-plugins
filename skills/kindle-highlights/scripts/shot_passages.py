@@ -27,28 +27,31 @@ Words in small capitals, as at a chapter's start, become small letters. --keep-c
 What the captures cannot settle is printed as a CHECK line with the column and the line to look at, and the exit status is
 then 1. To settle one, write fixes.json, and run this again:
 
-    [{"at": "0066L", "down": 795, "from": "the text as passages.json has it", "to": "the text as the page shows it"}]
+    [{"at": "0066L", "from": "the text as passages.json has it", "to": "the text as the page shows it",
+      "check": "CHECK 0066L at 795 down: ..."}]
 
 A fix applies to the passage that covers that column, and one whose text is not there exactly once is itself a CHECK. A
-blank line in "to" starts a new paragraph. "down" is the number in the CHECK line that the fix answers. It takes that line
-off the list, unless the line quotes a word that "from" does not hold, and prints it as settled. A fix without "down" takes
-none off. A fix of the same text to the same text says that a CHECK was looked at and is right.
+blank line in "to" starts a new paragraph. "check" is the CHECK line that the fix answers, copied whole, or a list of them.
+The next run prints that line as settled, and every other line stays. A line that no longer comes up, as after a new
+capture, is a CHECK again. A fix of the same text to the same text says that a CHECK was looked at and is right.
 
 It cannot tell what an equation means. A line set in the middle of the column is written as plain text and listed as a
 CHECK, so that a person can write it in LaTeX. A figure's description is a person's to write too.
 """
 import argparse
+import difflib
 import json
 import os
 import re
 import shutil
 import sys
 from collections import Counter
+from functools import partial
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 from shot_blocks import outside_git  # noqa: E402
-from shot_glyphs import PITCH, columns, learn, looks  # noqa: E402
+from shot_glyphs import PITCH, columns, learn, looks, symbols  # noqa: E402
 from shot_ocr import TILES  # noqa: E402
 from shot_strips import np  # noqa: E402
 
@@ -206,7 +209,8 @@ def quotes_and_dashes(cols, groups, px):
             for word in row['words'][1:]:  # nested quotes stand apart, as in ’ ”, and are still one word
                 a, b = letters[words[-1][-1]], letters[word[0]]
                 if b['box'][0] - a['box'][0] - a['box'][2] < px(14) and (
-                        a['text'] in ('‘', '“') or b['text'] in ('’', '”') and (len(word) == 1 or a['text'] in ('’', '”'))):
+                        a['text'] in ('‘', '“') or b['text'] in ('’', '”') and (a['text'] in ('’', '”') or not any(
+                            (letters[k]['text'] or '').isalnum() for k in word))):
                     words[-1] = words[-1] + word
                 else:
                     words.append(word)
@@ -267,10 +271,14 @@ def drop_capitals(c, known, px):
         text = votes.most_common(1)[0][0] if votes else '?'
         if text == '?' and row['lit']:
             doubt.append((row['base'], 'no reading names the large first letter, written as ?'))
+        elif (len(votes) > 1 or sum(votes.values()) < 2) and row['lit']:
+            doubt.append((row['base'], f'the readings differ on the large first letter, written as {text}'))
         row['letters'].insert(0, {'box': (x, y, w, h), 'group': None, 'sure': True, 'text': text, 'drop': True})
         row['words'] = [[k + 1 for k in word] for word in row['words']]
         rest = re.match("[a-z]*", ''.join(row['letters'][k]['text'] or '' for k in row['words'][0]).lower())[0]
         one, two = text.lower() + rest in known, rest in known
+        sign = row['letters'][row['words'][0][0]]['text'] or '' if not rest else ''  # A “good” day, but I’ve and U.S.
+        one = one if rest else sign in ('’', "'", '.')
         if text in ('A', 'I', 'O') and not one:
             row['words'].insert(0, [0])
         else:
@@ -296,10 +304,11 @@ def starts_paragraph(prev, row, begin, sides, straight, pitch, px):
     short = straight and prev['edge'] - prev['x1'] > row['need'] + px(18)
     if begin.get('hang') is not None and abs(indent - begin['hang']) <= px(8):
         return short  # the second line of a list item starts below the first one's text
-    if indent > px(150) and abs(row['x1'] - right) <= px(8):
+    if indent > px(150) and abs(row['x1'] - right) <= px(8) and not row['opens']:
         return False  # the last line of a motto that is set to the right
     # the last line of a quotation can stand alone in the next column, where it looks like the first line of a paragraph
-    goes_on = prev is not begin and before >= px(18) and abs(indent - before) <= px(8)
+    wide = max((r['x1'] - old_left for r in prev.get('block', ()) if r is not row), default=0)
+    goes_on = prev is not begin and before >= px(18) and abs(indent - before) <= px(8) and row['x1'] - left <= wide + px(8)
     if row.get('hang') is not None or indent - before >= px(18) or row['opens'] and not goes_on:
         return True
     if before - indent >= px(18):  # back at the margin: after a paragraph's first line, or after a block of indented lines
@@ -414,10 +423,13 @@ class Book:
 
 def write_row(row, part, doubt):
     """Return the lit letters of a row as [text, style, level] items, with a space between two words."""
-    first = {word[0] for word in row['words']}
-    out, told = [], False
+    first, tell = {word[0] for word in row['words']}, doubt
+    out, told, rare = [], False, set()
+    for at, extra in unlike(row, part):
+        tell(row, extra, at)
     for k in part:
         t = row['letters'][k]
+        doubt = partial(tell, place=next(w[0] for w in row['words'] if k in w))
         if k in first and k != part[0]:
             out.append([' ', None, 0])
         text = t['text']
@@ -426,15 +438,20 @@ def write_row(row, part, doubt):
             continue
         if any(c.isnumeric() and not c.isdigit() for c in text) and t['sure']:
             doubt(row, f'{text!r} is a fraction, and Vision mixes up the small ones')
-        if not all(c in '\'"‘’“”–—…•■▪●×÷√≤≥−' or ord(c) < 0x250 or 0x370 <= ord(c) < 0x400 or c.isnumeric() for c in text):
+        other = not all(c in '\'"‘’“”–—…•■▪●×÷√≤≥−' or c.isnumeric() or ord(c) < 0x180 or 0x370 <= ord(c) < 0x400 for c in text)
+        if other:
             doubt(row, f'{text!r} is a character of another alphabet, so Vision misread it')
         if not t['sure']:
             word = next(w for w in row['words'] if k in w)
             whole = ''.join(row['letters'][i].get('raw') or '' for i in word)
             if not text:
                 continue
-            if t.get('fewer') or any(c.isnumeric() for c in text) or '-' in text:
+            if other:
+                pass
+            elif t.get('fewer') or any(c.isnumeric() for c in text) or '-' in text or len(text) == 1 and text.isalpha() \
+                    and any(c.isdigit() for c in whole):  # 5σ is read as 5o
                 doubt(row, f'{whole!r} holds a rare shape, which may be a fraction, a dash or a symbol that Vision misread')
+                rare.update(word)
             elif t.get('words', 0) < 2 and sum(whole in r.replace(' ', '') for r in row['reads']) < 2:
                 doubt(row, f'the readings differ in {whole!r}, and a letter of it is too rare in the book to tell its shape')
         if t.get('other') and not told:
@@ -444,6 +461,10 @@ def write_row(row, part, doubt):
             word = next(w for w in row['words'] if k in w)
             word = ''.join(row['letters'][i]['text'] or '' for i in word)
             doubt(row, f'the {text} in {word!r} stands taller than that letter does, so it has an accent or is a symbol such as √')
+        if t.get('like'):
+            doubt(row, f'the {text!r} at {t["box"][0]} across has not the shape of that letter inside words, so it may be a Greek one')
+        if t.get('uneven') and k not in rare:
+            doubt(row, f'{text!r} holds letters that are set high or low, and is written on one line')
         if t.get('long'):
             doubt(row, 'a dash longer than an em dash, or a blank to fill in, is written as —')
         if t.get('tight'):
@@ -457,6 +478,24 @@ def write_row(row, part, doubt):
             doubt(row, 'the quote mark in {!r} may open or close'.format(''.join(row['letters'][i]['text'] or '' for i in word)))
         style = t.get('style') or ('' if text.isalnum() else None)  # a mark in the book's own shape goes with its neighbours
         out.append([text, style, t.get('level', 0)] + ['note'] * t.get('note', False))
+    return out
+
+
+def unlike(row, part):
+    """Return (place, what to check) where the shapes give more letters than each reading has, or fewer."""
+    shown = [(c.lower(), k) for k in part for c in row['letters'][k].get('raw') or '' if c.isalnum()] if part else []
+    if len(part) < len(row['letters']) or any(t.get('drop') or t.get('note') or t.get('line') for t in row['letters']):
+        return []
+    text, spots = ''.join(c for c, _ in shown), None
+    for read in row['reads']:
+        read = ''.join(c for c in read.lower() if c.isalnum())
+        mine = {(a, b) for op, a, b, c, d in difflib.SequenceMatcher(None, text, read, False).get_opcodes() if b - a != d - c}
+        spots = mine if spots is None else {(a, b) for a, b in spots if any(a <= q and p <= b for p, q in mine)}
+    out = []
+    for a, _ in sorted(spots or ()):
+        k = shown[min(a, len(shown) - 1)][1]
+        word = ''.join(row['letters'][i].get('raw') or '' for i in next(w for w in row['words'] if k in w))
+        out.append((k, f'no reading has as many letters as the shapes give at {word!r}'))
     return out
 
 
@@ -628,6 +667,7 @@ def small_capitals(cols, groups, keep):
                         continue
                     if len(part) > 1 and max(high[1:]) < 0.9 * high[0] or (opens or low) and max(high) < 0.9 * full:
                         low += part[high[0] >= 0.9 * full:]
+                        part[0]['style'] = (part[0].get('style') or '').replace('b', '')
                         if keep:  # a small S, V or W has the shape of a small letter
                             for t in part:
                                 t['text'] = t['text'].upper()
@@ -647,6 +687,11 @@ def letters_of(word, letters):
     return [p for p in out if p]
 
 
+def fits(high, scale):
+    """Return whether the size of the text is near enough to the one that scale stands for. The other sizes here follow it."""
+    return 0.75 < high / scale < 1.35
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--keep-capitals', action='store_true', help='write a word in small capitals with capitals')
@@ -658,8 +703,8 @@ def main():
     px = lambda n: max(1, round(n * cfg['scale']))  # noqa: E731
     checks = []
 
-    def doubt(row, why):
-        checks.append((row['column'], row['base'], why))
+    def doubt(row, why, place=0):
+        checks.append((row['column'], row['base'], why, place))
     cols = columns(cfg)
     groups = learn(cols, px)
     for c in cols:
@@ -684,9 +729,10 @@ def main():
         for row in c['rows']:
             spaced(row, *usual, px)
     looks(cols, groups, px)
+    symbols(cols, groups, px)
     small = sorted(g['box'][1] for g in groups if g['text'] and g['text'] in 'acemnorsuvwxz' for _ in range(g['count']))
     high = small[len(small) // 2] / XHEIGHT if small else cfg['scale']
-    if not 0.75 < high / cfg['scale'] < 1.35:
+    if not fits(high, cfg['scale']):
         sys.exit(f"the text is set at another size than the scale in shots.json, {cfg['scale']}, stands for: set scale to {high:.2f} "
                  'there, and run shot_strips.py cut and shot_ocr.py again')
     quotes_and_dashes(cols, groups, px)
@@ -718,43 +764,39 @@ def main():
     for p in found:
         del p['columns']
     write_text('passages.json', json.dumps({'passages': found}, ensure_ascii=False, indent=1) + '\n')
-    checks = sorted(set(checks))
-    for name, y, why in checks:
-        print(f'CHECK {name} at {y} down: {why}')
+    for text in checks:
+        print(text)
     lit = [r for r in rows if r['lit'] and r['letters']]
     print(f"{len(found)} passages, {sum(len(p['paras']) for p in found)} paragraphs and {len(lit)} lines from {len(cols)} columns. "
           f"The shapes corrected Vision in {sum(r['unlike'] for r in lit)} lines. {len(checks)} to check. Wrote passages.json")
     return 1 if checks else 0
 
 
+def line(name, y, why, places=1):
+    return f'CHECK {name} at {y} down: {why}' + f' ({places} places)' * (places > 1)
+
+
 def settle(found, checks):
-    """Apply fixes.json. Print the checks that its entries answer, and return the ones that are left."""
-    if not os.path.exists('fixes.json'):
-        return checks
-    done = []
-    for fix in json.load(open('fixes.json', encoding='utf-8')):
-        at, old, new = fix['at'], fix['from'], fix['to']
-        down = fix.get('down')
+    """Apply fixes.json, and print the lines that its entries answer. Return the lines that are left. checks holds one entry,
+    (column, row, reason) or (column, row, reason, place), for each doubt, and two alike become one line that says how many."""
+    checks = Counter(c[:3] for c in set(checks))
+    fixes, answered = [], set()
+    if os.path.exists('fixes.json'):
+        fixes = json.load(open('fixes.json', encoding='utf-8'))
+    for fix in fixes:
+        at, old, new, lines = fix['at'], fix['from'], fix['to'], fix.get('check', [])
         places = [(p, k) for p in found if at in p['columns'] for k, t in enumerate(p['paras']) for _ in range(t.count(old))]
         if len(places) != 1:
-            checks.append((at, 0, f'fixes.json: {old!r} stands {len(places)} times in the passages of this column'))
+            checks[at, 0, f'fixes.json: {old!r} stands {len(places)} times in the passages of this column'] += 1
             continue
         p, k = places[0]
         p['paras'][k:k + 1] = p['paras'][k].replace(old, new).split('\n\n')
-        done.append((at, down, old))
-    left = []
-    for name, y, why in sorted(set(checks)):
-        if any((name, y) == (at, down) and shown(why, old) for at, down, old in done):
-            print(f'settled {name} at {y} down: {why}')
-        else:
-            left.append((name, y, why))
-    return left
-
-
-def shown(why, old):
-    """Return whether a fix's text holds the words that a check quotes, if it quotes any."""
-    quoted = re.search(r"'(.+)'|written (\S+)$", why)
-    return not quoted or (quoted[1] or quoted[2]).lower() in re.sub(r'\\(?=[^\w\s])|\*', '', old).lower()
+        answered.update([lines] if isinstance(lines, str) else lines)
+    lines = [line(*c, n) for c, n in sorted(checks.items())]
+    for text in sorted(answered):
+        print(text.replace('CHECK', 'settled', 1) if text in lines else line('fixes', 0, f'no line of this run reads {text!r}'))
+    return [text for text in lines if text not in answered] + [line('fixes', 0, f'no line of this run reads {text!r}')
+                                                               for text in sorted(answered - set(lines))]
 
 
 if __name__ == '__main__':

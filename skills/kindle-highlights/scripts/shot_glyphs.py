@@ -156,8 +156,9 @@ def column(job):
                 row.setdefault('notes', []).append(n)
     lit = hit[y0:y1, x0:x1].sum(1) > px(12)
     used = {id(p) for ps in by.values() for p in ps} | {id(p) for p in large}
-    lost = [tuple(int(v) for v in p[:4]) for p in found + huge if id(p) not in used
-            and hit[p[1]:p[1] + p[3], p[0]:p[0] + p[2]].mean() > 0.3]  # a mark on the highlight that is in no row
+    lost = [tuple(int(v) for v in p[:4]) for p in found + huge if id(p) not in used and min(p[2:4]) > px(2)
+            # a mark on the highlight that is in no row. A small one hides the colour under it, so the pixels round it count too
+            and hit[max(0, p[1] - px(4)):p[1] + p[3] + px(4), max(0, p[0] - px(4)):p[0] + p[2] + px(4)].mean() > 0.3]
     return {'lost': lost, 'name': name, 'rows': rows, 'images': boxes, 'large': [tuple(int(v) for v in p[:4]) for p in large],
             'readings': read['readings'], 'height': [(a + y0, b + y0) for a, b in spans(lit, 0, 2)]}
 
@@ -179,8 +180,8 @@ def columns(cfg):
         out = list(pool.map(column, jobs, chunksize=4))
     stale = [c['name'] for c in out if c.get('stale')]
     if stale:
-        sys.exit(f'{len(stale)} columns were read from another capture or with other settings, the first {stale[0]}: run shot_ocr.py '
-                 'again')
+        sys.exit(f'{len(stale)} columns were read from another capture or with other settings, the first {stale[0]}: run '
+                 'shot_strips.py cut and shot_ocr.py again')
     order = {f'{n:04d}': k for k, (n, _) in enumerate(screens(cfg))}
     for c in out:
         c['place'] = order[c['name'][:-1]] * len(cfg['columns']) + list(cfg['columns']).index(c['name'][-1])
@@ -315,6 +316,14 @@ def learn(cols, px):
             best = votes[k].most_common(1)
             total = sum(votes[k].values())
             g['text'] = best[0][0] if best and best[0][1] >= 3 and best[0][1] >= 0.8 * total else None
+        wide = {}  # one shape can be two letters that touch, but not where one of them alone fills it
+        for g in groups:
+            if g['text'] and len(g['text']) == 1 and g['count'] > wide.get(g['text'], (0, 0))[0]:
+                wide[g['text']] = g['count'], g['box'][0]
+        for g in groups:
+            alone = sum(wide.get(c, (0, 0))[1] for c in g['text'] or '')
+            if g['text'] and len(g['text']) > 1 and g['text'].isalpha() and g['box'][0] < 0.6 * alone:
+                g['text'] = None
     signs(groups, px)
     shaped = defaultdict(list)
     for g in groups:
@@ -407,8 +416,8 @@ def borrow(row, px):
         votes = [w for w in votes if w[0] == best]
         a, b = min(w[1] for w in votes) - px(3), max(w[2] for w in votes) + px(3)
         inside = [i for i, m in enumerate(middle) if a < m < b]
-        texts = Counter(' '.join(w[0] for w in words if a < (w[1] + w[2]) / 2 < b) for words in row['seen'])
-        text, count = texts.most_common(1)[0]
+        texts = (' '.join(w[0] for w in words if a < (w[1] + w[2]) / 2 < b) for words in row['seen'])
+        text, count = Counter(t for t in texts if t).most_common(1)[0]  # a reading can leave the word out
         parts, now = [], []
         for i in inside:
             if letters[i]['text'] in ("'", "''", '-'):
@@ -422,6 +431,13 @@ def borrow(row, px):
         for part, piece in zip(parts, pieces):
             for i in part:
                 letters[i].update(text='', sure=False)
+            while len(part) > 1 and len(piece) > 1 and piece[-1] in '.,:;!?':  # the mark behind a word keeps its own shape
+                letters[part[-1]].update(text=piece[-1], sure=True)
+                row['gaps'][part.pop() - 1] = False
+                piece = piece[:-1]
+            uneven = [i for i in part if px(10) <= letters[i]['box'][3] <= px(19) and letters[i]['box'][2] > px(8) and not
+                      -px(3) <= row['base'] - letters[i]['box'][1] - letters[i]['box'][3] < px(6)]
+            letters[part[0]]['uneven'] = bool(uneven)
             letters[part[0]].update(text=piece, words=count, fewer=len(piece.replace(' ', '')) < len(part))
         done = max(inside, default=k)
         for i in (inside[0] - 1, done) if inside else ():
@@ -473,7 +489,7 @@ def looks(cols, groups, px):
                 part = []
                 for k in word:  # a word is judged between its hyphens and quotes, so that each part has its own style
                     t = row['letters'][k]
-                    if t['group'] is not None and ((t['text'] or '').isalnum() or part and t['text'] == ''):
+                    if t['group'] is not None and (any(c.isalnum() for c in t['text'] or '') or part and t['text'] == ''):
                         part.append(t)  # '' is the rest of a word whose first letter holds the whole text
                     elif part:
                         line.append(part)
@@ -546,12 +562,12 @@ def looks(cols, groups, px):
                     # a book can print a letter only with its accent, so that no plain form shows it
                     elif usual and box[1] - level.get(t['text'], box[1]) >= px(5) and abs(foot - own_foot) < px(3):
                         t['accent'] = True
-                    # Vision often drops an accent, and the letter is then taller than its plain form
-                    elif (t['text'] in 'aceimnorsuvwxz' or usual and t['text'].isupper() and t['text'] not in 'JQ') \
-                            and px(4) <= box[1] - like['box'][1] <= px(14) and abs(foot - own_foot) < px(3):
+                    # Vision often drops an accent, and the letter is then taller than its plain form. So is one in a larger heading
+                    elif t['text'] in 'aceghimnorsuvwxyz' and abs(foot - own_foot) < px(3) \
+                            and px(4) <= box[1] - like['box'][1] <= px(28 if usual else 14):
                         t['accent'] = True
-                    elif usual and t['text'] in 'aceostACEOST' and px(4) <= own_foot - foot <= px(14) \
-                            and abs(box[1] - like['box'][1] - own_foot + foot) < px(3):  # ç, ą or ş, whose mark hangs below
+                    elif usual and t['text'] in 'aceiostACEIOST' and px(4) <= own_foot - foot <= px(14) \
+                            and abs(box[1] - like['box'][1] - own_foot + foot) < px(3):  # ç, ą or ş, or a J read as I
                         t['accent'] = True
                     elif t['text'] == 'i' and not t['sure'] and box[0] >= like['box'][0] + px(2):  # ï read as i
                         t['accent'] = True
@@ -563,9 +579,38 @@ def looks(cols, groups, px):
                 for k, t in enumerate(part):
                     if t.get('level') and t['text'].isalpha() and not (k and part[k - 1].get('level') or k + 1 < len(part)
                                                                        and part[k + 1].get('level')):
-                        if k > 1 and part[k - 1]['text'].isalpha() and part[k - 2]['text'].isalpha() or k == 0 \
-                                or k + 1 < len(part) and part[k + 1]['text'].isalpha():
+                        if k > 1 and part[k - 1]['text'].isalpha() and part[k - 2]['text'].isalpha() or k == 0:
                             del t['level']
+
+
+def symbols(cols, groups, px):
+    """Mark each letter that stands by itself and may be a Greek one, with `like`. Vision reads an α as an a and a σ as an o,
+    each time alike, so no reading differs. But the book's own letter also stands inside words, and has another shape there."""
+    inside = defaultdict(Counter)
+    alone = []
+    for c in cols:
+        for row in c['rows']:
+            for word in row['words']:
+                part = [row['letters'][k] for k in word]
+                if any('ß' in (t['text'] or '') for t in part) and not re.search('[^\\W\\dß]', ''.join(t['text'] or '' for t in part)):
+                    for t in part:  # no word is an ß alone, so it is the letter beta
+                        t['text'] = (t['text'] or '').replace('ß', 'β')
+                for k, t in enumerate(part):
+                    if t['group'] is None or len(t['text'] or '') != 1 or t.get('level'):
+                        continue
+                    beside = [q for q in part[max(0, k - 1):k] + part[k + 1:k + 2] if (q['text'] or '').isalpha()]
+                    if not beside and t['text'] in 'aBdeEknoprtuvwxy6':
+                        alone.append(t)
+                    elif beside or t['text'].isdigit():
+                        inside[t['text']][t['group']] += 1
+    known = {}
+    for t in alone:
+        k, text = t['group'], t['text']
+        if (k, text) not in known:
+            tall = groups[k]['box'][1]
+            own = [j for j, n in inside[text].items() if n > 2 and abs(groups[j]['box'][1] / tall - 1) < 0.13]
+            known[k, text] = k in own or not own or min(far(groups[k]['mean'], groups[j]['mean'], px) for j in own) < 0.12
+        t['like'] = not known[k, text]
 
 
 def strange(letters, groups, base):
@@ -591,6 +636,7 @@ def look(letters, groups, base, around):
     if ink > 1.2 * tall ** 2:
         return 'ib' if lean > 0.15 else 'b'  # bold strokes are wide, so they lose less by leaning
     # at the size of the book's text, letters this far from the upright ones are italic, even v and w, which lean in both. An
-    # upright face of another kind, as code is set in, is as far from them and does not lean at all
-    other = lean > SLOPE and abs(tall - 1) < 0.04 and np.median([a['far'] for a, _ in pairs]) > 0.24
+    # upright face of another kind, as code is set in, is as far from them and does not lean at all. A word
+    # of three letters or fewer shows too little slope to tell, and is far more often italic than in such a face
+    other = (lean > SLOPE or len(letters) < 4) and abs(tall - 1) < 0.04 and np.median([a['far'] for a, _ in pairs]) > 0.24
     return 'i' if other or lean > 0.1 else ''

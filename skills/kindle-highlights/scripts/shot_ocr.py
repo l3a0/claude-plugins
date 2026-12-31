@@ -20,7 +20,8 @@ a note. Each note number inside a highlight is read by itself, five times in a r
 number from the text, so the script stops where the highlight itself is blue.
 
 A column is read once. It is read again when its capture, its box in shots.json or this script's readings change. A run that
-is interrupted goes on where it stopped. It prints a CHECK line and exits 1 when Vision fails on a column four times.
+is interrupted goes on where it stopped. It stops where a capture is newer than strips.json, because the new one can hold a
+highlight that the cut did not see. It prints a CHECK line and exits 1 when Vision fails on a column four times.
 """
 import argparse
 import hashlib
@@ -34,13 +35,13 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 from shot_blocks import outside_git  # noqa: E402
-from shot_strips import Image, close, highlighted, load, nd, np  # noqa: E402
+from shot_strips import Image, close, highlighted, load, nd, np, screens  # noqa: E402
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
 
 PAD = 40          # white around each image, because Vision drops letters that touch an edge
-VERSION = 2       # raise it when a reading changes, so that every column is read again
+VERSION = 3       # raise it when a reading changes, so that every column is read again
 TILES = 5         # how often a note number is repeated for its reading, because Vision skips a lone digit
 NOW = f'ocr/now-{os.getpid()}.png'  # two runs in one folder must not swap their images
 READINGS = {      # revision 2 comes first, because a process that starts with it does not fail on the others
@@ -69,9 +70,8 @@ def cleaned(part, cfg):
         # letters stand on the line under a link. A long dash, or a blank to fill in, has nothing over it
         over = (grey[max(0, s[0].start - px(24)):max(0, s[0].start - 1), s[1]] < 160).any(0)
         if s[0].stop - s[0].start <= px(5) and over.mean() > 0.4:
-            above = grey[max(0, s[0].start - 2), s[1]] < 160  # a g, a y or a J reaches into the line
-            grey[max(0, s[0].start - 1):s[0].stop + 1, s[1]] = np.where(
-                nd.maximum_filter1d(above, px(3)), grey[max(0, s[0].start - 1):s[0].stop + 1, s[1]], 255)
+            rows = [y for y in range(max(1, s[0].start - 1), s[0].stop + 1) if (grey[y:y + 1, s[1]] < 250).mean() > 0.5]
+            unlined(grey, rows[0], rows[-1], max(0, s[1].start - px(8)), s[1].stop + px(8), px)
     marks = []
     label, _ = nd.label(close(close(blue, px(13), 1), px(9), 0))
     for s in nd.find_objects(label):
@@ -80,6 +80,21 @@ def cleaned(part, cfg):
             marks.append((s[1].start, s[0].start, s[1].stop, s[0].stop))
             grey[max(0, s[0].start - 3):s[0].stop + 3, max(0, s[1].start - 1):s[1].stop + 1] = 255
     return grey, marks
+
+
+def unlined(grey, top, foot, x0, x1, px):
+    """Paint out the line in rows top to foot, and draw the tails of g, j, p, q and y through it. A tail that leans enters the
+    line at one place and leaves it at another, so each row of it lies between the two."""
+    x1 = min(x1, grey.shape[1])
+    above, below = (nd.find_objects(nd.label(grey[k, x0:x1] < 200)[0]) if 0 <= k < len(grey) else [] for k in (top - 1, foot + 1))
+    grey[top:foot + 1, x0:x1] = 255
+    for (a,) in above:  # a letter without a tail ends higher
+        apart = {max(a.start - b.stop, b.start - a.stop): b for (b,) in below}
+        b = apart[min(apart)] if apart and min(apart) <= px(6) else a  # a tail can end inside the line
+        rows = foot + 2 - top
+        for k in range(1, rows):
+            left, right = (round(p + (q - p) * k / rows) for p, q in ((a.start, b.start), (a.stop, b.stop)))
+            grey[top - 1 + k, x0 + left:x0 + right] = grey[top - 1, x0 + a.start:x0 + a.stop].min()
 
 
 def note(part, cfg):
@@ -130,6 +145,9 @@ def strips(cfg):
             sys.exit(f"strips.json was not written by shot_strips.py: {s['name']!r} is no strip")
         if s['name'][-1] not in cfg['columns'] or not os.path.exists(s['screen']):
             sys.exit(f"strips.json does not fit shots.json at {s['name']}: run shot_strips.py cut again")
+    for _, path in screens(cfg):  # one captured again can hold a highlight that the cut did not see
+        if os.path.getmtime(path) > os.path.getmtime('strips.json'):
+            sys.exit(f'{path} was captured after the cut: run shot_strips.py cut again')
     return table
 
 

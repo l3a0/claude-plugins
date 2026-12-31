@@ -60,7 +60,8 @@ def get(path):
 
 def draw_word(text, style=''):
     """Return one word as an array of ink from 0 to 1, whose baseline is row 40. style can be i for italic, b for bold, u for
-    small capitals behind a full one, a for a mark over the first letter, c for one below it, and t for letters that touch."""
+    small capitals behind a full one, a for a mark over the first letter, c for one below it, t for letters that touch, n for a
+    narrow face, and h for a stem that goes on below the line."""
     font, bars = ImageFont.load_default(34), {'—': 34, '⸺': 80, '–': 18, '−': 16, '•': 9}  # Pillow's font has none
     if 'u' in style:
         first, rest = draw_word(text[0]), Image.fromarray((draw_word(text[1:]) * 255).astype('uint8'))
@@ -78,11 +79,15 @@ def draw_word(text, style=''):
             draw.text((x, 40), part, font=font, fill=255, anchor='ls', stroke_width=1 if 'b' in style else 0)
             if x == 12 and ('a' in style or 'c' in style):
                 draw.rectangle((x + 6, 6, x + 14, 10) if 'a' in style else (x + 6, 43, x + 11, 48), fill=255)
+            if x == 12 and 'h' in style:
+                draw.rectangle((x + 3, 36, x + 6, 48), fill=255)
             if 't' in style:
                 draw.rectangle((x + 4, 28, x + font.getlength(part) - 4, 35), fill=255)
             x += round(font.getlength(part)) + 2 * ('b' in style)
     if 'i' in style:
         im = im.transform(im.size, Image.AFFINE, (1, 0.2, -8, 0, 1, 0), Image.BICUBIC)
+    if 'n' in style:
+        im = im.resize((im.width * 7 // 10, 60))
     ink = np.asarray(im).astype(float) / 255
     cols = np.where(ink.max(0) > 0.2)[0]
     return ink[:, cols[0]:cols[-1] + 1]
@@ -313,17 +318,17 @@ def test_reading(d):
           and 'the smaller one, as it leaks' in third and '- ' not in third, found[2:])
     check('unmarked text is left out', not re.search('marked|either|rained|He said', ' '.join([first, second, third])), paras)
     check('a word that only its reading names is listed', r.returncode == 1 and 'CHECK 0002L at' in r.out and "'$5'" in r.out, r.out)
-    down = int(re.search(r"0002L at (\d+) down: '\$5'", r.out)[1])
+    five = next(q for q in r.out.splitlines() if q.startswith('CHECK 0002L') and "'$5'" in q)
     code = "import sys; sys.path.insert(0, sys.argv[1]); from passages import load_passages; print(len(load_passages()))"
     r = subprocess.run([sys.executable, '-c', code, str(SCRIPTS)], cwd=d, capture_output=True, encoding='utf-8')
     check('passages.py takes the file', r.stdout.strip() == '3', r.stdout + r.stderr)
 
-    put(d / 'fixes.json', [{'at': '0002L', 'down': down, 'from': 'costs \\$5 or 3', 'to': 'costs \\$6 or 3'},
+    put(d / 'fixes.json', [{'at': '0002L', 'from': 'costs \\$5 or 3', 'to': 'costs \\$6 or 3', 'check': five},
                            {'at': '0002R', 'from': 'no such words', 'to': 'x'}])
     r = run(d, 'shot_passages.py')
     text = get(d / 'passages.json')['passages'][1]['paras'][0]
     check('a fix is applied, and its CHECK is settled', '\\$6 or 3' in text and not checked(r.out, "'$5'")
-          and f"settled 0002L at {down} down: '$5'" in r.out, r.out)
+          and five.replace('CHECK', 'settled') in r.out.splitlines(), r.out)
     check('a fix whose text is nowhere is named', r.returncode == 1 and "'no such words' stands 0 times" in r.out, r.out)
     (d / 'fixes.json').unlink()
 
@@ -443,16 +448,24 @@ def test_parts(d):
     (d / 'words').unlink()
     check('a computer without a word list still runs', not p.Book([row]).known)
 
-    fixes = [{'at': '0001L', 'down': 9, 'from': 'a hut', 'to': 'a hat'}, {'at': '0001R', 'down': 9, 'from': 'mill', 'to': 'mill'}]
-    put(d / 'fixes.json', fixes)
     found = [{'paras': ['a hut by the mill'], 'columns': ['0001L', '0001R']}]
     here = os.getcwd()
     os.chdir(d)
-    left = p.settle(found, [('0001L', 9, "the readings differ in 'hut'"), ('0001R', 9, "the readings differ in 'hut'"),
-                            ('0001R', 9, "the hyphen at a line's end: mi-ll is written mill")])
+    checks = [('0001L', 9, "no reading names the mark at 20 across in 'hut'", 0), ('0001L', 9, "no reading names the mark at 20 across in 'hut'", 0),
+              ('0001L', 9, 'an equation', 0), ('0001L', 30, 'a symbol', 1), ('0001L', 30, 'a symbol', 4)]
+    first, other, twice = "CHECK 0001L at 9 down: no reading names the mark at 20 across in 'hut'", 'CHECK 0001L at 9 down: an equation', \
+        'CHECK 0001L at 30 down: a symbol (2 places)'
+    left = p.settle(found, checks)
+    check('two doubts alike in one row are one line that counts them', left == [other, first, twice], left)
+    put(d / 'fixes.json', [{'at': '0001L', 'from': 'a hut', 'to': 'a hat', 'check': first}])
+    left = p.settle(found, checks)
+    check('a fix settles the line it copies, and no other of its row', found[0]['paras'] == ['a hat by the mill']
+          and left == [other, twice], (found, left))
+    put(d / 'fixes.json', [{'at': '0001L', 'from': 'mill', 'to': 'mill', 'check': [other, 'CHECK 0001L at 30 down: a symbol']}])
+    left = p.settle(found, checks)
+    check('a fix that copies a line which does not come up is a CHECK', first in left and twice in left and other not in left
+          and len(left) == 3 and 'no line of this run reads' in left[-1], left)
     os.chdir(here)
-    check('a fix settles the checks of its own column whose words it holds', found[0]['paras'] == ['a hat by the mill']
-          and left == [('0001R', 9, "the readings differ in 'hut'")], (found, left))
 
 
 def through(d, b, *args, notes=(), change=None):
@@ -502,6 +515,7 @@ def test_signs(d):
     b.paragraph([*words('A square is'), 'x', ('2', high), 'and', 'n', ('2', high), 'or', 'a', ('2', high), 'while', 'R', ('F', low), 'and', 'K',
                  ('F', low), 'and', 'V', ('F', low), 'are rates.'], lit=False)
     b.paragraph([(w, {'style': s}) for _ in range(4) for w, s in (('Ecole', 'a'), ('cedar', 'c'), ('Zoe', 'a'))], lit=False)
+    b.paragraph([('counting', {'style': 'n'}), 'or'] * 4 + [('idle', {'style': 'h'}), 'or', ('gar', {'style': 'a'}), 'or'] * 2, lit=False)
     b.paragraph([w for _ in range(4) for w in (('MILL', {'style': 'u'}), 'and', ('RAN', {'style': 'u'}), 'or')], lit=False)
     case('dots', *[(w, {'dots': True}) for w in words('The boat drifts past the quiet valley.')])
     case('dashes', *words('It took 3–5 days at −4 and a well-known fox.'))
@@ -518,9 +532,21 @@ def test_signs(d):
     case('bracket', *words('He left the'), ('[mill]', {'seen': 'Imill]'}), *words('at dusk.'))
     case('small v', *words('He wrote to'), ('MOVE', {'style': 'u'}), *words('about it.'))
     case('number', *[(w, {'style': 'b'}) for w in words('6. Know the rule')])
+    case('face', *words('He typed'), ('counting', {'style': 'n'}), *words('at dusk.'))
+    case('product', *words('The sum of'), 'w', ('i', {**low, 'low': 8}), ('r', {'small': 1, 'low': 0}), *words('is known.'))
+    case('beta', *words('It has a high'), ('ß', {'seen': 'ß'}), *words('at dusk.'))
+    case('hook', *words('He saw the'), ('idle', {'style': 'h'}), *words('men at dusk.'))
+    case('soft g', *words('He left the'), ('gar', {'style': 'a'}), *words('at dusk.'))
+    case('root', *words('He left the'), ('vat', {'style': 'ah'}), *words('at dawn.'))
     case('bold I', *words('Then I saw it, and I was glad. If it rains I wait.'))
     b.paragraph(words('The miller counts his sacks.'))
     b.paragraph([('9', {'lost': True, 'style': 'b'})])
+    x, y = LEFT[b.at[1]], b.at[2]
+    b.paragraph(FILLER, left=90, indent=0)
+    large = Image.new('L', (90, 90), 0)
+    ImageDraw.Draw(large).text((5, 85), 'T', font=ImageFont.load_default(105), fill=255, anchor='ls')
+    b.pages[-1][y - 34:y + 60, x:x + 90] = GOLD
+    b.pages[-1][y - 34:y + 56, x:x + 90][np.asarray(large) > 128] = TEXT
     b.paragraph(words('The boat drifts past.'))
     at = [name for name, line in b.lines if any(q[0] == '57' for q in line)][0]
     found, out = through(d, b, notes={at: [['5757575757'] * 3]})
@@ -531,6 +557,7 @@ def test_signs(d):
             'levels': 'The rate R<sub>F</sub> grows by x² at most.', 'capitals': 'He wrote to Mill about it.',
             'long': 'He asked Mr. B— about the boat.', 'dotted': 'Call the os.Path once.', 'link': 'It is listed on page 57 and there.',
             'accent': 'He left the Ecole at dusk.', 'only': 'He left with Zoe at dusk.',
+            'beta': 'It has a high β at dusk.', 'face': 'He typed counting at dusk.', 'product': 'The sum of w<sub>i</sub>r is known.',
             'below': 'He left the cedar at dusk.', 'touch': 'He left the pond at dusk.',
             'own': 'He left the mill at dusk.', 'bracket': 'He left the [mill] at dusk.', 'small v': 'He wrote to Move about it.',
             'number': '6. **Know the rule**',
@@ -543,6 +570,11 @@ def test_signs(d):
     check('a letter with a mark above it is a CHECK', checked(out, "the E in 'Ecole'"), out)
     check('a letter that the book prints only with a mark is a CHECK', checked(out, "the Z in 'Zoe'"), out)
     check('a letter with a mark below it is a CHECK', checked(out, "the c in 'cedar'"), out)
+    check('a word in another upright typeface is a CHECK', checked(out, 'set in another typeface'), out)
+    check('a letter with a tail that it lacks is a CHECK', checked(out, "the i in 'idle'"), out)
+    check('a letter with a tail and a mark above it is a CHECK', checked(out, "the g in 'gar'"), out)
+    check('a sign that reaches above and below the line is a CHECK', checked(out, "the v in 'vat'"), out)
+    check('a large first letter that no reading names is a CHECK', checked(out, 'no reading names the large first letter'), out)
     check('a highlighted line that no reading names is a CHECK', checked(out, 'a highlighted line holds no letter'), out)
     r = run(d, 'shot_passages.py', '--keep-capitals')
     text = (d / 'passages.json').read_text(encoding='utf-8')
@@ -579,6 +611,7 @@ def test_paragraphs(d):
     check('a short line, a gap and each line of a verse start a paragraph, and a quotation stays one', first == [
         'The much', 'A one.', 'Nobody much', 'A much', 'The pond', 'The flour', 'A beyond', 'The rings', 'The much', 'Bring things.', '1. sack',
         '2. list'], (found, out))
+    check('lines indented alike are a CHECK', checked(out, 'indented alike'), out)
     check('a list lettered without colour is a CHECK', [p[0] for p in found[2:4]] == ['Bring two more things.', 'a boat']
           and checked(out, "'a)' has no colour"), (found, out))
     turned = get(d / 'passages.json')['passages'][-1] if found else {}
@@ -592,7 +625,7 @@ def test_checks(d):
     import shot_glyphs as g
     import shot_passages as p
     px, notes = round, []
-    doubt = lambda row, why: notes.append(why)  # noqa: E731
+    doubt = lambda row, why, place=0: notes.append(why)  # noqa: E731
 
     def row(text, x=100, base=100, **more):
         """A row whose letters are 10 pixels wide and 2 apart."""
@@ -630,6 +663,15 @@ def test_checks(d):
     p.write_row(r, [0, 1, 2, 3], doubt)
     check('a rare letter on which the readings differ is a CHECK', *said("the readings differ in 'mill'"))
     letter('a rare letter with a mark over it is a CHECK', ("the i in 'mill'", 'accent'), accent=True)
+    letter('a letter that may be Greek is a CHECK', ('may be a Greek one',), like=True)
+    letter('a letter taller than its plain form is a CHECK', ("the i in 'mill'", 'taller'), odd=True)
+    letter('a word with fewer letters than shapes is a CHECK', ("'mill' holds a rare shape",), sure=False, fewer=True)
+    letter('a letter beside a digit is a CHECK where its shape is rare', ("'5o' holds a rare shape",), text='5o', sure=False)
+    letter('a letter of a Latin alphabet that English lacks is a CHECK', ("'ơ' is a character of another alphabet",), text='5ơ')
+    for reads, some in (('mill', 'mll', 'mll'), False), (('mll', 'mll', 'mll'), True), (
+            ('mall', 'mull', 'moll'), False):
+        p.write_row({**row('a mill'), 'reads': ['a ' + q for q in reads]}, list(range(5)), doubt)
+        check(f'the readings {reads} of the shapes mill', *said(*["no reading has as many letters as the shapes give at 'mill'"] * some))
     letter('a word in another typeface is a CHECK', ('another typeface',), other=True)
     letter('a quote that may turn either way is a CHECK', ('may open or close',), side=True)
     r = row('mill stone')
@@ -638,6 +680,10 @@ def test_checks(d):
     p.cut(r, 4, doubt)
     check('and one that begins at a word is none', *said())
     p.WORDS = str(d / 'no words')
+    book = p.Book([row('the cut-out is one and he cut it', base=9)])
+    book.known = {'cutout'}
+    check('a hyphen kept by one use, whose joined form is a word, is not certain', book.joins('cut', 'out', False) == (False, False),
+          book.joins('cut', 'out', False))
     book = p.Book([row('the cutout is one and he cut it out there', base=9)])
     items = p.write_row(row('a cut-'), list(range(5)), doubt)
     p.join(items, p.write_row(row('out there'), list(range(8)), doubt), book, lambda why: doubt(None, why))
@@ -647,6 +693,26 @@ def test_checks(d):
         return p.passages(list(rows), book, sides or {'L': (100, 1000), 'R': (100, 1000)}, straight, indents, 48, px, doubt)
     found = flow(row('x = y + 1', x=400, middle=True))
     check('an equation in the middle of a column is a CHECK', *said('an equation', of=found))
+    r = row('the rate', x=400, middle=True)
+    r['letters'][2]['level'] = 1
+    found = flow(r)
+    check('a line in the middle with a raised letter is an equation too', *said('an equation', of=found))
+    # a quotation, and a paragraph behind it that has the same indent and reaches farther to the right
+    a, b, c = row('He wrote it', x=160), row('and slept', x=160, base=148), row('Then he rose', x=160, base=196, opens=True)
+    for q, end in (a, 800), (b, 790), (c, 1000):
+        q.update(x1=end, edge=800, block=[a, b, c])
+    found = flow(a, b, c)
+    check('a paragraph as deep as the quotation before it is one of its own', [len(q['paras']) for q in found] == [2], found)
+    c['x1'] = 780
+    found = flow(a, b, c)
+    check('and the last line of the quotation is not', [len(q['paras']) for q in found] == [1], found)
+    notes.clear()
+    a, b, c = row('He wrote', x=300, opens=True), row('and slept', base=148), row('Then he rose', x=300, base=196, opens=True)
+    for q in a, b, c:
+        q['x1'] = 1000
+    found = flow(a, b, c)
+    check('a deep indent before a line at the margin starts a paragraph', len(found) == 1 and len(found[0]['paras']) == 2, found)
+    notes.clear()
     a = row('It ends here.')
     a['x1'] = 1000
     found = flow(a, row('Then it went on', base=50, column='0001R', side='R', place=1), indents=0)
@@ -678,23 +744,33 @@ def test_checks(d):
     a = small('MOvE', True)  # a small V has the shape of a v
     check('kept small capitals are all capitals', ''.join(t['text'] for t in a['letters']) == 'MOVE', a['letters'])
     a = small('MILL', False)
-    check('small capitals are not bold', [(t['text'], t['style']) for t in a['letters']] == [('M', 'b'), ('i', ''), ('l', ''), ('l', '')],
+    check('small capitals are not bold', [(t['text'], t['style']) for t in a['letters']] == [('M', ''), ('i', ''), ('l', ''), ('l', '')],
           a['letters'])
 
     large = {'large': [(100, 60, 40, 90)], 'readings': {}, 'rows': [row('he heron', x=150, base=90), row('waits', x=150, base=138)]}
     got = p.drop_capitals(large, {'heron', 'waits', 'the', 'sack'}, px)
     check('a large first letter without a reading is a CHECK', len(got) == 1 and 'large first letter' in got[0][1]
           and large['rows'][0]['letters'][0]['text'] == '?', got)
-    large = {'large': [(100, 60, 40, 90)], 'rows': [row('he heron', x=150, base=90)], 'readings': {'r2': [
-        {'words': [['T', 101, 61, 139, 149]]}]}}
+    large = {'large': [(100, 60, 40, 90)], 'rows': [row('he heron', x=150, base=90)], 'readings': {
+        r: [{'words': [['T', 101, 61, 139, 149]]}] for r in ('r2', 'r3')}}
     got = p.drop_capitals(large, {'heron', 'waits', 'the', 'sack'}, px)
     check('a large first letter goes before its line', got == [] and [t['text'] for t in large['rows'][0]['letters'][:2]] == ['T', 'h']
           and large['rows'][0]['words'][0] == [0, 1, 2], (got, large['rows'][0]['words']))
     for first, line, want in ('A', 'sack fell', [[0], [1, 2, 3, 4]]), ('I', 'f he', [[0], [1]]), ('T', 'he', [[0, 1, 2]]):
-        large = {'large': [(100, 60, 40, 90)], 'rows': [row(line, x=150, base=90)], 'readings': {'r2': [{'words': [[first, 101, 61, 139, 149]]}]}}
+        large = {'large': [(100, 60, 40, 90)], 'rows': [row(line, x=150, base=90)], 'readings': {
+            r: [{'words': [[first, 101, 61, 139, 149]]}] for r in ('r2', 'r3')}}
         got = p.drop_capitals(large, {'sack', 'the', 'he'}, px)
         check(f'a large {first} before {line!r} is parted by the words the book has', large['rows'][0]['words'][:len(want)] == want
               and bool(got) == (first == 'I'), (got, large['rows'][0]['words']))
+    large = {'large': [(100, 60, 40, 90)], 'rows': [row('he heron', x=150, base=90)], 'readings': {
+        r: [{'words': [[c, 101, 61, 139, 149]]}] for r, c in (('r2', 'G'), ('r3', 'C'))}}
+    got = p.drop_capitals(large, {'heron'}, px)
+    check('a large first letter on which the readings differ is a CHECK', len(got) == 1 and 'differ on the large first letter' in got[0][1], got)
+    for line, want in ('“good” day', [0]), ('2019 study', [0]), ('’ve seen', [0, 1, 2, 3]):
+        large = {'large': [(100, 60, 40, 90)], 'rows': [row(line, x=150, base=90)], 'readings': {
+            r: [{'words': [['I', 101, 61, 139, 149]]}] for r in ('r2', 'r3')}}
+        p.drop_capitals(large, {'i', 'day'}, px)
+        check(f'a large I before {line!r}', large['rows'][0]['words'][0] == want, large['rows'][0]['words'])
     got = p.drop_capitals({'large': [(500, 60, 40, 90)], 'readings': {}, 'rows': [row('he heron', base=90)]}, set(), px)
     check('a large character beside no line is a CHECK', len(got) == 1 and 'stands beside no line' in got[0][1], got)
 
@@ -710,29 +786,87 @@ def test_checks(d):
     check('most readings of a shape name it, four in five and three times at least', got == [
         ('e', 'the'), ('e', 'the'), (None, 'thc'), ('e', 'the'), (None, 'the')], got)
 
+    # an I and a small l of one shape: the readings tell them apart, but only where all three agree
+    bar = (rng.random(1280) * 255).astype(np.float32)
+
+    def bars(*reads):
+        rows = [{'base': 100, 'shapes': [(20 * k, 80, 10, 20) for k in range(3)], 'reads': [t] * 3, 'seen': [[]] * 3, 'lit': [],
+                 'drawings': [bar, shapes['h'], shapes['e']]} for t in ['Ihe'] * 9]
+        rows.append({**rows[0], 'reads': list(reads)})
+        g.learn([{'rows': rows}], px)
+        return ''.join(t['text'] for t in rows[-1]['letters'])
+    got = [bars('lhe', 'lhe', 'lhe'), bars('lhe', 'lhe', 'Ihe')]
+    check('an l of the shape of an I is an l where all readings say so, and not where they differ', got == ['lhe', 'Ihe'], got)
+
+    def touching(wide):
+        rows = [{'base': 100, 'shapes': [(40 * k, 80, 20, 20) for k in range(3)], 'reads': ['the'] * 3, 'seen': [[]] * 3, 'lit': [],
+                 'drawings': [shapes[c] for c in 'the']} for _ in range(9)]
+        rows += [{'base': 100, 'shapes': [(0, 80, wide, 20), (80, 80, 20, 20)], 'reads': ['the'] * 3, 'seen': [[]] * 3, 'lit': [],
+                  'drawings': [bar, shapes['e']]} for _ in range(4)]
+        return [q['text'] for q in g.learn([{'rows': rows}], px)][-1]
+    got = [touching(38), touching(20)]
+    check('a shape is two letters that touch only where it is as wide as two', got == ['th', None], got)
+
     r = row('of the mill')
     r.update(gaps=[False] * 8, seen=[[('mill', r['letters'][5]['box'][0], r['letters'][8]['box'][0] + 10)]] * 3)
     for t in r['letters'][5:]:
         t.update(text=None, sure=False)
     g.borrow(r, px)
     check('a word whose shapes have no name is taken from Vision', [t['text'] for t in r['letters']] == [*'ofthe', 'mill', '', '', '']
-          and r['letters'][5]['words'] == 3 and r['gaps'][4], r['letters'][5:])
+          and r['letters'][5]['words'] == 3 and r['gaps'][4] and not r['letters'][5]['uneven'], r['letters'][5:])
+    r = row('the Gmax,')
+    r.update(gaps=[False] * 6 + [True], seen=[[], [('Gmax,', r['letters'][3]['box'][0], r['letters'][7]['box'][0] + 10)], []])
+    for t in r['letters'][3:]:
+        t.update(text=None, sure=False)
+    for t in r['letters'][4:7]:
+        t['box'] = (t['box'][0], 90, 10, 14)
+    g.borrow(r, px)
+    check('a word that one reading alone has is taken, and the mark behind it keeps its own shape', [t['text'] for t in r['letters']] == [
+        *'the', 'Gmax', '', '', '', ','] and not r['gaps'][6], r['letters'])
+    for t in r['letters'][3:]:
+        t['sure'] = True  # leaves the uneven letters as the only doubt
+    p.write_row(r, list(range(8)), doubt)
+    check('letters set low in a borrowed word are a CHECK', *said("'Gmax' holds letters that are set high or low"))
 
-    def word(ink, tall, away, lean):
+    def word(ink, tall, away, lean, long=4):
         slope = np.array([0.8] * 6 + [0.8 + lean] * 2 + [0.8] * 3)
         mean = np.full(4, 100.0)
         faces = [{'text': 'e', 'mean': mean * ink, 'box': (18, 20 * tall, 20), 'far': away, 'lean': slope},
                  {'text': 'e', 'mean': mean, 'box': (18, 20, 20), 'far': 0, 'lean': np.full(11, 0.8)}]
-        return g.look([{'group': 0, 'text': 'e'}] * 4, faces, {'e': faces[1]}, '')
+        return g.look([{'group': 0, 'text': 'e'}] * long, faces, {'e': faces[1]}, '')
     got = [word(1, 1, 0.3, 0.2), word(1, 1, 0.3, 0.05), word(1, 1, 0.3, 0), word(1, 1, 0.15, 0.05), word(1.4, 1, 0.2, 0),
-           word(1.4, 1, 0.3, 0.2), word(1.5, 1.2, 0.2, 0)]
-    check('a word leans, is bold, or stands in another upright face', got == ['i', 'i', '', '', 'b', 'ib', ''], got)
+           word(1.4, 1, 0.3, 0.2), word(1.5, 1.2, 0.2, 0), word(1, 1, 0.3, 0, 3)]
+    check('a word leans, is bold, or stands in another upright face', got == ['i', 'i', '', '', 'b', 'ib', '', 'i'], got)
 
     def odd(tall, away):
         faces = [{'text': 'e', 'box': (18, 20 * tall, 20), 'far': away}, {'text': 'e', 'box': (18, 20, 20), 'far': 0}]
         return g.strange([{'group': 0, 'text': 'e'}] * 4, faces, {'e': faces[1]})
     got = [odd(1, 0.3), odd(0.9, 0.3), odd(1, 0.15), odd(0.8, 0.5)]
     check('a second typeface is told from the text and from a footnote', got == [True, True, False, False], got)
+
+    r = row('so, xx and')
+    for t, x in zip(r['letters'][3:5], (136, 142)):
+        t.update(text="'", group=1, box=(x, 76, 4, 9))
+    r['room'] = [b['box'][0] - a['box'][0] - a['box'][2] for a, b in zip(r['letters'], r['letters'][1:])]
+    p.quotes_and_dashes([{'rows': [r]}], [{'mean': np.zeros(4)}] * 2, px)
+    check('a closing quote that Vision sets apart goes back to its word', [''.join(r['letters'][k]['text'] for k in w) for w in r['words']]
+          == ['so,”', 'and'], r['words'])
+
+    # a lone a of another shape than the a inside words may be an α. The shapes are a, one much like it, and one that is not
+    shape = np.zeros((40, 32), np.float32)
+    shape[12:30, 8:24] = 255
+    near = shape.copy()
+    near[12:14, 8:10] = 0
+    other = shape * (np.add.outer(np.arange(40), np.arange(32)) % 8 < 4)
+    groups = [{'text': 'a', 'mean': m.ravel(), 'box': (16, 17, 16)} for m in (shape, near, other)]
+    greek = {'rows': [row(text) for text in ('an at as', 'a a a', 'ß 2ß aß')]}
+    for t, k in zip(greek['rows'][1]['letters'], (0, 1, 2)):
+        t['group'] = k
+    g.symbols([greek], groups, px)
+    got = [t.get('like') for t in greek['rows'][1]['letters']], ''.join(t['text'] for t in greek['rows'][2]['letters'])
+    check('a lone a of another shape may be an α, and a lone ß is a β', got == ([False, False, True], 'β2βaß'), got)
+    check('text of three quarters to four thirds of the size is read', [p.fits(v, 1.0) for v in (0.74, 0.76, 1.34, 1.36)] == [
+        False, True, True, False])
 
     side = np.zeros((40, 32), np.float32)
     side[10:34, 10:12] = side[10:12, 10:16] = side[32:34, 10:16] = 255
@@ -749,6 +883,17 @@ def test_checks(d):
     grey = o.cleaned(page, cfg)[0]
     check('the dotted line under a passage is painted out, and a letter is not', grey[55:66].min() > 200 and grey[30, 22] < 120
           and dots.max() == 235, (grey[55:66].min(), grey[30, 22]))
+    link = (140, 130, 250)
+    page = np.zeros((90, 300, 3), np.uint8) + np.array(GOLD, np.uint8)
+    for x in range(40, 260, 12):
+        page[20:48, x:x + 6] = link  # letters over a link's line, and the tail of one that leans through it
+    for y in range(44, 62):
+        page[y, 142 - y:148 - y] = link
+    page[52:55, 36:262] = link
+    grey = o.cleaned(page, cfg)[0]
+    dark = [np.nonzero(grey[y] < 160)[0] for y in range(49, 62)]
+    check("a link's line goes, and a tail that crosses it stays whole", all(0 < len(q) <= 9 and abs(q.mean() - 144.5 + y) < 3
+                                                                       for y, q in zip(range(49, 62), dark)), dark)
     blue = np.zeros((30, 40, 3), np.uint8)
     for x, y, w, h in ((2, 2, 3, 26), (12, 8, 6, 14), (30, 2, 3, 26)):
         blue[y:y + h, x:x + w] = BLUE
@@ -756,16 +901,16 @@ def test_checks(d):
           and o.note(blue[:, :25], {'scale': 1.0})[1:] == (2, False), o.note(blue, {'scale': 1.0})[1:])
 
     os.chdir(d)
-    put(d / 'fixes.json', [{'at': '0001L', 'down': 9, 'from': 'mill', 'to': 'hill'},
-                           {'at': '0001L', 'down': 30, 'from': 'pond. Then', 'to': 'pond.\n\nThen'}])
+    figure = 'CHECK 0001L at 30 down: a figure'
+    put(d / 'fixes.json', [{'at': '0001L', 'from': 'mill', 'to': 'hill', 'check': "CHECK 0001L at 9 down: the readings differ in 'mill'"},
+                           {'at': '0001L', 'from': 'pond. Then', 'to': 'pond.\n\nThen', 'check': [figure]}])
     found = [{'paras': ['the mill and the mill', 'by the pond. Then it rained'], 'columns': ['0001L']}]
-    left = p.settle(found, [('0001L', 9, "the readings differ in 'mill'"), ('0001L', 30, 'a figure'), ('0001L', 60, "of 'pond'")])
+    left = p.settle(found, [('0001L', 9, "the readings differ in 'mill'"), ('0001L', 30, 'a figure')])
     os.chdir(tempfile.gettempdir())
-    check('a fix whose text stands twice is a CHECK and changes nothing', found[0]['paras'][0] == 'the mill and the mill'
-          and ('0001L', 0, "fixes.json: 'mill' stands 2 times in the passages of this column") in left
-          and ('0001L', 9, "the readings differ in 'mill'") in left, left)
-    check('a blank line in a fix parts a paragraph, and a fix answers the line it names alone', found[0]['paras'][1:] == [
-        'by the pond.', 'Then it rained'] and ('0001L', 30, 'a figure') not in left and ('0001L', 60, "of 'pond'") in left, (found, left))
+    check('a fix whose text stands twice is a CHECK, changes nothing and settles nothing', found[0]['paras'][0] == 'the mill and the mill'
+          and left == ["CHECK 0001L at 0 down: fixes.json: 'mill' stands 2 times in the passages of this column",
+                       "CHECK 0001L at 9 down: the readings differ in 'mill'"], left)
+    check('a blank line in a fix parts a paragraph', found[0]['paras'][1:] == ['by the pond.', 'Then it rained'], found)
 
 
 def test_reruns(d):
@@ -784,6 +929,10 @@ def test_reruns(d):
     b.pages[0][240, 300] = (171, 171, 171)
     b.save(d)
     r = run(d, 'shot_passages.py')
+    check('a capture made after the cut is refused, because it can hold another highlight', r.returncode != 0
+          and 'p001.png was captured after the cut' in r.out, r.out)
+    os.utime(d / 'strips.json')
+    r = run(d, 'shot_passages.py')
     check('readings of another capture are refused', r.returncode != 0 and '1 columns were read from another capture' in r.out
           and 'the first 0001L' in r.out, r.out)
     put(d / 'answers.json', answers[:3])
@@ -791,7 +940,7 @@ def test_reruns(d):
     check('a column whose capture changed is read again, and no other', r.returncode == 0 and '1 columns read, 1 read before' in r.out, r.out)
     cfg = get(d / 'shots.json')
     put(d / 'shots.json', {**cfg, 'bottom': cfg['bottom'] - 5})
-    strips = (d / 'strips.json').stat().st_mtime + 10
+    strips = (d / 'shots.json').stat().st_mtime + 10
     os.utime(d / 'strips.json', (strips, strips))
     r = run(d, 'shot_passages.py')
     check('readings of another box are refused', r.returncode != 0 and '2 columns were read from another capture' in r.out, r.out)
@@ -821,12 +970,15 @@ def test_reruns(d):
 
     b.pages[0] = page
     b.pages[0][680:720, LEFT['L']:LEFT['L'] + 600] = GOLD  # colour without a line
+    low = 230 + PITCH * (sum(name == '0001L' for name, _ in b.lines) - 1)  # the last line of the column
+    b.pages[0][low + 10:low + 50, LEFT['L']:LEFT['L'] + 400] = GOLD
+    b.pages[0][low + 21:low + 29, LEFT['L'] + 300:LEFT['L'] + 306] = TEXT  # a small mark between that line and the next
     b.pages[0][780:900, LEFT['L']:LEFT['L'] + 900] = GOLD
     b.pages[0][800:880, LEFT['L'] + 100:LEFT['L'] + 600] = TEXT  # a frame, which is too wide for a letter
     b.pages[0][804:876, LEFT['L'] + 104:LEFT['L'] + 596] = GOLD
     found, out = through(d, b, notes={at: [['77777'] * 3]})
     check('colour that holds no line is a CHECK', checked(out, 'holds no line that could be read'), out)
-    check('a mark that belongs to no line is a CHECK', checked(out, 'belongs to no line'), out)
+    check('a mark that belongs to no line is a CHECK, large or small', out.count('belongs to no line') == 2, out)
 
     table = get(d / 'strips.json')
     put(d / 'strips.json', [{**table[0], 'screen': 'pages/none.png'}, *table[1:]])
@@ -891,5 +1043,5 @@ with tempfile.TemporaryDirectory() as t:
             fn(t / name)
             if os.environ.get('KEEP'):
                 shutil.copytree(t / name, pathlib.Path(os.environ['KEEP']) / name, dirs_exist_ok=True)
-print(f'{len(failed)} failed' if failed else 'all passed')
+print(f'{len(failed)} failed' if failed else 'all passed' if IMAGING else 'skipped')
 sys.exit(1 if failed else 0)
