@@ -32,8 +32,9 @@ then 1. To settle one, write fixes.json, and run this again:
 
 A fix applies to the passage that covers that column, and one whose text is not there exactly once is itself a CHECK. A
 blank line in "to" starts a new paragraph. "check" is the CHECK line that the fix answers, copied whole, or a list of them.
-The next run prints that line as settled, and every other line stays. A line that no longer comes up, as after a new
-capture, is a CHECK again. A fix of the same text to the same text says that a CHECK was looked at and is right.
+The next run prints that line as settled, and every other line stays. A line that ends in (2 places) takes a fix for each
+place. A line that no longer comes up, as after a new capture, is a CHECK again. A fix of the same text to the same text says
+that a CHECK was looked at and is right.
 
 It cannot tell what an equation means. A line set in the middle of the column is written as plain text and listed as a
 CHECK, so that a person can write it in LaTeX. A figure's description is a person's to write too.
@@ -278,7 +279,7 @@ def drop_capitals(c, known, px):
         rest = re.match("[a-z]*", ''.join(row['letters'][k]['text'] or '' for k in row['words'][0]).lower())[0]
         one, two = text.lower() + rest in known, rest in known
         sign = row['letters'][row['words'][0][0]]['text'] or '' if not rest else ''  # A “good” day, but I’ve and U.S.
-        one = one if rest else sign in ('’', "'", '.')
+        one = one if rest else sign not in ('‘', '“', '(', '[', '$', '£', '€') and not sign.isdigit()  # I, and A-level join
         if text in ('A', 'I', 'O') and not one:
             row['words'].insert(0, [0])
         else:
@@ -304,8 +305,9 @@ def starts_paragraph(prev, row, begin, sides, straight, pitch, px):
     short = straight and prev['edge'] - prev['x1'] > row['need'] + px(18)
     if begin.get('hang') is not None and abs(indent - begin['hang']) <= px(8):
         return short  # the second line of a list item starts below the first one's text
-    if indent > px(150) and abs(row['x1'] - right) <= px(8) and not row['opens']:
-        return False  # the last line of a motto that is set to the right
+    at_right = before > px(150) and abs(prev['x1'] - sides[prev['side']][1]) <= px(8)
+    if indent > px(150) and abs(row['x1'] - right) <= px(8) and (at_right or not row['opens']):
+        return False  # a line of a motto that is set to the right
     # the last line of a quotation can stand alone in the next column, where it looks like the first line of a paragraph
     wide = max((r['x1'] - old_left for r in prev.get('block', ()) if r is not row), default=0)
     goes_on = prev is not begin and before >= px(18) and abs(indent - before) <= px(8) and row['x1'] - left <= wide + px(8)
@@ -448,7 +450,7 @@ def write_row(row, part, doubt):
                 continue
             if other:
                 pass
-            elif t.get('fewer') or any(c.isnumeric() for c in text) or '-' in text or len(text) == 1 and text.isalpha() \
+            elif t.get('fewer') or t.get('clash') or any(c.isnumeric() for c in text) or '-' in text or len(text) == 1 and text.isalpha() \
                     and any(c.isdigit() for c in whole):  # 5σ is read as 5o
                 doubt(row, f'{whole!r} holds a rare shape, which may be a fraction, a dash or a symbol that Vision misread')
                 rare.update(word)
@@ -464,7 +466,9 @@ def write_row(row, part, doubt):
         if t.get('like'):
             doubt(row, f'the {text!r} at {t["box"][0]} across has not the shape of that letter inside words, so it may be a Greek one')
         if t.get('uneven') and k not in rare:
-            doubt(row, f'{text!r} holds letters that are set high or low, and is written on one line')
+            word = next(w for w in row['words'] if k in w)
+            word = ''.join(row['letters'][i]['text'] or '' for i in word)
+            doubt(row, f'{word!r} holds letters that are set high or low, and is written on one line')
         if t.get('long'):
             doubt(row, 'a dash longer than an em dash, or a blank to fill in, is written as —')
         if t.get('tight'):
@@ -483,8 +487,11 @@ def write_row(row, part, doubt):
 
 def unlike(row, part):
     """Return (place, what to check) where the shapes give more letters than each reading has, or fewer."""
-    shown = [(c.lower(), k) for k in part for c in row['letters'][k].get('raw') or '' if c.isalnum()] if part else []
-    if len(part) < len(row['letters']) or any(t.get('drop') or t.get('note') or t.get('line') for t in row['letters']):
+    if any(t.get('drop') for t in row['letters']):
+        return []  # the readings hold a large first letter on one line or on none
+    shown = [(c.lower(), k) for w in row['words'] for k in w if not row['letters'][k].get('note') and not row['letters'][k].get('line')
+             for c in row['letters'][k].get('raw') or '' if c.isalnum()]  # a note number was painted out before Vision read
+    if not shown:
         return []
     text, spots = ''.join(c for c, _ in shown), None
     for read in row['reads']:
@@ -494,6 +501,8 @@ def unlike(row, part):
     out = []
     for a, _ in sorted(spots or ()):
         k = shown[min(a, len(shown) - 1)][1]
+        if k not in part:
+            continue
         word = ''.join(row['letters'][i].get('raw') or '' for i in next(w for w in row['words'] if k in w))
         out.append((k, f'no reading has as many letters as the shapes give at {word!r}'))
     return out
@@ -780,7 +789,7 @@ def settle(found, checks):
     """Apply fixes.json, and print the lines that its entries answer. Return the lines that are left. checks holds one entry,
     (column, row, reason) or (column, row, reason, place), for each doubt, and two alike become one line that says how many."""
     checks = Counter(c[:3] for c in set(checks))
-    fixes, answered = [], set()
+    fixes, answered = [], Counter()
     if os.path.exists('fixes.json'):
         fixes = json.load(open('fixes.json', encoding='utf-8'))
     for fix in fixes:
@@ -792,11 +801,13 @@ def settle(found, checks):
         p, k = places[0]
         p['paras'][k:k + 1] = p['paras'][k].replace(old, new).split('\n\n')
         answered.update([lines] if isinstance(lines, str) else lines)
-    lines = [line(*c, n) for c, n in sorted(checks.items())]
+    lines = {line(*c, n): n for c, n in sorted(checks.items())}
     for text in sorted(answered):
+        if answered[text] < lines.get(text, 0):
+            continue  # a line of two places needs a fix for each
         print(text.replace('CHECK', 'settled', 1) if text in lines else line('fixes', 0, f'no line of this run reads {text!r}'))
-    return [text for text in lines if text not in answered] + [line('fixes', 0, f'no line of this run reads {text!r}')
-                                                               for text in sorted(answered - set(lines))]
+    return [text for text, n in lines.items() if answered[text] < n] + [line('fixes', 0, f'no line of this run reads {text!r}')
+                                                               for text in sorted(set(answered) - set(lines))]
 
 
 if __name__ == '__main__':

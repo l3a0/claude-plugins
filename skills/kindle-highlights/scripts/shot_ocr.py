@@ -20,7 +20,7 @@ a note. Each note number inside a highlight is read by itself, five times in a r
 number from the text, so the script stops where the highlight itself is blue.
 
 A column is read once. It is read again when its capture, its box in shots.json or this script's readings change. A run that
-is interrupted goes on where it stopped. It stops where a capture is newer than strips.json, because the new one can hold a
+is interrupted goes on where it stopped. It stops where a capture is newer than strips.json, or was put in its folder later, because the new one can hold a
 highlight that the cut did not see. It prints a CHECK line and exits 1 when Vision fails on a column four times.
 """
 import argparse
@@ -146,8 +146,9 @@ def strips(cfg):
         if s['name'][-1] not in cfg['columns'] or not os.path.exists(s['screen']):
             sys.exit(f"strips.json does not fit shots.json at {s['name']}: run shot_strips.py cut again")
     for _, path in screens(cfg):  # one captured again can hold a highlight that the cut did not see
-        if os.path.getmtime(path) > os.path.getmtime('strips.json'):
-            sys.exit(f'{path} was captured after the cut: run shot_strips.py cut again')
+        # a capture that was copied or moved here keeps its old time, and then the time of the move tells
+        if max(os.stat(path).st_mtime, os.stat(path).st_ctime) > os.path.getmtime('strips.json'):
+            sys.exit(f'{path} was captured or put there after the cut: run shot_strips.py cut again')
     return table
 
 

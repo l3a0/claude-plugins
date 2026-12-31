@@ -9,6 +9,8 @@ Pillow. It skips where they are missing, and fails instead when REQUIRE_IMAGING=
 
 Prints one line per check and exits non-zero when any fails.
 """
+import contextlib
+import io
 import json
 import os
 import pathlib
@@ -149,7 +151,7 @@ class Book:
                 spot[:] = spot * (1 - raised) + np.array(BLUE) * raised
                 stop += raised.shape[1]
             if o.get('small') and seen:
-                seen[-1] = [seen[-1][0] + text, *seen[-1][1:3], start + ink.shape[1], seen[-1][4]]  # Vision reads x2 as one word
+                seen[-1] = [seen[-1][0] + o.get('seen', text), *seen[-1][1:3], start + ink.shape[1], seen[-1][4]]  # Vision reads x2 as one word
             elif o.get('seen', text):
                 seen.append([o.get('seen', text), start, y - 26, start + ink.shape[1], y + 8])
             end = stop + 4 if on else None
@@ -461,6 +463,14 @@ def test_parts(d):
     left = p.settle(found, checks)
     check('a fix settles the line it copies, and no other of its row', found[0]['paras'] == ['a hat by the mill']
           and left == [other, twice], (found, left))
+    put(d / 'fixes.json', [{'at': '0001L', 'from': 'mill', 'to': 'mill', 'check': twice}])
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        left = p.settle(found, checks)
+    check('a line of two places is not settled by one fix', left == [other, first, twice] and not said.getvalue(), (left, said.getvalue()))
+    put(d / 'fixes.json', [{'at': '0001L', 'from': 'mill', 'to': 'mill', 'check': twice}] * 2)
+    left = p.settle(found, checks)
+    check('and is by two', left == [other, first], left)
     put(d / 'fixes.json', [{'at': '0001L', 'from': 'mill', 'to': 'mill', 'check': [other, 'CHECK 0001L at 30 down: a symbol']}])
     left = p.settle(found, checks)
     check('a fix that copies a line which does not come up is a CHECK', first in left and twice in left and other not in left
@@ -514,8 +524,11 @@ def test_signs(d):
     low, high = {'small': 0.65, 'low': 6}, {'small': 0.65, 'low': -11}
     b.paragraph([*words('A square is'), 'x', ('2', high), 'and', 'n', ('2', high), 'or', 'a', ('2', high), 'while', 'R', ('F', low), 'and', 'K',
                  ('F', low), 'and', 'V', ('F', low), 'are rates.'], lit=False)
-    b.paragraph([(w, {'style': s}) for _ in range(4) for w, s in (('Ecole', 'a'), ('cedar', 'c'), ('Zoe', 'a'))], lit=False)
-    b.paragraph([('counting', {'style': 'n'}), 'or'] * 4 + [('idle', {'style': 'h'}), 'or', ('gar', {'style': 'a'}), 'or'] * 2, lit=False)
+    b.paragraph([(w, {'style': s}) for _ in range(4) for w, s in (('Ecole', 'a'), ('cedar', 'c'), ('Zoe', 'a'), ('nets', 'c'), ('yard', 'a'))], lit=False)
+    b.paragraph(words('The mill; the pond; the boat; the bell; the well; the sack.') + ['x', ('i', {**low, 'seen': ';'})] * 3, lit=False)
+    b.paragraph([('counting', {'style': 'n'}), 'or'] * 4, lit=False)
+    for w, s in ('idle', 'h'), ('gar', 'a'):  # often enough that the vote names the shape, so that its measure alone tells
+        b.paragraph([q for _ in range(5) for q in ((w, {'style': s}), 'and', 'the')], lit=False)
     b.paragraph([w for _ in range(4) for w in (('MILL', {'style': 'u'}), 'and', ('RAN', {'style': 'u'}), 'or')], lit=False)
     case('dots', *[(w, {'dots': True}) for w in words('The boat drifts past the quiet valley.')])
     case('dashes', *words('It took 3–5 days at −4 and a well-known fox.'))
@@ -527,6 +540,11 @@ def test_signs(d):
     case('accent', *words('He left the'), ('Ecole', {'style': 'a'}), *words('at dusk.'))
     case('only', *words('He left with'), ('Zoe', {'style': 'a'}), *words('at dusk.'))
     case('below', *words('He left the'), ('cedar', {'style': 'c'}), *words('at dusk.'))
+    case('dot below', *words('He mends the'), ('nets', {'style': 'c'}), *words('at dusk.'))
+    case('dot above', *words('He left the'), ('yard', {'style': 'a'}), *words('at dusk.'))
+    case('flat', *words('Take the max'), ('F', low), *words('at dusk.'))
+    case('low i', *words('Take each'), 'x', ('i', {**low, 'seen': ';'}), *words('at dusk.'))
+    case('title', *words('He read'), '0:', *[(w, {'style': 'i'}) for w in words('The grey heron')])
     case('touch', *words('He left the'), ('pond', {'style': 't'}), *words('at dusk.'))
     case('own', *words('He left the'), ('mill', {'seen': 'mi1l'}), *words('at dusk.'))
     case('bracket', *words('He left the'), ('[mill]', {'seen': 'Imill]'}), *words('at dusk.'))
@@ -539,6 +557,7 @@ def test_signs(d):
     case('soft g', *words('He left the'), ('gar', {'style': 'a'}), *words('at dusk.'))
     case('root', *words('He left the'), ('vat', {'style': 'ah'}), *words('at dawn.'))
     case('bold I', *words('Then I saw it, and I was glad. If it rains I wait.'))
+    b.turn()
     b.paragraph(words('The miller counts his sacks.'))
     b.paragraph([('9', {'lost': True, 'style': 'b'})])
     x, y = LEFT[b.at[1]], b.at[2]
@@ -558,7 +577,7 @@ def test_signs(d):
             'long': 'He asked Mr. B— about the boat.', 'dotted': 'Call the os.Path once.', 'link': 'It is listed on page 57 and there.',
             'accent': 'He left the Ecole at dusk.', 'only': 'He left with Zoe at dusk.',
             'beta': 'It has a high β at dusk.', 'face': 'He typed counting at dusk.', 'product': 'The sum of w<sub>i</sub>r is known.',
-            'below': 'He left the cedar at dusk.', 'touch': 'He left the pond at dusk.',
+            'below': 'He left the cedar at dusk.', 'title': 'He read 0: *The grey heron*', 'touch': 'He left the pond at dusk.',
             'own': 'He left the mill at dusk.', 'bracket': 'He left the [mill] at dusk.', 'small v': 'He wrote to Move about it.',
             'number': '6. **Know the rule**',
             'bold I': 'Then I saw it, and I was glad. If it rains I wait.'}
@@ -572,6 +591,10 @@ def test_signs(d):
     check('a letter with a mark below it is a CHECK', checked(out, "the c in 'cedar'"), out)
     check('a word in another upright typeface is a CHECK', checked(out, 'set in another typeface'), out)
     check('a letter with a tail that it lacks is a CHECK', checked(out, "the i in 'idle'"), out)
+    check('and so is one that is no vowel', checked(out, "the n in 'nets'"), out)
+    check('and a y with a mark above it', checked(out, "the y in 'yard'"), out)
+    check('one low letter behind a word is a CHECK', checked(out, "'maxF' holds letters that are set high or low"), out)
+    check('a low i that is read as a semicolon is a CHECK', checked(out, "'x;' holds letters that are set high or low"), out)
     check('a letter with a tail and a mark above it is a CHECK', checked(out, "the g in 'gar'"), out)
     check('a sign that reaches above and below the line is a CHECK', checked(out, "the v in 'vat'"), out)
     check('a large first letter that no reading names is a CHECK', checked(out, 'no reading names the large first letter'), out)
@@ -668,10 +691,15 @@ def test_checks(d):
     letter('a word with fewer letters than shapes is a CHECK', ("'mill' holds a rare shape",), sure=False, fewer=True)
     letter('a letter beside a digit is a CHECK where its shape is rare', ("'5o' holds a rare shape",), text='5o', sure=False)
     letter('a letter of a Latin alphabet that English lacks is a CHECK', ("'ơ' is a character of another alphabet",), text='5ơ')
-    for reads, some in (('mill', 'mll', 'mll'), False), (('mll', 'mll', 'mll'), True), (
+    for reads, some in (('mill', 'mll', 'mll'), False), (('mll', 'mll', 'mll'), True), (('milxl', 'milxl', 'milxl'), True), (
             ('mall', 'mull', 'moll'), False):
         p.write_row({**row('a mill'), 'reads': ['a ' + q for q in reads]}, list(range(5)), doubt)
         check(f'the readings {reads} of the shapes mill', *said(*["no reading has as many letters as the shapes give at 'mill'"] * some))
+    for read, part, some in ('mll', range(1, 6), True), ('mll', [0], False), ('mill', range(6), False):
+        r = {**row('a mill7'), 'reads': ['a ' + read] * 3}
+        r['letters'][5]['note'] = True  # it was painted out before Vision read the line
+        p.write_row(r, list(part), doubt)
+        check(f'{read} beside a note number, with letters {part} lit', *said(*["give at 'mill7'"] * some))
     letter('a word in another typeface is a CHECK', ('another typeface',), other=True)
     letter('a quote that may turn either way is a CHECK', ('may open or close',), side=True)
     r = row('mill stone')
@@ -712,6 +740,12 @@ def test_checks(d):
         q['x1'] = 1000
     found = flow(a, b, c)
     check('a deep indent before a line at the margin starts a paragraph', len(found) == 1 and len(found[0]['paras']) == 2, found)
+    notes.clear()
+    motto = [row(text, x=x, base=100 + 48 * k, opens=True) for k, (text, x) in enumerate((('Nobody', 900), ('counts them', 700), ('but the miller', 500)))]
+    for q in motto:
+        q['x1'] = 1000
+    found = flow(*motto)
+    check('a motto set to the right is one paragraph, though its lines start farther left one by one', [len(q['paras']) for q in found] == [1], found)
     notes.clear()
     a = row('It ends here.')
     a['x1'] = 1000
@@ -766,7 +800,11 @@ def test_checks(d):
         r: [{'words': [[c, 101, 61, 139, 149]]}] for r, c in (('r2', 'G'), ('r3', 'C'))}}
     got = p.drop_capitals(large, {'heron'}, px)
     check('a large first letter on which the readings differ is a CHECK', len(got) == 1 and 'differ on the large first letter' in got[0][1], got)
-    for line, want in ('“good” day', [0]), ('2019 study', [0]), ('’ve seen', [0, 1, 2, 3]):
+    large = {'large': [(100, 60, 40, 90)], 'rows': [row('he heron', x=150, base=90)], 'readings': {
+        'r2': [{'words': [['G', 101, 61, 139, 149]]}], 'r3': [{'words': []}], 'fast': [{'words': []}]}}
+    got = p.drop_capitals(large, {'heron'}, px)
+    check('and so is one that a single reading names', len(got) == 1 and 'differ on the large first letter' in got[0][1], got)
+    for line, want in ('“good” day', [0]), ('2019 study', [0]), ('’ve seen', [0, 1, 2, 3]), (', too', [0, 1]), ('-95 runs', [0, 1, 2, 3]), ('$5 note', [0]):
         large = {'large': [(100, 60, 40, 90)], 'rows': [row(line, x=150, base=90)], 'readings': {
             r: [{'words': [['I', 101, 61, 139, 149]]}] for r in ('r2', 'r3')}}
         p.drop_capitals(large, {'i', 'day'}, px)
@@ -804,8 +842,8 @@ def test_checks(d):
         rows += [{'base': 100, 'shapes': [(0, 80, wide, 20), (80, 80, 20, 20)], 'reads': ['the'] * 3, 'seen': [[]] * 3, 'lit': [],
                   'drawings': [bar, shapes['e']]} for _ in range(4)]
         return [q['text'] for q in g.learn([{'rows': rows}], px)][-1]
-    got = [touching(38), touching(20)]
-    check('a shape is two letters that touch only where it is as wide as two', got == ['th', None], got)
+    got = [touching(38), touching(32), touching(20)]  # the ff and the fi of a real face are 0.87 and 0.83 of the two
+    check('a shape is two letters that touch only where it is as wide as two', got == ['th', 'th', None], got)
 
     r = row('of the mill')
     r.update(gaps=[False] * 8, seen=[[('mill', r['letters'][5]['box'][0], r['letters'][8]['box'][0] + 10)]] * 3)
@@ -826,7 +864,40 @@ def test_checks(d):
     for t in r['letters'][3:]:
         t['sure'] = True  # leaves the uneven letters as the only doubt
     p.write_row(r, list(range(8)), doubt)
-    check('letters set low in a borrowed word are a CHECK', *said("'Gmax' holds letters that are set high or low"))
+    check('letters set low in a borrowed word are a CHECK', *said("'Gmax,' holds letters that are set high or low"))
+
+    r = row('the Gmax')
+    r.update(gaps=[False] * 6, seen=[[('Gmax', r['letters'][3]['box'][0], r['letters'][6]['box'][0] + 10)]] * 3)
+    for t in r['letters'][3:]:
+        t.update(text=None, sure=False)
+    for t in r['letters'][4:]:
+        t['box'] = (t['box'][0], 70, 10, 14)
+    g.borrow(r, px)
+    check('and so are letters set high', r['letters'][3]['uneven'], r['letters'][3])
+    r = row('mill mill')
+    r['reads'], places = ['mil mil'] * 3, []
+    p.write_row(r, list(range(8)), lambda row, why, place=0: places.append(place))
+    check('two doubts alike in one row have places of their own', len(set(places)) == 2, places)
+    r['reads'], places[:] = ['mill mill'] * 3, []
+    for k in 1, 5:
+        r['letters'][k].update(sure=False, fewer=True)
+    p.write_row(r, list(range(8)), lambda row, why, place=0: places.append(place))
+    check('and so have two rare letters in two words', len(set(places)) == 2, places)
+
+    def borrowed(shapes, *reads):
+        r = row(shapes)
+        for t in r['letters']:
+            t.update(text=None if t['text'] == '?' else t['text'], sure=t['text'] != '?')
+        r.update(gaps=[False] * (len(shapes) - 1), reads=list(reads), seen=[[(q, 100, 100 + 12 * len(shapes))] for q in reads])
+        g.borrow(r, px)
+        for t in r['letters']:
+            t['raw'] = t['text']
+        notes.clear()
+        p.write_row(r, list(range(len(shapes))), doubt)
+        return [n for n in notes if 'rare shape' in n]
+    got = borrowed('hea?t', 'heart', 'heart', 'heart'), borrowed('hea?t', 'bcart', 'bcart', 'heart'), borrowed('c?t,', 'cat.', 'cat.', 'cat,')
+    check('a borrowed word that a named shape contradicts is a CHECK', not got[0] and got[1] and got[2], got)
+    notes.clear()
 
     def word(ink, tall, away, lean, long=4):
         slope = np.array([0.8] * 6 + [0.8 + lean] * 2 + [0.8] * 3)
@@ -856,14 +927,33 @@ def test_checks(d):
     shape = np.zeros((40, 32), np.float32)
     shape[12:30, 8:24] = 255
     near = shape.copy()
-    near[12:14, 8:10] = 0
+    near[12:17, 8:13] = 0  # 0.09 away from it, where 0.12 is the limit
+    past = shape.copy()
+    past[12:19, 8:15] = 0  # and 0.18
     other = shape * (np.add.outer(np.arange(40), np.arange(32)) % 8 < 4)
-    groups = [{'text': 'a', 'mean': m.ravel(), 'box': (16, 17, 16)} for m in (shape, near, other)]
-    greek = {'rows': [row(text) for text in ('an at as', 'a a a', 'ß 2ß aß')]}
+    groups = [{'text': 'a', 'mean': m.ravel(), 'box': (16, 17, 16)} for m in (shape, near, other, past)]
+    groups.append({'text': 'u', 'mean': shape.ravel(), 'box': (16, 24, 23)})
+    greek = {'rows': [row(text) for text in ('an at as', 'a a a', 'ß 2ß aß', 'un us up', 'u', 'ßi', 'At As Am', 'A')]}
+    greek['rows'][4]['letters'][0]['group'] = greek['rows'][7]['letters'][0]['group'] = 4
+    greek['rows'][5]['letters'][1]['level'] = -1
     for t, k in zip(greek['rows'][1]['letters'], (0, 1, 2)):
         t['group'] = k
     g.symbols([greek], groups, px)
     got = [t.get('like') for t in greek['rows'][1]['letters']], ''.join(t['text'] for t in greek['rows'][2]['letters'])
+    check('a lone u that is taller than every u inside words may be a μ', greek['rows'][4]['letters'][0]['like'], greek['rows'][4])
+    check('a lone A may be a Δ', greek['rows'][7]['letters'][0]['like'], greek['rows'][7])
+    check('an ß with a low letter behind it is a β', greek['rows'][5]['letters'][0]['text'] == 'β', greek['rows'][5])
+    for c in 'aABdeEiIkKlnoOprtTuUvwxXyYZ6':
+        some = {'rows': [row(text) for text in ((c + 'n ') * 3, c, c + 'n', (c + 'n ') * 2)]}
+        some['rows'][1]['letters'][0]['group'] = 3
+        for q in some['rows'][3]['letters'][::2]:
+            q['group'] = 3  # two uses inside words can be misreadings
+        g.symbols([some], groups, px)
+        check(f'a lone {c} that is a little too far from the {c} inside words may be a Greek letter', some['rows'][1]['letters'][0]['like'], some)
+    some = {'rows': [row('96 16 61 26'), row('6')]}
+    some['rows'][1]['letters'][0]['group'] = 2
+    g.symbols([some], groups, px)
+    check('a lone 6 is held against the 6 of the numbers', some['rows'][1]['letters'][0]['like'], some['rows'][1])
     check('a lone a of another shape may be an α, and a lone ß is a β', got == ([False, False, True], 'β2βaß'), got)
     check('text of three quarters to four thirds of the size is read', [p.fits(v, 1.0) for v in (0.74, 0.76, 1.34, 1.36)] == [
         False, True, True, False])
@@ -892,6 +982,14 @@ def test_checks(d):
     page[52:55, 36:262] = link
     grey = o.cleaned(page, cfg)[0]
     dark = [np.nonzero(grey[y] < 160)[0] for y in range(49, 62)]
+    page = np.zeros((90, 300, 3), np.uint8) + np.array(GOLD, np.uint8)
+    for x in range(40, 260, 12):
+        page[20:48, x:x + 6] = link
+    page[48:53, 100:104] = page[53:62, 160:164] = link  # a tail that ends in the line, and one far from it that begins below
+    page[52:55, 36:262] = link
+    page[51, 36:262] = (130, 104, 45)  # the line's soft edge
+    grey = o.cleaned(page, cfg)[0]
+    check("a tail that ends in a link's line stays under its letter", (grey[49:55, 105:159] > 200).all(), np.argwhere(grey[49:55, 105:159] <= 200))
     check("a link's line goes, and a tail that crosses it stays whole", all(0 < len(q) <= 9 and abs(q.mean() - 144.5 + y) < 3
                                                                        for y, q in zip(range(49, 62), dark)), dark)
     blue = np.zeros((30, 40, 3), np.uint8)
@@ -930,8 +1028,16 @@ def test_reruns(d):
     b.save(d)
     r = run(d, 'shot_passages.py')
     check('a capture made after the cut is refused, because it can hold another highlight', r.returncode != 0
-          and 'p001.png was captured after the cut' in r.out, r.out)
+          and 'p001.png was captured or put there after the cut' in r.out, r.out)
+    cut = (d / 'strips.json').stat().st_mtime
+    os.utime(d / 'pages/p001.png', (cut - 60, cut - 60))
+    r = run(d, 'shot_passages.py')
+    check('and so is an older capture that was put there after the cut', r.returncode != 0 and 'put there after the cut' in r.out, r.out)
     os.utime(d / 'strips.json')
+    shutil.copy(d / 'pages/p001.png', d / 'pages/p009.png')
+    r = run(d, 'shot_passages.py')
+    check('and one of a page that has no strip', r.returncode != 0 and 'p009.png was captured or put there' in r.out, r.out)
+    os.remove(d / 'pages/p009.png')
     r = run(d, 'shot_passages.py')
     check('readings of another capture are refused', r.returncode != 0 and '1 columns were read from another capture' in r.out
           and 'the first 0001L' in r.out, r.out)
@@ -972,7 +1078,7 @@ def test_reruns(d):
     b.pages[0][680:720, LEFT['L']:LEFT['L'] + 600] = GOLD  # colour without a line
     low = 230 + PITCH * (sum(name == '0001L' for name, _ in b.lines) - 1)  # the last line of the column
     b.pages[0][low + 10:low + 50, LEFT['L']:LEFT['L'] + 400] = GOLD
-    b.pages[0][low + 21:low + 29, LEFT['L'] + 300:LEFT['L'] + 306] = TEXT  # a small mark between that line and the next
+    b.pages[0][low + 23:low + 27, LEFT['L'] + 300:LEFT['L'] + 304] = TEXT  # a mark as small as a full stop between that line and the next
     b.pages[0][780:900, LEFT['L']:LEFT['L'] + 900] = GOLD
     b.pages[0][800:880, LEFT['L'] + 100:LEFT['L'] + 600] = TEXT  # a frame, which is too wide for a letter
     b.pages[0][804:876, LEFT['L'] + 104:LEFT['L'] + 596] = GOLD

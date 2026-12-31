@@ -429,16 +429,20 @@ def borrow(row, px):
         if len(pieces) != len(parts):
             pieces, count = [''.join(pieces)] + [''] * (len(parts) - 1), 0
         for part, piece in zip(parts, pieces):
+            first, names = letters[part[0]], [letters[i]['text'] for i in part]
+            # where each character has its shape, the shapes that have a name bear the reading out or not
+            first['clash'] = len(piece) == len(part) and any(
+                n and len(n) == 1 and re.sub('[Il1]', 'I', n) != re.sub('[Il1]', 'I', c) for n, c in zip(names, plain(piece)))
             for i in part:
                 letters[i].update(text='', sure=False)
-            while len(part) > 1 and len(piece) > 1 and piece[-1] in '.,:;!?':  # the mark behind a word keeps its own shape
+            while len(part) > 1 and len(piece) > 1 and piece[-1] in '.,:;!?':  # the mark behind a word stands apart from it
                 letters[part[-1]].update(text=piece[-1], sure=True)
                 row['gaps'][part.pop() - 1] = False
                 piece = piece[:-1]
             uneven = [i for i in part if px(10) <= letters[i]['box'][3] <= px(19) and letters[i]['box'][2] > px(8) and not
                       -px(3) <= row['base'] - letters[i]['box'][1] - letters[i]['box'][3] < px(6)]
-            letters[part[0]]['uneven'] = bool(uneven)
-            letters[part[0]].update(text=piece, words=count, fewer=len(piece.replace(' ', '')) < len(part))
+            first['uneven'] = bool(uneven)
+            first.update(text=piece, words=count, fewer=len(piece.replace(' ', '')) < len(part))
         done = max(inside, default=k)
         for i in (inside[0] - 1, done) if inside else ():
             if 0 <= i < len(row['gaps']):
@@ -527,6 +531,9 @@ def looks(cols, groups, px):
                 style = look([t for w in line[i:j] for t in w], groups, base, '')
                 for w in line[i:j]:
                     mine = look(w, groups, base, style) if len(w) > 3 else style
+                    if ''.join(t['text'] or '' for t in w).isdigit() and np.mean(
+                            [m[6:8].mean() - m[0] for m in (groups[t['group']]['lean'] for t in w)]) <= 0.04:
+                        mine = mine.replace('i', '')  # an upright number can stand before an italic title
                     for t in w:
                         t['style'] = mine
                         t['other'] = not mine and len(w) > 3 and strange(w, groups, base)
@@ -535,6 +542,7 @@ def looks(cols, groups, px):
     for alike in 'ABDEFHIKLMNPRTUVWXYZ', 'CGOS', 'aceomnrsuvwxz':
         tall = [base[c]['box'][1] for c in alike if c in base]
         level.update({c: np.median(tall) for c in alike if len(tall) > 2})
+    signs_ = {c: max((g['count'], g['box'][1]) for g in groups if g['text'] == c)[1] for c in ',;' if any(g['text'] == c for g in groups)}
     beside = defaultdict(Counter)  # a bold ? has a shape of its own, and stands behind bold letters
     for c in cols:
         for row in c['rows']:
@@ -566,7 +574,7 @@ def looks(cols, groups, px):
                     elif t['text'] in 'aceghimnorsuvwxyz' and abs(foot - own_foot) < px(3) \
                             and px(4) <= box[1] - like['box'][1] <= px(28 if usual else 14):
                         t['accent'] = True
-                    elif usual and t['text'] in 'aceiostACEIOST' and px(4) <= own_foot - foot <= px(14) \
+                    elif usual and t['text'] in 'acdehiklnorstuzACDEHIKLNORSTUZ' and px(4) <= own_foot - foot <= px(14) \
                             and abs(box[1] - like['box'][1] - own_foot + foot) < px(3):  # ç, ą or ş, or a J read as I
                         t['accent'] = True
                     elif t['text'] == 'i' and not t['sure'] and box[0] >= like['box'][0] + px(2):  # ï read as i
@@ -574,6 +582,10 @@ def looks(cols, groups, px):
             for t in row['letters']:  # a √ is read as a v, and stands taller than one in a line of the usual size
                 t['odd'] = not t['sure'] and t['text'] in base and t['text'].isalpha() and len(t['text']) == 1 \
                     and abs(np.median(size) - 1) < 0.1 and t['box'][3] > 1.2 * base[t['text']]['box'][1]
+            for t in row['letters']:  # Vision reads a low i as a ; and a low t or l as a comma
+                if t['group'] is not None and t['text'] in signs_ and size and abs(np.median(size) - 1) < 0.1 \
+                        and not 0.75 < t['box'][3] / signs_[t['text']] < 1.33:
+                    t['uneven'] = True
             for word in row['words']:  # one letter is set high or low behind a sign, a digit or a single letter, not in a word
                 part = [row['letters'][k] for k in word]
                 for k, t in enumerate(part):
@@ -581,6 +593,7 @@ def looks(cols, groups, px):
                                                                        and part[k + 1].get('level')):
                         if k > 1 and part[k - 1]['text'].isalpha() and part[k - 2]['text'].isalpha() or k == 0:
                             del t['level']
+                            t['uneven'] = True
 
 
 def symbols(cols, groups, px):
@@ -592,14 +605,16 @@ def symbols(cols, groups, px):
         for row in c['rows']:
             for word in row['words']:
                 part = [row['letters'][k] for k in word]
-                if any('ß' in (t['text'] or '') for t in part) and not re.search('[^\\W\\dß]', ''.join(t['text'] or '' for t in part)):
+                if any('ß' in (t['text'] or '') for t in part) and not re.search('[^\\W\\dß]', ''.join(
+                        t['text'] or '' for t in part if not t.get('level'))):
                     for t in part:  # no word is an ß alone, so it is the letter beta
                         t['text'] = (t['text'] or '').replace('ß', 'β')
                 for k, t in enumerate(part):
                     if t['group'] is None or len(t['text'] or '') != 1 or t.get('level'):
                         continue
-                    beside = [q for q in part[max(0, k - 1):k] + part[k + 1:k + 2] if (q['text'] or '').isalpha()]
-                    if not beside and t['text'] in 'aBdeEknoprtuvwxy6':
+                    beside = [q for q in part[max(0, k - 1):k] + part[k + 1:k + 2]
+                              if (q['text'] or '').isalpha() or t['text'].isdigit() and (q['text'] or '').isdigit()]  # as in 16
+                    if not beside and t['text'] in 'aABdeEiIkKlnoOprtTuUvwxXyYZ6':
                         alone.append(t)
                     elif beside or t['text'].isdigit():
                         inside[t['text']][t['group']] += 1
@@ -609,7 +624,9 @@ def symbols(cols, groups, px):
         if (k, text) not in known:
             tall = groups[k]['box'][1]
             own = [j for j, n in inside[text].items() if n > 2 and abs(groups[j]['box'][1] / tall - 1) < 0.13]
-            known[k, text] = k in own or not own or min(far(groups[k]['mean'], groups[j]['mean'], px) for j in own) < 0.12
+            # where the book has the letter at another height alone, as a u beside a μ, the lone one is none of them
+            known[k, text] = k in own or max(inside[text].values(), default=0) < 3 or bool(own) and min(
+                far(groups[k]['mean'], groups[j]['mean'], px) for j in own) < 0.12
         t['like'] = not known[k, text]
 
 

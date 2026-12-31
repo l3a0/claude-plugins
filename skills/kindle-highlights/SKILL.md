@@ -862,8 +862,8 @@ It prints a `CHECK` line for each thing the captures cannot settle, with the col
 | --- | --- |
 | A symbol, a fraction or an accent that the book uses once or twice | Writes what Vision read, which is often wrong, under a `CHECK`. A small `⅖` came out as `s`, and `naïve` as `naive` |
 | A Greek letter that stands alone, such as `α` | Writes the Latin letter that Vision read, such as `a`, under a `CHECK`, because its shape is not the one that letter has inside words |
-| Letters set low or high in a word that the shapes could not read, such as `G` with a small `max` behind it | Writes them on one line under a `CHECK` |
-| A word in which the shapes give a letter more or fewer than every reading has | Keeps what the shapes give, under a `CHECK` |
+| Letters set low or high in a word that the shapes could not read, such as `G` with a small `max` behind it, or a single one behind a longer word, such as `log` with a small `x` | Writes them on one line under a `CHECK`. A small `i` can come out as `;` and a small `t` as a comma |
+| A word in which the shapes give a letter more or fewer than every reading has | Keeps what the shapes give, under a `CHECK`, except on the lines beside a chapter's large first letter |
 | An equation, or a letter in the middle of a line that stands for a number | Writes an equation of its own line as plain text under a `CHECK`. Write it as `$$x + 1$$` |
 | A figure | Copies it to `images/` and asks for a description in the place of `Figure` |
 | A hyphen at a line's end between two parts that could be one word or two | Follows the book's other uses, then the Mac's word list, and prints a `CHECK` where neither settles it |
@@ -875,14 +875,15 @@ It prints a `CHECK` line for each thing the captures cannot settle, with the col
 
 `fixes.json` changes text inside one passage. Two passages that are one, or one that is two, need an edit of `passages.json` itself, so make it after the last run of `shot_passages.py`.
 
-Six things get no `CHECK`, so look for them in the finished notes.
+Seven things get no `CHECK`, so look for them in the finished notes.
 
 1. The name under a motto, set to the right, joins the motto's paragraph. So does a line of verse behind one that nearly fills its block.
 2. Italic and bold marks can be missing or one too many. It happens to words of one to three letters inside an italic title, to words in letters the book rarely uses, and to words in a second typeface, such as the one for code, whose lines mostly get a `CHECK`. A name in small capitals is never bold, because the strokes of small capitals are as wide as bold ones.
 3. A space beside a slash, a bracket or a `+` in a line set tight can be missing or one too many.
 4. In a face without serifs, a capital `I` and a small `l` are one shape, so there the readings alone decide.
 5. Where two letters each have a small one behind them and all four stand together, as in a product of two terms, the last small one is written on the line.
-6. A Greek letter gets a `CHECK` only where it stands apart from other letters, and only for shapes that Vision takes for a Latin letter it resembles. One inside a longer formula can pass as Latin.
+6. A Greek letter gets a `CHECK` only where it stands apart from other letters, and only where Vision takes it for one Latin letter. One inside a longer formula can pass as Latin. One read as a sign or as two letters, such as `δ` as `&` or `π` as `rt`, can pass as well.
+7. A small dot or a stroke on a letter that English writes without one, as in `ṇ`, `ł` or `ġ`, can be missing.
 
 It has read five books, in one typeface apart from their headings, from screens 3024 pixels wide with two columns. It stops where a screen is less than about 2,100 pixels wide, because a hyphen is then too small to find, and where the text is much larger or smaller than `scale` in `shots.json` stands for, and names the scale to set. Compare the first passages of any other layout with the page before going on.
 
