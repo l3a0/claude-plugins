@@ -548,7 +548,7 @@ def test_signs(d):
     case('flat', *words('Take the max'), ('F', low), *words('at dusk.'))
     for c, s in ('i', ';'), ('j', ';'), ('r', ','):
         case(f'low {c}', *words(f'Take each {c}'), 'x', (c, {**low, 'small': 0.5 if c == 'r' else 0.65, 'seen': s}), *words('at dusk.'))
-    case('semicolon', *words('He saw the mill; he left.'))
+    case('semicolon', *words('He saw the mill; the sack, he left.'))
     case('title', *words('He read'), ('3:', {'style': 'n'}), *[(w, {'style': 'i'}) for w in words('The grey heron')])
     case('year', *words('He read'), *[(w, {'style': 'l' if w == '3' else 'i'}) for w in words('The grey 3 herons')])
     case('touch', *words('He left the'), ('pond', {'style': 't'}), *words('at dusk.'))
@@ -602,7 +602,7 @@ def test_signs(d):
     check('one low letter behind a word is a CHECK', checked(out, "'maxF' holds letters that are set high or low"), out)
     check('a low i or j that is read as a semicolon is a CHECK', out.count("'x;' holds letters that are set high or low") == 2, out)
     check('and a low r that is read as a comma', checked(out, "'x,' holds letters that are set high or low"), out)
-    check('and no semicolon of the text', 'mill;' not in out, out)
+    check('and no semicolon or comma of the text', 'mill;' not in out and 'sack,' not in out, out)
     check('a letter with a tail and a mark above it is a CHECK', checked(out, "the g in 'gar'"), out)
     check('a sign that reaches above and below the line is a CHECK', checked(out, "the v in 'vat'"), out)
     check('a large first letter that no reading names is a CHECK', checked(out, 'no reading names the large first letter'), out)
@@ -610,6 +610,18 @@ def test_signs(d):
     r = run(d, 'shot_passages.py', '--keep-capitals')
     text = (d / 'passages.json').read_text(encoding='utf-8')
     check('--keep-capitals keeps small capitals', 'He wrote to MILL about it.' in text and 'He wrote to MOVE about it.' in text, (text, r.out))
+
+
+def test_low_sign(d):
+    """A book without a semicolon of its own, where Vision reads a low i as one."""
+    b = Book()
+    b.turn()
+    b.paragraph(FILLER * 2)
+    b.turn()
+    b.paragraph([*FILLER * 3, 'Take', *['x', ('i', {'small': 0.65, 'low': 6, 'seen': ';'})] * 4, 'here.'])
+    found, out = through(d, b)
+    check('a low i that is read as a semicolon is a CHECK where the book has no semicolon', checked(out, "'x;' holds letters that are set high or low"),
+          (found, out))
 
 
 def test_paragraphs(d):
@@ -966,7 +978,7 @@ def test_checks(d):
     check('a lone u that is taller than every u inside words may be a μ', greek['rows'][4]['letters'][0]['like'], greek['rows'][4])
     check('a lone A may be a Δ', greek['rows'][7]['letters'][0]['like'], greek['rows'][7])
     check('an ß with a low letter behind it is a β', greek['rows'][5]['letters'][0]['text'] == 'β', greek['rows'][5])
-    for c in 'aABCdeEiIkKlnoOpQrtTuUvVwWxXyYZ6':
+    for c in 'aABCdeEiIkKlLnoOpQrtTuUvVwWxXyYZ6':
         some = {'rows': [row(text) for text in ((c + 'n ') * 3, c, c + 'n', (c + 'n ') * 2)]}
         some['rows'][1]['letters'][0]['group'] = 3
         for q in some['rows'][3]['letters'][::2]:
@@ -979,7 +991,7 @@ def test_checks(d):
     check('a 6 inside a number is no lone one', not any(t.get('like') for t in some['rows'][0]['letters']), some['rows'][0])
     check('a lone 6 is held against the 6 of the numbers', some['rows'][1]['letters'][0]['like'], some['rows'][1])
     check('a lone a of another shape may be an α, and a lone ß is a β', got == ([False, False, True], 'β2βaß'), got)
-    for c in 'QVØÇ':
+    for c in 'QVØÇęž':
         some = {'rows': [row(c)]}
         g.symbols([some], groups, px)
         check(f'a lone {c} that no word has may be a Greek letter', some['rows'][0]['letters'][0]['like'], some)
@@ -1066,7 +1078,15 @@ def test_reruns(d):
     shutil.copy(d / 'pages/p001.png', d / 'pages/p009.png')
     r = run(d, 'shot_passages.py')
     check('and one of a page that has no strip', r.returncode != 0 and late.format(9) in r.out, r.out)
-    os.remove(d / 'pages/p009.png')
+    os.rename(d / 'pages/p009.png', d / 'p009.png')
+    listed = get(d / 'captures.json')
+    put(d / 'captures.json', {**listed, 'pages/p009.png': [1, 1]})
+    r = run(d, 'shot_passages.py')
+    check('and so is a run from which a capture is gone', r.returncode != 0 and late.format(9) in r.out, r.out)
+    (d / 'captures.json').unlink()
+    r = run(d, 'shot_passages.py')
+    check('and one that no cut listed', r.returncode != 0 and 'captures are not the ones that were cut' in r.out, r.out)
+    put(d / 'captures.json', listed)
     r = run(d, 'shot_passages.py')
     check('readings of another capture are refused', r.returncode != 0 and '1 columns were read from another capture' in r.out
           and 'the first 0001L' in r.out, r.out)
@@ -1172,7 +1192,7 @@ with tempfile.TemporaryDirectory() as t:
             print('skip every check: no numpy, scipy or Pillow')
     else:
         for name, fn in (
-                ('reading', test_reading), ('layout', test_layout), ('signs', test_signs), ('paragraphs', test_paragraphs),
+                ('reading', test_reading), ('layout', test_layout), ('signs', test_signs), ('low', test_low_sign), ('paragraphs', test_paragraphs),
                 ('parts', test_parts), ('checks', test_checks), ('reruns', test_reruns), ('size', test_size), ('refusals', test_refusals)):
             (t / name).mkdir()
             fn(t / name)

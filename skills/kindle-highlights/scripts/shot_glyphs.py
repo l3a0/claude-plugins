@@ -588,8 +588,8 @@ def looks(cols, groups, px):
                 t['odd'] = not t['sure'] and t['text'] in base and t['text'].isalpha() and len(t['text']) == 1 \
                     and abs(np.median(size) - 1) < 0.1 and t['box'][3] > 1.2 * base[t['text']]['box'][1]
             for t in row['letters']:  # Vision reads a low i or j as a ; and a low t, r or l as a comma
-                if t['group'] is not None and t['text'] in signs_ and size and abs(np.median(size) - 1) < 0.1 \
-                        and far(groups[t['group']]['mean'], signs_[t['text']]['mean'], px) > 0.3:
+                if t['group'] is not None and t['text'] in (',', ';') and size and abs(np.median(size) - 1) < 0.1 and (
+                        t['text'] not in signs_ or far(groups[t['group']]['mean'], signs_[t['text']]['mean'], px) > 0.3):
                     t['uneven'] = True
             for word in row['words']:  # one letter is set high or low behind a sign, a digit or a single letter, not in a word
                 part = [row['letters'][k] for k in word]
@@ -620,7 +620,7 @@ def symbols(cols, groups, px):
                     beside = [q for q in part[max(0, k - 1):k] + part[k + 1:k + 2]
                               if (q['text'] or '').isalpha() or t['text'].isdigit() and (q['text'] or '').isdigit()]  # as in 16
                     accented = t['text'].isalpha() and 0x80 <= ord(t['text']) < 0x180  # a Φ is read as an Ø
-                    if not beside and (t['text'] in 'aABCdeEiIkKlnoOpQrtTuUvVwWxXyYZ6' or accented):
+                    if not beside and (t['text'] in 'aABCdeEiIkKlLnoOpQrtTuUvVwWxXyYZ6' or accented):
                         alone.append(t)
                     elif beside or t['text'].isdigit():
                         inside[t['text']][t['group']] += 1
