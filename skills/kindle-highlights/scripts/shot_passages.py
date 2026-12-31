@@ -279,7 +279,9 @@ def drop_capitals(c, known, px):
         rest = re.match("[a-z]*", ''.join(row['letters'][k]['text'] or '' for k in row['words'][0]).lower())[0]
         one, two = text.lower() + rest in known, rest in known
         sign = row['letters'][row['words'][0][0]]['text'] or '' if not rest else ''  # A “good” day, but I’ve and U.S.
-        one = one if rest else sign not in ('‘', '“', '(', '[', '$', '£', '€') and not sign.isdigit()  # I, and A-level join
+        if sign in ('&', '/', '–', '—', '-') and len(row['words'][0]) == 1:
+            sign = ''  # as in A & B, against A&P
+        one = one if rest else sign in tuple('’\'.,:;!?…-–—/&)]”')  # I, and A-level and A&P
         if text in ('A', 'I', 'O') and not one:
             row['words'].insert(0, [0])
         else:
@@ -428,7 +430,7 @@ def write_row(row, part, doubt):
     first, tell = {word[0] for word in row['words']}, doubt
     out, told, rare = [], False, set()
     for at, extra in unlike(row, part):
-        tell(row, extra, at)
+        tell(row, extra, next(w[0] for w in row['words'] if at in w))
     for k in part:
         t = row['letters'][k]
         doubt = partial(tell, place=next(w[0] for w in row['words'] if k in w))
@@ -463,8 +465,9 @@ def write_row(row, part, doubt):
             word = next(w for w in row['words'] if k in w)
             word = ''.join(row['letters'][i]['text'] or '' for i in word)
             doubt(row, f'the {text} in {word!r} stands taller than that letter does, so it has an accent or is a symbol such as √')
-        if t.get('like'):
-            doubt(row, f'the {text!r} at {t["box"][0]} across has not the shape of that letter inside words, so it may be a Greek one')
+        if t.get('like') and not other and (t['sure'] or k not in rare):
+            doubt(row, f'the {text!r} at {t["box"][0]} across stands alone and has not the shape of that letter in words, '
+                       'so it may be a Greek one')
         if t.get('uneven') and k not in rare:
             word = next(w for w in row['words'] if k in w)
             word = ''.join(row['letters'][i]['text'] or '' for i in word)
@@ -499,12 +502,14 @@ def unlike(row, part):
         mine = {(a, b) for op, a, b, c, d in difflib.SequenceMatcher(None, text, read, False).get_opcodes() if b - a != d - c}
         spots = mine if spots is None else {(a, b) for a, b in spots if any(a <= q and p <= b for p, q in mine)}
     out = []
-    for a, _ in sorted(spots or ()):
-        k = shown[min(a, len(shown) - 1)][1]
-        if k not in part:
+    for a, b in sorted(spots or ()):
+        near = [k for _, k in shown[max(0, a - (a == b)):max(a, b - 1) + 1] if k in part]  # a letter can go between two
+        if not near:
             continue
-        word = ''.join(row['letters'][i].get('raw') or '' for i in next(w for w in row['words'] if k in w))
-        out.append((k, f'no reading has as many letters as the shapes give at {word!r}'))
+        # a letter lost between two words can be of either, and the readings have the other one whole
+        names = {k: ''.join(row['letters'][i].get('raw') or '' for i in next(w for w in row['words'] if k in w)) for k in near}
+        k = next((k for k in near[::-1] if not any(names[k] in read.split() for read in row['reads'])), near[-1])
+        out.append((k, f'no reading has as many letters as the shapes give at {names[k]!r}'))
     return out
 
 

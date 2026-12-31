@@ -531,8 +531,9 @@ def looks(cols, groups, px):
                 style = look([t for w in line[i:j] for t in w], groups, base, '')
                 for w in line[i:j]:
                     mine = look(w, groups, base, style) if len(w) > 3 else style
-                    if ''.join(t['text'] or '' for t in w).isdigit() and np.mean(
-                            [m[6:8].mean() - m[0] for m in (groups[t['group']]['lean'] for t in w)]) <= 0.04:
+                    if all(t['text'] in base and t['text'].isdigit() for t in w) and np.mean(
+                            [m[6:8].mean() - m[0] - n[6:8].mean() + n[0] for m, n in (
+                                (groups[t['group']]['lean'], base[t['text']]['lean']) for t in w)]) <= SLOPE:
                         mine = mine.replace('i', '')  # an upright number can stand before an italic title
                     for t in w:
                         t['style'] = mine
@@ -542,7 +543,11 @@ def looks(cols, groups, px):
     for alike in 'ABDEFHIKLMNPRTUVWXYZ', 'CGOS', 'aceomnrsuvwxz':
         tall = [base[c]['box'][1] for c in alike if c in base]
         level.update({c: np.median(tall) for c in alike if len(tall) > 2})
-    signs_ = {c: max((g['count'], g['box'][1]) for g in groups if g['text'] == c)[1] for c in ',;' if any(g['text'] == c for g in groups)}
+    signs_ = {}  # the book's own comma and semicolon. The dot of a semicolon stands as high as a small x
+    for g in groups:
+        if g['text'] in (',', ';') and g['count'] > signs_.get(g['text'], {'count': 0})['count'] and (
+                g['text'] == ',' or 'x' not in base or abs(g['box'][2] - base['x']['box'][2]) <= px(3)):
+            signs_[g['text']] = g
     beside = defaultdict(Counter)  # a bold ? has a shape of its own, and stands behind bold letters
     for c in cols:
         for row in c['rows']:
@@ -582,9 +587,9 @@ def looks(cols, groups, px):
             for t in row['letters']:  # a √ is read as a v, and stands taller than one in a line of the usual size
                 t['odd'] = not t['sure'] and t['text'] in base and t['text'].isalpha() and len(t['text']) == 1 \
                     and abs(np.median(size) - 1) < 0.1 and t['box'][3] > 1.2 * base[t['text']]['box'][1]
-            for t in row['letters']:  # Vision reads a low i as a ; and a low t or l as a comma
+            for t in row['letters']:  # Vision reads a low i or j as a ; and a low t, r or l as a comma
                 if t['group'] is not None and t['text'] in signs_ and size and abs(np.median(size) - 1) < 0.1 \
-                        and not 0.75 < t['box'][3] / signs_[t['text']] < 1.33:
+                        and far(groups[t['group']]['mean'], signs_[t['text']]['mean'], px) > 0.3:
                     t['uneven'] = True
             for word in row['words']:  # one letter is set high or low behind a sign, a digit or a single letter, not in a word
                 part = [row['letters'][k] for k in word]
@@ -614,7 +619,8 @@ def symbols(cols, groups, px):
                         continue
                     beside = [q for q in part[max(0, k - 1):k] + part[k + 1:k + 2]
                               if (q['text'] or '').isalpha() or t['text'].isdigit() and (q['text'] or '').isdigit()]  # as in 16
-                    if not beside and t['text'] in 'aABdeEiIkKlnoOprtTuUvwxXyYZ6':
+                    accented = t['text'].isalpha() and 0x80 <= ord(t['text']) < 0x180  # a Φ is read as an Ø
+                    if not beside and (t['text'] in 'aABCdeEiIkKlnoOpQrtTuUvVwWxXyYZ6' or accented):
                         alone.append(t)
                     elif beside or t['text'].isdigit():
                         inside[t['text']][t['group']] += 1
@@ -624,8 +630,8 @@ def symbols(cols, groups, px):
         if (k, text) not in known:
             tall = groups[k]['box'][1]
             own = [j for j, n in inside[text].items() if n > 2 and abs(groups[j]['box'][1] / tall - 1) < 0.13]
-            # where the book has the letter at another height alone, as a u beside a μ, the lone one is none of them
-            known[k, text] = k in own or max(inside[text].values(), default=0) < 3 or bool(own) and min(
+            # where the book has the letter at another height alone, as a u beside a μ, or has none, the lone one is not known
+            known[k, text] = k in own or bool(own) and min(
                 far(groups[k]['mean'], groups[j]['mean'], px) for j in own) < 0.12
         t['like'] = not known[k, text]
 

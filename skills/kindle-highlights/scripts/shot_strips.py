@@ -5,7 +5,7 @@ Run from the RUN DIRECTORY, which holds the screenshots of the Mac Kindle app, o
 its number, such as screenshots/page-0066.jpg:
 
     python3 shot_strips.py probe [--shots 'screenshots/*.jpg'] [--force]   # measures the pages and writes shots.json
-    python3 shot_strips.py cut                                             # writes strips/, crops/ and strips.json
+    python3 shot_strips.py cut                                             # writes strips/, crops/, strips.json and captures.json
 
 It needs numpy, scipy and Pillow, and Kindle's dark page theme. In that theme the text is lighter than the highlight,
 while the ink of an equation, a code listing or a figure is darker than it, because each is an image whose white
@@ -25,7 +25,8 @@ probe writes shots.json for a person to check:
 cut writes one strip per screen and column, named for them, such as strips/0066L.png. A strip holds only the highlighted
 parts, in black on white. Each image inside it gets an id, such as 0066L2, a red label and a red box, and its own file,
 crops/0066L2.png. A small crop also gets a copy at twice its size, crops/large/0066L2.png, for reading. A screen whose
-strips repeat the screen before it is left out and named, because it means a page turn that did nothing.
+strips repeat the screen before it is left out and named, because it means a page turn that did nothing. captures.json holds
+the size and time of every screen, those without a highlight too, so that shot_ocr.py can tell a screen that came later.
 
 probe looks at about 40 screens, so cut checks every screen again. It stops where two screens differ in size. It prints a
 CHECK line and exits 1 for a light page, for a strong colour that no strip covers, such as a highlight in a second colour or
@@ -88,6 +89,11 @@ def screens(cfg):
     if not out:
         sys.exit(f"no screenshot matches {cfg['shots']}")
     return [(n, out[n]) for n in sorted(out) if n not in set(cfg.get('skip', []))]
+
+
+def stamps(cfg):
+    """Return {path: [size, time of the last change]} for the screenshots. Opening or renaming one changes neither number."""
+    return {path: [os.stat(path).st_size, os.stat(path).st_mtime_ns] for _, path in screens(cfg)}
 
 
 def low(im):
@@ -436,7 +442,7 @@ def main():
     if odd:
         sys.exit(f'strips.json was not written by this script: {odd[0]!r} is no strip or image id')
     files, table, before, repeats, white, faults, seen = screens(cfg), [], None, [], [], [], {}
-    sizes = {}
+    sizes, made = {}, stamps(cfg)  # taken before the cut, so that a screen captured during it counts as a later one
     for n, path in files:
         with Image.open(path) as im:
             sizes.setdefault(im.size, []).append(n)
@@ -475,6 +481,7 @@ def main():
         shutil.rmtree('cut-new')
         sys.exit('no highlight found on any screen: check the colours in shots.json')
     swap(table)
+    write_text('captures.json', json.dumps(made, indent=0) + '\n')
     write_text('strips.json', json.dumps(table, indent=0) + '\n')
     numbers = [n for n, _ in files]
     gaps = sorted(set(range(numbers[0], numbers[-1] + 1)) - set(numbers) - set(cfg.get('skip', [])))

@@ -850,7 +850,7 @@ venv/bin/python "$SKILL/scripts/shot_ocr.py"                  # ocr/: three Appl
 venv/bin/python "$SKILL/scripts/shot_passages.py"             # passages.json, and images/ for the figures
 ```
 
-`probe` and `cut` are the first step of the [screenshot route](#1-cut-the-strips), which says what to check in `shots.json`. Settle what `cut` prints before going on.
+`probe` and `cut` are the first step of the [screenshot route](#1-cut-the-strips), which says what to check in `shots.json`. Settle what `cut` prints before going on. `cut` also lists the captures it read in `captures.json`, and the two scripts after it stop where a capture was added, taken again or removed since. Cutting again settles that, and only the columns that changed are read again.
 
 `shot_passages.py` does not take Vision's word for any letter. Kindle draws a letter the same way each time, so the script groups the equal shapes of the whole book, and each group takes the name that most readings give it. One `c` read for an `e` is then outvoted by every other `e` in the book. The shapes also tell a hyphen from a dash, an opening quote from a closing one, and italic and bold from the book's own letters. Read the script's docstring for the rest of what it measures.
 
@@ -861,7 +861,7 @@ It prints a `CHECK` line for each thing the captures cannot settle, with the col
 | On the page | What the script does |
 | --- | --- |
 | A symbol, a fraction or an accent that the book uses once or twice | Writes what Vision read, which is often wrong, under a `CHECK`. A small `⅖` came out as `s`, and `naïve` as `naive` |
-| A Greek letter that stands alone, such as `α` | Writes the Latin letter that Vision read, such as `a`, under a `CHECK`, because its shape is not the one that letter has inside words |
+| A Greek letter that stands alone, such as `α` | Writes the Latin letter that Vision read, such as `a`, under a `CHECK`, because its shape is not the one that letter has inside words, or no word of the book has that letter |
 | Letters set low or high in a word that the shapes could not read, such as `G` with a small `max` behind it, or a single one behind a longer word, such as `log` with a small `x` | Writes them on one line under a `CHECK`. A small `i` can come out as `;` and a small `t` as a comma |
 | A word in which the shapes give a letter more or fewer than every reading has | Keeps what the shapes give, under a `CHECK`, except on the lines beside a chapter's large first letter |
 | An equation, or a letter in the middle of a line that stands for a number | Writes an equation of its own line as plain text under a `CHECK`. Write it as `$$x + 1$$` |

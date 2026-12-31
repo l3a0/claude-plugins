@@ -20,8 +20,9 @@ a note. Each note number inside a highlight is read by itself, five times in a r
 number from the text, so the script stops where the highlight itself is blue.
 
 A column is read once. It is read again when its capture, its box in shots.json or this script's readings change. A run that
-is interrupted goes on where it stopped. It stops where a capture is newer than strips.json, or was put in its folder later, because the new one can hold a
-highlight that the cut did not see. It prints a CHECK line and exits 1 when Vision fails on a column four times.
+is interrupted goes on where it stopped. The script stops where the captures are not the ones that were cut, which
+captures.json lists, because a new one can hold a highlight that the cut did not see. It prints a CHECK line and exits 1
+when Vision fails on a column four times.
 """
 import argparse
 import hashlib
@@ -35,7 +36,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_output import write_text  # noqa: E402
 from shot_blocks import outside_git  # noqa: E402
-from shot_strips import Image, close, highlighted, load, nd, np, screens  # noqa: E402
+from shot_strips import Image, close, highlighted, load, nd, np, stamps  # noqa: E402
 
 if sys.stdout:  # it is None where a caller closed it
     sys.stdout.reconfigure(errors='backslashreplace')  # a character the terminal lacks prints as an escape
@@ -145,10 +146,11 @@ def strips(cfg):
             sys.exit(f"strips.json was not written by shot_strips.py: {s['name']!r} is no strip")
         if s['name'][-1] not in cfg['columns'] or not os.path.exists(s['screen']):
             sys.exit(f"strips.json does not fit shots.json at {s['name']}: run shot_strips.py cut again")
-    for _, path in screens(cfg):  # one captured again can hold a highlight that the cut did not see
-        # a capture that was copied or moved here keeps its old time, and then the time of the move tells
-        if max(os.stat(path).st_mtime, os.stat(path).st_ctime) > os.path.getmtime('strips.json'):
-            sys.exit(f'{path} was captured or put there after the cut: run shot_strips.py cut again')
+    # a page captured again, or one that was missing, can hold a highlight that the cut did not see
+    was, now = json.load(open('captures.json', encoding='utf-8')) if os.path.exists('captures.json') else {}, stamps(cfg)
+    other = sorted(path for path in {*was, *now} if was.get(path) != now.get(path))
+    if other:
+        sys.exit(f'{len(other)} captures are not the ones that were cut, the first {other[0]}: run shot_strips.py cut again')
     return table
 
 
